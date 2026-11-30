@@ -124,7 +124,7 @@ try {
             # bundler never runs, so nothing here is signed. No --features:
             # a Store package must not carry an updater (public-updater is
             # for the .exe from build-win.ps1). The Store updates this one.
-            pnpm tauri build --target $target --no-bundle '--' '--' -Z build-std=std
+            pnpm tauri build --target $target --no-bundle '--' -Z build-std=std
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
 
