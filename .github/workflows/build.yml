@@ -307,7 +307,7 @@ jobs:
         run: |
           brew install gitleaks
           gitleaks dir apps/mail/dist --redact --no-banner --exit-code 1
-          APP_BIN="apps/mail/src-tauri/target/universal-apple-darwin/release/bundle/macos/Digital Habits Mail.app/Contents/MacOS/Digital Habits Mail"
+          APP_BIN="apps/mail/src-tauri/target/universal-apple-darwin/release/bundle/macos/Digital Habits Mail.app/Contents/MacOS/digital-habits-mail"
           node apps/mail/scripts/scan-secrets.mjs apps/mail/dist "$APP_BIN"
 
       # The build script writes the checksum with the path it built at. A

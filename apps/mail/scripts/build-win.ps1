@@ -265,7 +265,7 @@ try {
         Write-Host ''
         Write-Host "Building $target..." -ForegroundColor Yellow
         rustup target add --toolchain $selectedToolchain $target | Out-Null
-        pnpm tauri build --target $target @signingArgs @flavorArgs -- -Z build-std=std
+        pnpm tauri build --target $target @signingArgs @flavorArgs '--' '--' -Z build-std=std
         if ($LASTEXITCODE -ne 0) {
             Write-Host ''
             Write-Host "  Build failed for $target." -ForegroundColor Red
