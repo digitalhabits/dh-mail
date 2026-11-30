@@ -109,6 +109,38 @@ impl SmtpError {
       other => other.to_string(),
     }
   }
+
+  /// Plain message safe to store in the outbox and display in the UI.
+  /// Never echoes raw SMTP server replies, recipient addresses, or OS I/O errors.
+  pub fn user_message(&self) -> String {
+    match self {
+      SmtpError::Io(_) => "Could not reach the mail server. Check the internet connection.".into(),
+      SmtpError::Tls(_) => "Could not start a secure connection to the mail server.".into(),
+      SmtpError::Unconfirmed(_) => {
+        "The mail server did not confirm the send. Check Sent before you send it again.".into()
+      }
+      SmtpError::Refused { code: 530 | 535, .. } => {
+        "The mail server refused the sign-in. Reconnect the account.".into()
+      }
+      SmtpError::Refused { code: code @ (550 | 551 | 553), .. } => {
+        format!("The mail server refused the recipient ({code}). Check the recipient address.")
+      }
+      SmtpError::Refused { code: 552, .. } => {
+        "The message is too large for the mail server (552).".into()
+      }
+      SmtpError::Refused { code: 554, .. } => {
+        "The mail server rejected the message (554).".into()
+      }
+      SmtpError::Refused { code, .. } if *code >= 500 => {
+        format!("The mail server refused the message ({code}).")
+      }
+      SmtpError::Refused { code, .. } => {
+        format!("The mail server could not accept the message right now ({code}).")
+      }
+      SmtpError::Protocol(_) => "The mail server returned an unexpected response.".into(),
+      SmtpError::LineBreak(_) => "The message header is not valid. The message was not sent.".into(),
+    }
+  }
   /// 530 and 535: the grant, not the message.
   pub fn is_auth(&self) -> bool {
     matches!(self, SmtpError::Refused { code, .. } if *code == 530 || *code == 535)
@@ -561,7 +593,10 @@ mod tests {
   #[test]
   fn the_log_text_of_a_refusal_names_no_recipient() {
     let err = SmtpError::Refused { code: 550, text: "nobody@x.test: no such user".into() };
-    assert!(err.to_string().contains("nobody@x.test"), "the reader still sees it");
+    assert!(err.to_string().contains("nobody@x.test"), "internal display keeps detail");
     assert_eq!(err.for_log(), "the server refused with 550");
+    let user = err.user_message();
+    assert!(!user.contains("nobody@x.test"), "user message must not echo recipient: {user}");
+    assert!(user.contains("550"), "{user}");
   }
 }

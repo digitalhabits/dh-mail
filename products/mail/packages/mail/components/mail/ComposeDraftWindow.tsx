@@ -36,7 +36,7 @@ function closeSelf(): void {
 export function ComposeDraftWindow({
   draftKey,
   accounts,
-  subject,
+  subject: _subject,
 }: {
   draftKey: string;
   /** Every connected mailbox, for the From picker. */
@@ -53,10 +53,10 @@ export function ComposeDraftWindow({
   // A new composer after Undo: the old one has unmounted.
   const [round, setRound] = React.useState(0);
 
-  /** The window's own title, for the browser popup; the shell sets its own. */
+  /** Fixed generic title so subjects are never exposed in OS window titles. */
   React.useEffect(() => {
-    document.title = subject || t("newEmail");
-  }, [subject, t]);
+    document.title = "Digital Habits: Mail";
+  }, []);
 
   return (
     <div

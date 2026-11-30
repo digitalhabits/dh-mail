@@ -59,6 +59,20 @@ impl std::fmt::Display for DbError {
   }
 }
 
+impl DbError {
+  /// Plain error text safe to return across the IPC bridge to the UI.
+  /// Never exposes SQLite table/column names, serde internals, or OS keychain details.
+  pub fn user_message(&self) -> String {
+    match self {
+      DbError::Sqlite(_) => "The local mail store could not complete the request.".into(),
+      DbError::Json(_) => "The local mail data could not be read.".into(),
+      DbError::UnknownOperation(_) => "This operation is not available.".into(),
+      DbError::BadArgument(_) => "The request is missing required data.".into(),
+      DbError::Vault(_) => "The system keychain could not be accessed.".into(),
+    }
+  }
+}
+
 impl From<rusqlite::Error> for DbError {
   fn from(e: rusqlite::Error) -> Self {
     DbError::Sqlite(e)
@@ -138,9 +152,10 @@ pub struct MailDb {
 impl MailDb {
   /// The connection, for the import module. Not for operations: those go
   /// through `call`, so the contract stays the one door.
-  /// The refresh token for a mailbox, from the vault. For the sync worker.
-  pub fn refresh_token(&self, provider: &str, email: &str) -> DbResult<Option<String>> {
-    self.vault.read(provider, email)
+  /// The refresh token for a mailbox, from the vault. Wrapped in Zeroizing so
+  /// callers automatically wipe the buffer when done.
+  pub fn refresh_token(&self, provider: &str, email: &str) -> DbResult<Option<zeroize::Zeroizing<String>>> {
+    Ok(self.vault.read(provider, email)?.map(zeroize::Zeroizing::new))
   }
 
   /// The one connection. Every operation takes it here.

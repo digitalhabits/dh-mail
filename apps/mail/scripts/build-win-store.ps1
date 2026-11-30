@@ -91,6 +91,21 @@ try {
     $env:VITE_MAIL_RELEASE = 'windows'
 
     if (-not $SkipBuild) {
+        $hardeningToolchain = if ($env:MAIL_RUST_NIGHTLY) { $env:MAIL_RUST_NIGHTLY } else { 'nightly-2026-09-08' }
+        $installedToolchains = & rustup toolchain list
+        if ($installedToolchains | Where-Object { $_ -like "$hardeningToolchain*" }) {
+            $selectedToolchain = $hardeningToolchain
+        }
+        elseif ($installedToolchains | Where-Object { $_ -like 'nightly-*' }) {
+            $selectedToolchain = 'nightly'
+        }
+        else {
+            & rustup toolchain install $hardeningToolchain --component rust-src | Out-Null
+            $selectedToolchain = $hardeningToolchain
+        }
+        & rustup component add rust-src --toolchain $selectedToolchain | Out-Null
+        $env:RUSTUP_TOOLCHAIN = $selectedToolchain
+
         pnpm ui:build
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
@@ -104,12 +119,12 @@ try {
         Write-Host "Packaging $arch..." -ForegroundColor Yellow
 
         if (-not $SkipBuild) {
-            rustup target add $target | Out-Null
+            rustup target add --toolchain $selectedToolchain $target | Out-Null
             # --no-bundle: the compiled exe is all this needs. It also means the
             # bundler never runs, so nothing here is signed. No --features:
             # a Store package must not carry an updater (public-updater is
             # for the .exe from build-win.ps1). The Store updates this one.
-            pnpm tauri build --target $target --no-bundle
+            pnpm tauri build --target $target --no-bundle -- -Z build-std=std
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
 

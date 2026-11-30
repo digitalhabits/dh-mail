@@ -229,13 +229,19 @@ fn save_attachment_now(
     use tauri_plugin_dialog::DialogExt;
     // The Mac's own dialog, which asks before it replaces a file.
     match app.dialog().file().set_directory(&dir).set_file_name(&name).blocking_save_file() {
-      Some(chosen) => chosen.into_path().map_err(|e| format!("Couldn't use that place: {e}"))?,
+      Some(chosen) => chosen.into_path().map_err(|e| {
+        log::warn!("[mail-downloads] invalid save location: {e}");
+        "Could not use that location.".to_string()
+      })?,
       None => return Ok(String::new()),
     }
   } else {
     unique_path(&dir, &name, &|p| p.exists())
   };
-  std::fs::write(&path, &bytes).map_err(|e| format!("Couldn't save the file: {e}"))?;
+  std::fs::write(&path, &bytes).map_err(|e| {
+    log::warn!("[mail-downloads] could not save attachment: {e}");
+    "Could not save the file.".to_string()
+  })?;
 
   // Mark the file as a download, so that Gatekeeper or SmartScreen checks
   // it before it runs. If the mark fails, the app does not open the file.

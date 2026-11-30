@@ -1041,6 +1041,18 @@ fn token_stays_while_another_app_lists_the_mailbox() {
 }
 
 #[test]
+fn user_error_messages_hide_sqlite_and_keychain_internals() {
+  let sqlite_err = DbError::Sqlite(rusqlite::Error::InvalidPath("/private/var/mail.sqlite3".into()));
+  let msg = sqlite_err.user_message();
+  assert!(!msg.contains("sqlite"), "{msg}");
+  assert!(!msg.contains("/private"), "{msg}");
+  let vault_err = DbError::Vault("SecItemCopyMatching OSStatus -25300".into());
+  let vmsg = vault_err.user_message();
+  assert!(!vmsg.contains("SecItem"), "{vmsg}");
+  assert!(!vmsg.contains("-25300"), "{vmsg}");
+}
+
+#[test]
 fn every_listed_operation_answers() {
   let db = db();
   for op in IMPLEMENTED {

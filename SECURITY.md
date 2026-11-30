@@ -24,11 +24,11 @@ The app talks to these hosts:
 | `people.googleapis.com` | Google Contacts, for the address book | [`contact-sources.ts`](/products/mail/packages/mail/lib/mail/contact-sources.ts) |
 | `graph.microsoft.com` | Outlook: mail, contacts and settings | [`lib/outlook/api.ts`](/products/mail/packages/mail/lib/outlook/api.ts) |
 | Your Exchange server, at the address you give | Exchange: mail, folders, the address book and the out-of-office reply, over EWS. Only an `https://` address is accepted | [`ews.rs`](/products/mail/crates/mail-native/src/ews.rs), [`ntlm.rs`](/products/mail/crates/mail-native/src/ntlm.rs) |
-| Your organisation's Autodiscover addresses, and its DNS | Only when you connect an Exchange account and the app does not know the server: finding the server's address — see "Exchange is different" below | [`ews_autodiscover.rs`](/products/mail/crates/mail-native/src/ews_autodiscover.rs), [`ews_srv.rs`](/products/mail/crates/mail-native/src/ews_srv.rs) |
+| Your organisation's Autodiscover addresses | Only when you connect an Exchange account and the app does not know the server: finding the server's address over `https://` only — see "Exchange is different" below | [`ews_autodiscover.rs`](/products/mail/crates/mail-native/src/ews_autodiscover.rs) |
 | `accounts.google.com`, `oauth2.googleapis.com`, `login.microsoftonline.com` | Sign-in, and every token refresh after it | [`oauth.rs`](/products/mail/crates/mail-native/src/oauth.rs), [`oauth-config.ts`](/apps/mail/src/oauth-config.ts) |
-| `plan.digitalhabits.org` | The anonymous daily usage count — see below. Off in Settings > General | [`usage-ping.ts`](/apps/mail/src/usage-ping.ts) |
+| `plan.digitalhabits.org` | Stateless Google OAuth token exchange (adds the client secret on the server so no secret ships in the app), plus the optional anonymous daily usage count — see below | [`oauth-config.ts`](/apps/mail/src/oauth-config.ts), [`usage-ping.ts`](/apps/mail/src/usage-ping.ts) |
 | `github.com`, and GitHub's download servers | Checking for a new version and downloading it. The direct downloads only — see below | [`team_update.rs`](/products/mail/crates/mail-native/src/team_update.rs) |
-| Whatever host a sender put an image on | Remote images in HTML mail — see "Reading a message safely" below. On by default; off in Settings | [`images.rs`](/products/mail/crates/mail-native/src/images.rs) |
+| Whatever host a sender put an image on (`https://` only) | Remote images in HTML mail — see "Reading a message safely" below. Plaintext `http://` image URLs are upgraded to `https://` and refused if HTTPS fails. On by default; off in Settings | [`images.rs`](/products/mail/crates/mail-native/src/images.rs) |
 
 That is the whole list. Links in mail, calendar invites and the Help menu
 open in your browser, not in the app.
@@ -171,9 +171,14 @@ answer comes back to a loopback listener on `127.0.0.1` — see
 **For Gmail and Outlook, you never type your mail password into this app.**
 It never sees one.
 
-The flow uses PKCE. The Google client secret is compiled into the app, which
-Google documents as not confidential for an installed app — PKCE is the
-protection, not the secret.
+The flow uses PKCE (S256). No Google OAuth client secret is compiled into
+the distributed app. Google token exchange and refresh requests go through a
+stateless HTTPS endpoint (`plan.digitalhabits.org/api/public/mail/google-token`)
+that attaches the client secret on the server and forwards directly to
+`oauth2.googleapis.com/token` without logging or storing tokens. The loopback
+redirect listener on `127.0.0.1` verifies that the connecting process belongs
+to the same operating-system user before it accepts the redirect
+([`oauth_peer.rs`](/products/mail/crates/mail-native/src/oauth_peer.rs)).
 
 **Exchange is different.** Exchange Web Services has no sign-in through the
 browser, so you type your username and password into the app. The app's
@@ -186,13 +191,12 @@ counts against you, and enough of them lock the account on the server. See
 [`ntlm.rs`](/products/mail/crates/mail-native/src/ntlm.rs).
 
 **Finding the server.** For a University of Copenhagen address the server is
-filled in. For another organisation, the app can find it the way Thunderbird
-does (Autodiscover): it asks `autodiscover.<your domain>` and then your
-domain itself, signing in to each over `https://` only, and then the DNS
-record `_autodiscover._tcp.<your domain>`. It asks one place at a time and
-signs in at most once at each. It gives your password to no host outside
-your email's own domain unless you agree first, and it stops at the first
-refused password, so that no other host gets it. See
+filled in. For another organisation, the app asks `autodiscover.<your domain>`
+and then your domain itself over `https://` only. It makes no plaintext HTTP
+probe and no raw UDP DNS query. It asks one place at a time and signs in at
+most once at each. It gives your password to no host outside your email's own
+domain unless you agree first, and it stops at the first refused password, so
+that no other host gets it. See
 [`ews_autodiscover.rs`](/products/mail/crates/mail-native/src/ews_autodiscover.rs).
 
 ## Reading a message safely

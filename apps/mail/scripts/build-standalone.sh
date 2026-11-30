@@ -131,12 +131,31 @@ fi
 
 BUILD_TARGET="${BUILD_MAC_TARGET:-universal-apple-darwin}"
 
-# Universal needs both Rust targets installed.
+# Hardened release compiler settings (DASA 3.1.2):
+# - Pinned nightly toolchain enables -Z stack-protector=strong for all Rust code.
+# - CFLAGS_* explicitly enforces -fstack-protector-strong on bundled C deps (rusqlite, ring).
+HARDENING_TOOLCHAIN="${MAIL_RUST_NIGHTLY:-nightly-2026-09-08}"
+if rustup toolchain list | grep -q "^${HARDENING_TOOLCHAIN}"; then
+  SELECTED_TOOLCHAIN="$HARDENING_TOOLCHAIN"
+elif rustup toolchain list | grep -q "^nightly-"; then
+  SELECTED_TOOLCHAIN="nightly"
+else
+  rustup toolchain install "$HARDENING_TOOLCHAIN" >/dev/null
+  SELECTED_TOOLCHAIN="$HARDENING_TOOLCHAIN"
+fi
+export RUSTUP_TOOLCHAIN="$SELECTED_TOOLCHAIN"
+export RUSTFLAGS="-Z stack-protector=strong ${RUSTFLAGS:-}"
+export CFLAGS_aarch64_apple_darwin="-fstack-protector-strong"
+export CFLAGS_x86_64_apple_darwin="-fstack-protector-strong"
+
+# Universal needs both Rust targets installed for the selected toolchain.
 if [ "$BUILD_TARGET" = "universal-apple-darwin" ]; then
-  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+  rustup target add --toolchain "$SELECTED_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+else
+  rustup target add --toolchain "$SELECTED_TOOLCHAIN" "$BUILD_TARGET" >/dev/null
 fi
 
-echo "Building ${PRODUCT} (${BUILD_TARGET})..."
+echo "Building ${PRODUCT} (${BUILD_TARGET}, toolchain=${SELECTED_TOOLCHAIN}, stack-protector=strong)..."
 
 pnpm ui:build
 pnpm tauri build --target "$BUILD_TARGET" $CONFIG_ARG $FEATURE_ARG

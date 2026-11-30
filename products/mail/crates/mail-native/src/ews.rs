@@ -53,6 +53,13 @@ pub struct EwsSettings {
   pub password: String,
 }
 
+impl Drop for EwsSettings {
+  // Overwrite the password whenever any EwsSettings copy leaves scope.
+  fn drop(&mut self) {
+    zeroize::Zeroize::zeroize(&mut self.password);
+  }
+}
+
 /// The keychain item for an account. Same form as the token items in
 /// `db/vault.rs`: `<provider>:<email>`.
 pub fn keychain_account(email: &str) -> String {
@@ -122,9 +129,8 @@ impl std::fmt::Display for EwsError {
       EwsError::Busy(Some(ms)) => write!(f, "{code}: The server is busy. Try again after {ms} ms."),
       EwsError::Busy(None) => write!(f, "{code}: The server is busy. Try again later."),
       EwsError::Fault { code: fault, message } => write!(f, "{code}: {fault}: {message}"),
-      EwsError::Http { status, body } => {
-        let short: String = body.chars().take(300).collect();
-        write!(f, "{code}: The server answered HTTP {status}. {short}")
+      EwsError::Http { status, .. } => {
+        write!(f, "{code}: The server answered HTTP {status}.")
       }
       EwsError::Network(err) => write!(f, "{code}: The server did not answer. {err}"),
       EwsError::NoAccount(email) => {
@@ -565,10 +571,12 @@ impl EwsAccounts {
     if let Some(client) = self.0.locked().get(&key) {
       return Ok(client.clone());
     }
-    let raw = secrets
-      .get(&keychain_account(&key))
-      .map_err(|e| EwsError::Network(format!("keychain: {e}")))?
-      .ok_or_else(|| EwsError::NoAccount(key.clone()))?;
+    let raw = zeroize::Zeroizing::new(
+      secrets
+        .get(&keychain_account(&key))
+        .map_err(|_| EwsError::Network("Could not read account credentials from the system keychain.".into()))?
+        .ok_or_else(|| EwsError::NoAccount(key.clone()))?,
+    );
     let settings: EwsSettings = serde_json::from_str(&raw)
       .map_err(|_| EwsError::Invalid("The keychain item for this account is damaged. Connect again.".into()))?;
     let client = Arc::new(EwsClient::new(settings)?);
@@ -598,7 +606,7 @@ pub async fn connect(
   secrets: &Secrets,
   accounts: &EwsAccounts,
   email: &str,
-  settings: EwsSettings,
+  mut settings: EwsSettings,
 ) -> EwsResult<FolderSummary> {
   let email = normalize_email(email);
   if !email.contains('@') {
@@ -613,7 +621,7 @@ pub async fn connect(
   let settings = EwsSettings {
     url: settings.url.trim().to_string(),
     username: settings.username.trim().to_string(),
-    password: settings.password,
+    password: std::mem::take(&mut settings.password),
   };
   let client = Arc::new(EwsClient::new(settings.clone())?);
   let summary = inbox(&client).await?;
@@ -656,7 +664,8 @@ pub mod commands {
     if let Err(err) = db.accounts_save_exchange(&normalize_email(&email), &owner, &url, &username) {
       // A password with no row is a password nobody can remove from the app.
       let _ = accounts.remove(&secrets, &email);
-      return Err(format!("ews:invalid: The account row could not be written: {err}"));
+      log::warn!("ews: could not save account row: {err}");
+      return Err("ews:invalid: The account could not be saved locally.".into());
     }
     Ok(summary)
   }

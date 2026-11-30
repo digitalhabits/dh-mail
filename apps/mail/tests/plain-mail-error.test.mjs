@@ -38,6 +38,12 @@ suite(async () => {
   const busy = plainMailError(new Error("ews:busy: Server busy (retry after 30s)"));
   check("a busy server says to try again in a minute", busy === "The mail server is busy. Try again in a minute.", busy);
 
+  const fault = plainMailError(new Error("ews:fault: ErrorInternalServerError: stack detail at MailStore.cs:42"));
+  check("an Exchange fault hides raw server internals", !fault.includes("MailStore") && !fault.includes("ews:"), fault);
+
+  const parsed = plainMailError(new Error("ews:parse: unexpected XML token <Fault>"));
+  check("an Exchange parse error hides raw XML", !parsed.includes("XML") && !parsed.includes("ews:"), parsed);
+
   check("plain text is left as it is", plainMailError("Couldn't read the attachment (500)") === "Couldn't read the attachment (500)");
   check("nothing at all gives the fallback", plainMailError("", "Couldn't save the file") === "Couldn't save the file");
   check("JSON that is not an error is left as it is", plainMailError("{not json") === "{not json");

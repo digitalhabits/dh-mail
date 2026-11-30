@@ -51,8 +51,8 @@
 # The secrets are in the environment "release", which has a required reviewer.
 # So each job waits for an approval before it can read them.
 #
-#   For all builds (the OAuth clients, baked into the page at build time):
-#     VITE_GOOGLE_CLIENT_ID, VITE_GOOGLE_CLIENT_SECRET, VITE_MICROSOFT_CLIENT_ID
+#   For all builds (public OAuth client IDs only; no client secret is embedded):
+#     VITE_GOOGLE_CLIENT_ID, VITE_MICROSOFT_CLIENT_ID
 #   For macOS:
 #     APPLE_CERTIFICATE            base64 of the Developer ID Application .p12
 #     APPLE_CERTIFICATE_PASSWORD   the password of that .p12
@@ -149,6 +149,11 @@ jobs:
       - name: Test the native part
         run: cargo test --manifest-path apps/mail/src-tauri/Cargo.toml -p mail-native --lib --locked
 
+      - name: Scan source for secrets
+        run: |
+          brew install gitleaks
+          gitleaks detect --source . --redact --no-banner --exit-code 1
+
   # The native tests again, on Windows. The native part has code that is
   # compiled only for Windows, and the job above never runs its tests. No
   # environment and no secrets, as above. Only when something for Windows is
@@ -206,8 +211,9 @@ jobs:
           npm install -g pnpm@12.21.0
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
+          toolchain: nightly-2026-09-08
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache cargo
@@ -217,8 +223,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-mac-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-mac-
+          key: cargo-mac-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-mac-nightly-2026-09-08-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -228,7 +234,6 @@ jobs:
       - name: Check the secrets
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -240,7 +245,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           missing=""
-          for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_CLIENT_SECRET VITE_MICROSOFT_CLIENT_ID \
+          for name in VITE_GOOGLE_CLIENT_ID VITE_MICROSOFT_CLIENT_ID \
                       APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
                       TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
@@ -252,24 +257,15 @@ jobs:
 
       # `.env.production.local`, and not `.env.local`: the build scripts read
       # `.env.local` for the signing names. Vite reads both in a production
-      # build.
+      # build. Only public OAuth client IDs are written; Google token exchange
+      # uses the stateless server proxy with zero embedded client secret.
       - name: Write the OAuth clients
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           {
             echo "VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID"
-            echo "VITE_GOOGLE_CLIENT_SECRET=$VITE_GOOGLE_CLIENT_SECRET"
             echo "VITE_MICROSOFT_CLIENT_ID=$VITE_MICROSOFT_CLIENT_ID"
           } >> apps/mail/.env.production.local
 
@@ -278,17 +274,7 @@ jobs:
       # an app that claims it with no profile.
       - name: Write the provisioning profile
         env:
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
-          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -n "$APPLE_PROVISIONING_PROFILE" ]; then
             echo "$APPLE_PROVISIONING_PROFILE" | base64 --decode > apps/mail/src-tauri/embedded.provisionprofile
@@ -306,7 +292,6 @@ jobs:
         # Release build: turns on the usage count (src/usage-ping.ts).
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -317,6 +302,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VITE_MAIL_RELEASE: mac
+
+      - name: Scan built artifacts for secrets
+        run: |
+          brew install gitleaks
+          gitleaks dir apps/mail/dist --redact --no-banner --exit-code 1
+          APP_BIN="apps/mail/src-tauri/target/universal-apple-darwin/release/bundle/macos/Digital Habits Mail.app/Contents/MacOS/Digital Habits Mail"
+          node apps/mail/scripts/scan-secrets.mjs apps/mail/dist "$APP_BIN"
 
       # The build script writes the checksum with the path it built at. A
       # reader checks a file in their Downloads folder, so write it again with
@@ -387,9 +379,11 @@ jobs:
           npm install -g pnpm@12.21.0
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
+          toolchain: nightly-2026-09-08
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+          components: rust-src
 
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -398,8 +392,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-windows-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-windows-
+          key: cargo-windows-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-windows-nightly-2026-09-08-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -409,7 +403,6 @@ jobs:
       - name: Check the secrets
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -421,7 +414,7 @@ jobs:
         shell: bash
         run: |
           missing=""
-          for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_CLIENT_SECRET VITE_MICROSOFT_CLIENT_ID \
+          for name in VITE_GOOGLE_CLIENT_ID VITE_MICROSOFT_CLIENT_ID \
                       AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_CLIENT_SECRET \
                       AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE \
                       TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
@@ -444,20 +437,11 @@ jobs:
       - name: Write the OAuth clients
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
         run: |
           {
             echo "VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID"
-            echo "VITE_GOOGLE_CLIENT_SECRET=$VITE_GOOGLE_CLIENT_SECRET"
             echo "VITE_MICROSOFT_CLIENT_ID=$VITE_MICROSOFT_CLIENT_ID"
           } >> apps/mail/.env.production.local
 
@@ -472,7 +456,6 @@ jobs:
         # Release build: turns on the usage count (src/usage-ping.ts).
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -488,6 +471,17 @@ jobs:
             'arm64' { pnpm app:build:win -arm64Only }
             default { pnpm app:build:win }
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Scan built artifacts for secrets
+        shell: pwsh
+        run: |
+          $targets = @('apps/mail/dist')
+          foreach ($triple in @('x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc')) {
+            $exe = "apps/mail/src-tauri/target/$triple/release/digital-habits-mail.exe"
+            if (Test-Path $exe) { $targets += $exe }
+          }
+          node apps/mail/scripts/scan-secrets.mjs @targets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Say what was built
@@ -551,9 +545,11 @@ jobs:
           npm install -g pnpm@12.21.0
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
+          toolchain: nightly-2026-09-08
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+          components: rust-src
 
       # The same key as the windows job: the two compile the same crates.
       - name: Cache cargo
@@ -563,8 +559,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-windows-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-windows-
+          key: cargo-windows-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-windows-nightly-2026-09-08-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -574,12 +570,11 @@ jobs:
       - name: Check the secrets
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
         shell: bash
         run: |
           missing=""
-          for name in VITE_GOOGLE_CLIENT_ID VITE_GOOGLE_CLIENT_SECRET VITE_MICROSOFT_CLIENT_ID; do
+          for name in VITE_GOOGLE_CLIENT_ID VITE_MICROSOFT_CLIENT_ID; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
@@ -591,13 +586,11 @@ jobs:
       - name: Write the OAuth clients
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
         shell: bash
         run: |
           {
             echo "VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID"
-            echo "VITE_GOOGLE_CLIENT_SECRET=$VITE_GOOGLE_CLIENT_SECRET"
             echo "VITE_MICROSOFT_CLIENT_ID=$VITE_MICROSOFT_CLIENT_ID"
           } >> apps/mail/.env.production.local
 
@@ -609,7 +602,6 @@ jobs:
       - name: Package
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
         working-directory: apps/mail
         shell: pwsh

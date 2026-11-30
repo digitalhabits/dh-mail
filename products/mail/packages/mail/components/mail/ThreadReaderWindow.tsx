@@ -49,7 +49,7 @@ export function ThreadReaderWindow({
   accounts,
   name,
   email,
-  subject,
+  subject: _subject,
   onBack,
   backLabel,
   onRemoved,
@@ -119,10 +119,10 @@ export function ThreadReaderWindow({
   );
   const [unread, setUnread] = React.useState(Boolean(handoff?.unread));
 
-  /** The window's own title, for the browser popup; the shell sets its own. */
+  /** Fixed generic title so subjects are never exposed in OS window titles. */
   React.useEffect(() => {
-    if (subject) document.title = subject;
-  }, [subject]);
+    document.title = "Digital Habits: Mail";
+  }, []);
 
   /**
    * The copies an action acts on: this thread, and every copy the row stood

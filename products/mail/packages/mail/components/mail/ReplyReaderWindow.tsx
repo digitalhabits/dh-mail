@@ -62,7 +62,7 @@ export function ReplyReaderWindow({
   account,
   threadId,
   accounts,
-  subject,
+  subject: _subject,
 }: {
   account: string;
   threadId: string;
@@ -76,10 +76,10 @@ export function ReplyReaderWindow({
   const { folders } = useMailFolders("all", { deferMs: 400 });
   useHandBack(closeSelf);
 
-  /** The window's own title, for the browser popup; the shell sets its own. */
+  /** Fixed generic title so subjects are never exposed in OS window titles. */
   React.useEffect(() => {
-    if (subject) document.title = subject;
-  }, [subject]);
+    document.title = "Digital Habits: Mail";
+  }, []);
 
   return (
     <div

@@ -47,13 +47,23 @@ import type { MailProvider } from "@/lib/mail/types";
 export const GOOGLE_CLIENT_ID = import.meta.env
   .VITE_GOOGLE_CLIENT_ID as string | undefined;
 
+/**
+ * Optional local override for self-hosted builds. Official releases leave this
+ * unset and exchange/refresh tokens through GOOGLE_TOKEN_PROXY so zero client
+ * secret ships in distributed binaries (ADA DASA 1.2.4).
+ */
 export const GOOGLE_CLIENT_SECRET = import.meta.env
   .VITE_GOOGLE_CLIENT_SECRET as string | undefined;
 
 export const GOOGLE_AUTH_ENDPOINT =
   "https://accounts.google.com/o/oauth2/v2/auth";
 
-export const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+export const GOOGLE_TOKEN_PROXY =
+  "https://plan.digitalhabits.org/api/public/mail/google-token";
+
+export const GOOGLE_TOKEN_ENDPOINT =
+  (import.meta.env.VITE_GOOGLE_TOKEN_ENDPOINT as string | undefined)?.trim() ||
+  (GOOGLE_CLIENT_SECRET ? "https://oauth2.googleapis.com/token" : GOOGLE_TOKEN_PROXY);
 
 /**
  * What the app asks for. The full-mail scope covers every Gmail call the app
@@ -163,12 +173,9 @@ export function connectConfigError(
   // Exchange signs in with a password in the app, not with OAuth.
   if (provider === "exchange") return null;
   if (provider === "gmail") {
-    if (!GOOGLE_CLIENT_ID) {
-      return "VITE_GOOGLE_CLIENT_ID is not set in apps/mail/.env.local";
-    }
-    return GOOGLE_CLIENT_SECRET
+    return GOOGLE_CLIENT_ID
       ? null
-      : "VITE_GOOGLE_CLIENT_SECRET is not set in apps/mail/.env.local";
+      : "VITE_GOOGLE_CLIENT_ID is not set in apps/mail/.env.local";
   }
   return MICROSOFT_CLIENT_ID
     ? null

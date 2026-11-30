@@ -971,39 +971,3 @@ pub fn ad_error(code: &str, message: &str) -> String {
     message = message
   )
 }
-
-/// A fake DNS server that answers one SRV name with one host.
-pub fn serve_dns(name: &'static str, host: &'static str) -> std::net::SocketAddr {
-  let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-  let addr = socket.local_addr().unwrap();
-  std::thread::spawn(move || loop {
-    let mut buf = [0u8; 512];
-    let Ok((len, from)) = socket.recv_from(&mut buf) else { return };
-    let _ = socket.send_to(&dns_answer(&buf[..len], name, host), from);
-  });
-  addr
-}
-
-/// The answer to a query: the question again, and one SRV record (port 443)
-/// when the name is the one known; else no record (NXDOMAIN).
-fn dns_answer(query: &[u8], name: &str, host: &str) -> Vec<u8> {
-  let asked = crate::ews_srv::query(name, u16::from_be_bytes([query[0], query[1]]));
-  let known = query == asked.as_slice();
-  let mut out = query.to_vec();
-  out[2] = 0x81;
-  out[3] = if known { 0x80 } else { 0x83 };
-  out[7] = u8::from(known);
-  if known {
-    let mut target = Vec::new();
-    for label in host.split('.') {
-      target.push(label.len() as u8);
-      target.extend_from_slice(label.as_bytes());
-    }
-    target.push(0);
-    out.extend_from_slice(&[0xC0, 0x0C, 0, 33, 0, 1, 0, 0, 0x0E, 0x10]);
-    out.extend_from_slice(&((6 + target.len()) as u16).to_be_bytes());
-    out.extend_from_slice(&[0, 0, 0, 5, 0x01, 0xBB]);
-    out.extend_from_slice(&target);
-  }
-  out
-}

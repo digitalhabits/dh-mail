@@ -1,23 +1,20 @@
 //! Exchange Autodiscover: find the EWS address of a mailbox from its email
-//! address, as Thunderbird does (section 16.7 of `docs/mail-exchange-ews.md`;
-//! Thunderbird's `ExchangeAutoDiscover.sys.mjs`).
+//! address, over HTTPS only (section 16.7 of `docs/mail-exchange-ews.md`).
 //!
 //! The POX request (`autodiscover.xml`) goes to these, in this order:
 //!
 //! a. `https://autodiscover.<domain>/autodiscover/autodiscover.xml`, signed
 //! b. `https://<domain>/autodiscover/autodiscover.xml`, signed
-//! c. `http://autodiscover.<domain>/autodiscover/autodiscover.xml`, a GET
-//!    with no credentials, only to learn the https address it redirects to
-//! d. the host in the DNS SRV record `_autodiscover._tcp.<domain>`
 //!
-//! Thunderbird sends the four at once and takes the first answer. This app
-//! asks them one at a time, because of the rules below. KU locks an account
-//! after repeated failed sign-ins (section 4.7):
+//! Plaintext HTTP redirect probes and raw UDP DNS SRV lookups are not sent:
+//! every request uses TLS. If an organisation uses an unlisted host without
+//! HTTPS Autodiscover, the user enters the server URL under Advanced.
 //!
-//! - The password goes over https only.
+//! Rules (KU locks an account after repeated failed sign-ins, section 4.7):
+//!
+//! - Every request uses https only.
 //! - A host outside the email's own domain gets no password until the person
-//!   agrees: the search stops and answers `ask` with that host. Thunderbird
-//!   asks the same for an address from an http redirect or from SRV.
+//!   agrees: the search stops and answers `ask` with that host.
 //! - At most one signed request to each host for each address. A second one
 //!   goes to a host only after a `redirectAddr` to another address in the
 //!   same domain, and only after that host signed the first one in. A 401
@@ -30,11 +27,11 @@
 //!   request, or an answer's body.
 
 use std::collections::HashSet;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::ews::{element_text, EwsClient, EwsError, EwsResult, EwsSettings};
 use crate::ews_xml::{all_inner, escape, inner};
@@ -48,15 +45,13 @@ pub const MAX_STEPS: usize = 10;
 pub struct Net {
   /// A logical URL to the URL that is really asked. None: as it is.
   pub rewrite: Option<Arc<dyn Fn(&str) -> String + Send + Sync>>,
-  /// The DNS servers for the SRV lookup. None: those of the system.
-  pub dns: Option<Vec<SocketAddr>>,
   pub try_timeout: Duration,
   pub total_timeout: Duration,
 }
 
 impl Net {
   pub fn real() -> Net {
-    Net { rewrite: None, dns: None, try_timeout: Duration::from_secs(10), total_timeout: Duration::from_secs(30) }
+    Net { rewrite: None, try_timeout: Duration::from_secs(10), total_timeout: Duration::from_secs(30) }
   }
 
   fn target(&self, url: &str) -> String {
@@ -147,11 +142,11 @@ pub fn read_answer(xml: &str) -> Answer {
   }
 }
 
-/// One search. Not `Debug`: it holds the password.
+/// One search. Not `Debug`: it holds the password, zeroized on drop.
 struct Search<'a> {
   net: &'a Net,
   username: String,
-  password: String,
+  password: Zeroizing<String>,
   /// The domain of the address the person typed. The password stays in it.
   own: String,
   /// A host the person allowed, after an `ask`.
@@ -187,7 +182,7 @@ impl Search<'_> {
     }
     let Some(timeout) = self.time_left() else { return Ok(Step::Nothing) };
     let settings =
-      EwsSettings { url: self.net.target(url), username: self.username.clone(), password: self.password.clone() };
+      EwsSettings { url: self.net.target(url), username: self.username.clone(), password: (*self.password).clone() };
     let client = EwsClient::with_timeout(settings, timeout)?;
     match client.signed(&pox_request(email)).await {
       Err(EwsError::Refused) => {
@@ -239,7 +234,7 @@ impl Search<'_> {
     self.steps <= MAX_STEPS
   }
 
-  /// Steps a to d for one address.
+  /// HTTPS Autodiscover probes (steps a and b) for one address.
   async fn domain_search(&mut self, email: &str) -> EwsResult<Step> {
     let domain = domain_of(email);
     let a = format!("https://autodiscover.{domain}/autodiscover/autodiscover.xml");
@@ -250,76 +245,8 @@ impl Search<'_> {
         other => return Ok(other),
       }
     }
-    if let Some(url) = self.http_redirect(&domain).await {
-      match self.follow(&url, email, "http redirect").await? {
-        Step::Nothing => {}
-        other => return Ok(other),
-      }
-    }
-    if let Some(host) = self.srv(&domain).await {
-      let url = format!("https://{host}/autodiscover/autodiscover.xml");
-      return self.follow(&url, email, "SRV record").await;
-    }
     Ok(Step::Nothing)
   }
-
-  /// Step c: the https address that `http://autodiscover.<domain>` sends a
-  /// GET with no credentials to. Nothing else is read from it.
-  async fn http_redirect(&self, domain: &str) -> Option<String> {
-    let url = format!("http://autodiscover.{domain}/autodiscover/autodiscover.xml");
-    let host = format!("autodiscover.{domain}");
-    let timeout = self.time_left()?;
-    let http = reqwest::Client::builder()
-      .redirect(reqwest::redirect::Policy::none())
-      .timeout(timeout)
-      .connect_timeout(timeout)
-      .build()
-      .ok()?;
-    let response = match http.get(self.net.target(&url)).send().await {
-      Ok(r) => r,
-      Err(_) => {
-        log::info!("ews: autodiscover http: {host}: no answer");
-        return None;
-      }
-    };
-    let status = response.status().as_u16();
-    let location = response.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
-    match location.filter(|l| (300..400).contains(&status) && l.to_lowercase().starts_with("https://")) {
-      Some(next) => {
-        log::info!("ews: autodiscover http: {host}: redirect to host {}", host_of(&next).unwrap_or_default());
-        Some(next)
-      }
-      None => {
-        log::info!("ews: autodiscover http: {host}: HTTP {status}, no https redirect");
-        None
-      }
-    }
-  }
-
-  /// Step d: the host of the SRV record, if there is one.
-  async fn srv(&self, domain: &str) -> Option<String> {
-    let timeout = self.time_left()?;
-    let servers = self.net.dns.clone().unwrap_or_else(system_dns);
-    let name = format!("_autodiscover._tcp.{domain}");
-    let found = tauri::async_runtime::spawn_blocking(move || crate::ews_srv::lookup(&name, &servers, timeout))
-      .await
-      .ok()
-      .flatten();
-    log::info!("ews: autodiscover SRV: _autodiscover._tcp.{domain}: {}", found.as_deref().unwrap_or("no record"));
-    found
-  }
-}
-
-/// The name servers of the system, from `/etc/resolv.conf` (macOS writes it
-/// for the resolver it uses). None found: no SRV step.
-fn system_dns() -> Vec<SocketAddr> {
-  let text = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
-  text
-    .lines()
-    .filter_map(|l| l.trim().strip_prefix("nameserver"))
-    .filter_map(|ip| ip.trim().parse::<std::net::IpAddr>().ok())
-    .map(|ip| SocketAddr::new(ip, 53))
-    .collect()
 }
 
 /// Find the EWS address for `email`. `username` empty: the email signs in.
@@ -338,7 +265,7 @@ pub async fn discover(
   let mut search = Search {
     net,
     username: if username.trim().is_empty() { email.trim().to_string() } else { username.trim().to_string() },
-    password: password.to_string(),
+    password: Zeroizing::new(password.to_string()),
     own,
     allowed: allow_host.map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()),
     signed: HashSet::new(),
@@ -371,6 +298,7 @@ pub mod commands {
     password: String,
     allow_host: Option<String>,
   ) -> Result<Discovery, String> {
+    let password = Zeroizing::new(password);
     discover(&Net::real(), &email, &username, &password, allow_host.as_deref()).await.map_err(|e| e.to_string())
   }
 }

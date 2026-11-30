@@ -206,6 +206,11 @@ export function useDraftsInbox(
           });
         }
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/command .+ not found|no such command/i.test(msg)) {
+          stopped = true;
+          return;
+        }
         console.warn("[mail] could not read the drafts folder:", err);
       } finally {
         busy = false;

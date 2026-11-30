@@ -1,5 +1,7 @@
 //! Where refresh tokens are kept: the keychain, behind a cache.
 
+use zeroize::Zeroizing;
+
 use super::*;
 
 /// Where refresh tokens are kept.
@@ -72,7 +74,7 @@ impl TokenVault for KeychainVault {
 /// system asks the reader, so the cheapest prompt is the one never requested.
 pub struct CachedVault {
   inner: Box<dyn TokenVault>,
-  seen: Mutex<HashMap<String, Option<String>>>,
+  seen: Mutex<HashMap<String, Option<Zeroizing<String>>>>,
 }
 
 impl CachedVault {
@@ -110,34 +112,32 @@ impl TokenVault for CachedVault {
     // Compare what is held. A read of the keychain to decide this would put
     // the prompt back on screen, which is the thing this skip removes.
     if let Some(Some(held)) = self.seen.locked().get(&key) {
-      if held == token {
+      if held.as_str() == token {
         return Ok(());
       }
     }
     self.inner.store(provider, email, token)?;
-    self.seen.locked().insert(key, Some(token.to_string()));
+    // Inserting a new Zeroizing<String> overwrites and zeroes any previous copy on drop.
+    self.seen.locked().insert(key, Some(Zeroizing::new(token.to_string())));
     Ok(())
   }
 
   fn read(&self, provider: &str, email: &str) -> DbResult<Option<String>> {
     let key = vault_key(provider, email);
     if let Some(held) = self.seen.locked().get(&key) {
-      return Ok(held.clone());
+      return Ok(held.as_ref().map(|s| s.as_str().to_string()));
     }
     let token = self.inner.read(provider, email)?;
     // A missing token is remembered too, or every read of a mailbox that has
     // none goes back to the keychain.
-    self.seen.locked().insert(key, token.clone());
+    self.seen.locked().insert(key, token.as_ref().map(|s| Zeroizing::new(s.clone())));
     Ok(token)
   }
 
   fn remove(&self, provider: &str, email: &str) -> DbResult<()> {
     self.inner.remove(provider, email)?;
-    // The token is held for the life of the process. A disconnect ends that,
-    // so the copy here goes too, not only the keychain item.
-    if let Some(Some(mut held)) = self.seen.locked().insert(vault_key(provider, email), None) {
-      zeroize::Zeroize::zeroize(&mut held);
-    }
+    // Replacing with None drops the held Zeroizing<String>, wiping its buffer.
+    let _ = self.seen.locked().insert(vault_key(provider, email), None);
     Ok(())
   }
 }

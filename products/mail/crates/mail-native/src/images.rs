@@ -34,12 +34,20 @@ pub fn address_from_path(path: &str) -> Result<String, String> {
     return Err("no image address".into());
   }
   let decoded = base64_url_decode(encoded)?;
-  let url = String::from_utf8(decoded).map_err(|_| "address is not text".to_string())?;
+  let raw = String::from_utf8(decoded).map_err(|_| "address is not text".to_string())?;
+  // Upgrade http:// links in mail to https://; plaintext HTTP is never fetched.
+  let url = match url::Url::parse(&raw) {
+    Ok(mut parsed) if parsed.scheme() == "http" => {
+      let _ = parsed.set_scheme("https");
+      parsed.into()
+    }
+    _ => raw,
+  };
   check_address(&url)?;
   Ok(url)
 }
 
-/// Only remote http(s). Anything else is a way into the machine.
+/// Only remote https. Plaintext http and non-public hosts are refused.
 ///
 /// A private range is a property of an address, not of a name. Matching on the
 /// text of the host refuses `10.example.org`, which is a perfectly ordinary
@@ -47,8 +55,8 @@ pub fn address_from_path(path: &str) -> Result<String, String> {
 /// checked here. A name is checked when it is resolved: see image_guard.rs.
 pub(crate) fn check_address(url: &str) -> Result<(), String> {
   let parsed = url::Url::parse(url).map_err(|_| "not a valid address".to_string())?;
-  if parsed.scheme() != "http" && parsed.scheme() != "https" {
-    return Err("only http and https images are fetched".into());
+  if parsed.scheme() != "https" {
+    return Err("only https images are fetched".into());
   }
   let refused = || Err(crate::image_guard::REFUSED.to_string());
   match parsed.host() {
@@ -293,10 +301,11 @@ mod tests {
   #[test]
   fn it_allows_a_public_address_that_looks_similar() {
     // 172.32 is public, and 10.example.org is a name rather than a network.
-    for host in ["http://172.32.0.1/a.png", "https://10.example.org/a.png"] {
-      let path = format!("/{}", encode(host));
-      assert!(address_from_path(&path).is_ok(), "{host} must be allowed");
-    }
+    // An http:// image link is upgraded to https:// before fetching.
+    let upgraded = address_from_path(&format!("/{}", encode("http://172.32.0.1/a.png"))).unwrap();
+    assert_eq!(upgraded, "https://172.32.0.1/a.png");
+    assert!(address_from_path(&format!("/{}", encode("https://10.example.org/a.png"))).is_ok());
+    assert!(check_address("http://172.32.0.1/a.png").is_err(), "plaintext http must be refused");
   }
 
   #[test]
@@ -379,14 +388,17 @@ mod tests {
   #[test]
   fn a_redirect_to_a_local_address_is_refused() {
     let (base, _) = local_server(|path| match path {
-      "/metadata" => redirect("http://169.254.169.254/latest/meta-data"),
-      "/mapped" => redirect("http://[::ffff:10.0.0.1]/a.png"),
-      _ => redirect("http://localhost/a.png"),
+      "/metadata" => redirect("https://169.254.169.254/latest/meta-data"),
+      "/mapped" => redirect("https://[::ffff:10.0.0.1]/a.png"),
+      "/downgrade" => redirect("http://cdn.example.org/a.png"),
+      _ => redirect("https://localhost/a.png"),
     });
     for path in ["/metadata", "/mapped", "/name"] {
       let error = test_fetch(&format!("{base}{path}")).unwrap_err();
       assert_eq!(error, crate::image_guard::REFUSED, "{path}");
     }
+    let downgrade = test_fetch(&format!("{base}/downgrade")).unwrap_err();
+    assert!(downgrade.contains("only https"), "{downgrade}");
   }
 
   #[test]
@@ -422,7 +434,9 @@ mod tests {
   fn a_local_address_is_refused_before_a_request_goes_out() {
     let (base, count) = local_server(|_| png(Box::new(std::io::empty()), Some(0)));
     let error = tauri::async_runtime::block_on(fetch(&format!("{base}/a.png"))).unwrap_err();
-    assert_eq!(error, crate::image_guard::REFUSED);
+    assert!(error.contains("only https"), "{error}");
+    let https_local = tauri::async_runtime::block_on(fetch("https://127.0.0.1/a.png")).unwrap_err();
+    assert_eq!(https_local, crate::image_guard::REFUSED);
     assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
   }
 

@@ -21,13 +21,12 @@ fn run<T>(future: impl std::future::Future<Output = T>) -> T {
 /// goes to a closed port: no answer.
 struct World {
   hosts: HashMap<String, String>,
-  dns: Vec<std::net::SocketAddr>,
   try_ms: u64,
 }
 
 impl World {
   fn new() -> World {
-    World { hosts: HashMap::new(), dns: Vec::new(), try_ms: 2000 }
+    World { hosts: HashMap::new(), try_ms: 2000 }
   }
 
   fn with(mut self, origin: &str, base: &str) -> World {
@@ -44,7 +43,6 @@ impl World {
         let base = hosts.get(&origin).cloned().unwrap_or_else(|| "http://127.0.0.1:9".to_string());
         format!("{base}{}", parsed.path())
       })),
-      dns: Some(self.dns.clone()),
       try_timeout: Duration::from_millis(self.try_ms),
       total_timeout: Duration::from_millis(self.try_ms * 6),
     }
@@ -95,63 +93,26 @@ fn found_at_step_b_after_a_gives_nothing() {
 }
 
 #[test]
-fn step_c_follows_the_http_redirect_with_no_password_over_http() {
-  let http = redirecting("https://autodiscover.example.com.hoster.example.net/autodiscover/autodiscover.xml");
-  let world = World::new().with("http://autodiscover.example.com", &http.base);
-  // The redirect leaves the email's domain: the person is asked first.
-  let first = search(&world, None).unwrap();
-  assert_eq!(first.ask.as_deref(), Some("autodiscover.example.com.hoster.example.net"));
-  assert_eq!(first.url, None);
-  let seen = http.requests.lock().unwrap().clone();
-  assert_eq!(seen.len(), 1);
-  assert_eq!(seen[0].method, "GET");
-  assert!(seen[0].auth.is_none(), "no credentials over http");
-
-  // Allowed: the password goes there, over https, once.
-  let hoster = answering(ad_settings(&[("EXPR", EWS)]));
-  let world = world.with("https://autodiscover.example.com.hoster.example.net", &hoster.base);
-  let found = search(&world, Some("autodiscover.example.com.hoster.example.net")).unwrap();
-  assert_eq!(found.url.as_deref(), Some(EWS));
-  assert_eq!(found.source.as_deref(), Some("http redirect"));
-  assert_eq!(hoster.signed_count(), 1);
-  assert!(http.requests.lock().unwrap().iter().all(|r| !r.signed()));
-}
-
-#[test]
-fn an_http_redirect_inside_the_domain_needs_no_question() {
+fn plaintext_http_autodiscover_is_never_contacted() {
   let http = redirecting("https://mail.example.com/autodiscover/autodiscover.xml");
   let mail = answering(ad_settings(&[("EXCH", EWS)]));
   let world =
     World::new().with("http://autodiscover.example.com", &http.base).with("https://mail.example.com", &mail.base);
   let found = search(&world, None).unwrap();
-  assert_eq!(found.url.as_deref(), Some(EWS));
-  assert_eq!(mail.signed_count(), 1);
+  assert_eq!(found, Discovery::default());
+  assert_eq!(http.requests.lock().unwrap().len(), 0, "plaintext http probe must never be sent");
+  assert_eq!(mail.requests.lock().unwrap().len(), 0);
 }
 
 #[test]
-fn an_http_redirect_to_http_gets_no_password() {
-  let http = redirecting("http://mail.example.com/autodiscover/autodiscover.xml");
+fn redirect_url_to_plaintext_http_gets_no_request() {
+  let a = answering(ad_redirect_url("http://mail.example.com/autodiscover/autodiscover.xml"));
   let plain = answering(ad_settings(&[("EXCH", EWS)]));
   let world =
-    World::new().with("http://autodiscover.example.com", &http.base).with("http://mail.example.com", &plain.base);
+    World::new().with("https://autodiscover.example.com", &a.base).with("http://mail.example.com", &plain.base);
   let found = search(&world, None).unwrap();
   assert_eq!(found, Discovery::default());
   assert_eq!(plain.requests.lock().unwrap().len(), 0);
-}
-
-#[test]
-fn step_d_uses_the_srv_record() {
-  let host = answering(ad_settings(&[("EXCH", EWS)]));
-  let mut world = World::new().with("https://exch.example.com", &host.base);
-  world.dns = vec![serve_dns("_autodiscover._tcp.example.com", "exch.example.com")];
-  let found = search(&world, None).unwrap();
-  assert_eq!(found.url.as_deref(), Some(EWS));
-  assert_eq!(found.source.as_deref(), Some("SRV record"));
-
-  // An SRV host outside the domain: asked first, no password sent.
-  let mut world = World::new();
-  world.dns = vec![serve_dns("_autodiscover._tcp.example.com", "autodiscover.hoster.example.net")];
-  assert_eq!(search(&world, None).unwrap().ask.as_deref(), Some("autodiscover.hoster.example.net"));
 }
 
 #[test]
@@ -289,11 +250,4 @@ fn the_answer_is_read_as_thunderbird_reads_it() {
 fn nothing_is_asked_with_no_password() {
   let world = World::new();
   assert_eq!(run(discover(&world.net(), EMAIL, "", "", None)).unwrap_err().code(), "ews:invalid");
-}
-
-#[test]
-fn the_srv_packet_reads_back() {
-  let q = crate::ews_srv::query("_autodiscover._tcp.example.com", 7);
-  assert_eq!(&q[..2], &[0, 7]);
-  assert!(crate::ews_srv::read(&q, 8).is_empty(), "another id is not ours");
 }

@@ -54,8 +54,6 @@ pub mod ews_directory;
 #[cfg(feature = "exchange")]
 pub mod ews_autodiscover;
 #[cfg(feature = "exchange")]
-pub mod ews_srv;
-#[cfg(feature = "exchange")]
 pub mod ntlm;
 pub mod imap;
 pub mod lock;
@@ -84,6 +82,7 @@ pub mod import;
 pub mod magnify;
 pub mod paste_plain_menu;
 pub mod oauth;
+mod oauth_peer;
 // The team build's session with its server. See the `team` feature in
 // Cargo.toml. The public app is built without it.
 #[cfg(feature = "team")]
@@ -116,7 +115,10 @@ pub mod commands {
     op: String,
     args: serde_json::Value,
   ) -> Result<serde_json::Value, String> {
-    db.call(&op, &args).map_err(|e| e.to_string())
+    db.call(&op, &args).map_err(|e| {
+      log::warn!("[mail-store] {op}: {e}");
+      e.user_message()
+    })
   }
 
   /// Take a loopback port for the redirect, and answer which one.
@@ -132,7 +134,10 @@ pub mod commands {
     db: tauri::State<'_, db::MailDb>,
     snapshot: crate::import::Snapshot,
   ) -> Result<crate::import::ImportReport, String> {
-    db.import_snapshot("local", &snapshot).map_err(|e| e.to_string())
+    db.import_snapshot("local", &snapshot).map_err(|e| {
+      log::warn!("[mail-store] import_snapshot: {e}");
+      e.user_message()
+    })
   }
 
   /// Give up on a sign-in the browser is not going to answer, so the wait

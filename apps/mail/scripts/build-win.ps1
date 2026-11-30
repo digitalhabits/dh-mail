@@ -239,14 +239,33 @@ try {
         }
     }
 
+    # Hardened release compiler settings (DASA 2.1.2):
+    # Pinned nightly toolchain with -Z build-std=std compiles the Rust standard
+    # library with Control Flow Guard (-C control-flow-guard in .cargo/config.toml).
+    $hardeningToolchain = if ($env:MAIL_RUST_NIGHTLY) { $env:MAIL_RUST_NIGHTLY } else { 'nightly-2026-09-08' }
+    $installedToolchains = & rustup toolchain list
+    if ($installedToolchains | Where-Object { $_ -like "$hardeningToolchain*" }) {
+        $selectedToolchain = $hardeningToolchain
+    }
+    elseif ($installedToolchains | Where-Object { $_ -like 'nightly-*' }) {
+        $selectedToolchain = 'nightly'
+    }
+    else {
+        & rustup toolchain install $hardeningToolchain --component rust-src | Out-Null
+        $selectedToolchain = $hardeningToolchain
+    }
+    & rustup component add rust-src --toolchain $selectedToolchain | Out-Null
+    $env:RUSTUP_TOOLCHAIN = $selectedToolchain
+    Write-Host "  Toolchain: $selectedToolchain (Control Flow Guard + build-std)" -ForegroundColor Gray
+
     pnpm ui:build
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     foreach ($target in $targets) {
         Write-Host ''
         Write-Host "Building $target..." -ForegroundColor Yellow
-        rustup target add $target | Out-Null
-        pnpm tauri build --target $target @signingArgs @flavorArgs
+        rustup target add --toolchain $selectedToolchain $target | Out-Null
+        pnpm tauri build --target $target @signingArgs @flavorArgs -- -Z build-std=std
         if ($LASTEXITCODE -ne 0) {
             Write-Host ''
             Write-Host "  Build failed for $target." -ForegroundColor Red

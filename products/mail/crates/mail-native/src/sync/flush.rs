@@ -45,11 +45,12 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
       log::warn!("[mail-sync] {email}: could not reach the mail server to send: {}", e.for_log());
       // Kept on each message, and said once one has waited too long. Before,
       // nothing reached the screen, and the message showed as sent.
+      let user_err = e.user_message();
       let ids: Vec<i64> = due.iter().map(|(row, _)| row.id).collect();
-      match db.outbox_unreachable(email, &ids, &e.for_log(), now) {
+      match db.outbox_unreachable(email, &ids, &user_err, now) {
         Ok(stuck) if !stuck.is_empty() => {
           let rows: Vec<_> = stuck.iter().map(|r| json!({ "id": r.id, "subject": r.subject })).collect();
-          let _ = app.emit(SEND_STUCK_EVENT, json!({ "account": email, "messages": rows, "error": e.for_log() }));
+          let _ = app.emit(SEND_STUCK_EVENT, json!({ "account": email, "messages": rows, "error": user_err }));
         }
         Ok(_) => {}
         Err(err) => log::warn!("[mail-sync] {email}: could not note the unreached server: {err}"),
@@ -104,9 +105,9 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
           json!({ "account": email, "id": row.id, "threadId": row.thread_id, "rfcMessageId": row.rfc_message_id }),
         );
       }
-      Err(SmtpError::Unconfirmed(e)) => {
-        let msg = format!("the server did not confirm the send ({e}). Check Sent before you send it again");
-        log::warn!("[mail-sync] {email}: send of outbox message {} unconfirmed: {e}", row.id);
+      Err(err @ SmtpError::Unconfirmed(_)) => {
+        let msg = err.user_message();
+        log::warn!("[mail-sync] {email}: send of outbox message {} unconfirmed: {}", row.id, err.for_log());
         let _ = db.outbox_mark_unconfirmed(email, row.id, &msg);
         let _ = app.emit(
           SEND_FAILED_EVENT,
@@ -116,12 +117,13 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
       }
       Err(e) => {
         let permanent = e.is_permanent();
+        let user_err = e.user_message();
         log::warn!("[mail-sync] {email}: send of outbox message {} failed: {}", row.id, e.for_log());
-        match db.outbox_failed(row.id, &e.to_string(), permanent) {
+        match db.outbox_failed(row.id, &user_err, permanent) {
           Ok(true) => {
             let _ = app.emit(
               SEND_FAILED_EVENT,
-              json!({ "account": email, "id": row.id, "subject": row.subject, "error": e.to_string() }),
+              json!({ "account": email, "id": row.id, "subject": row.subject, "error": user_err }),
             );
           }
           Ok(false) => {}

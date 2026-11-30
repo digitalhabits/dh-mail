@@ -39,6 +39,7 @@ import { needsSearch } from "@/lib/mail/exchange-autodiscover";
 import { useServerSearch } from "@/components/mail/use-exchange-server-search";
 import { connectExchange, exchangeErrorCode } from "@/lib/mail/exchange-native";
 import { useMailT } from "@/lib/mail/i18n";
+import { plainMailError } from "@/lib/mail/plain-mail-error";
 import { toast } from "@/lib/mail/toast";
 import { forgetMailProviderLists } from "@/lib/mail/use-outlook-accounts";
 
@@ -171,13 +172,15 @@ function useExchangeForm(request: ExchangeConnectRequest, onClose: () => void) {
         input.url = end.url;
       }
       await connectExchange({ ...input, email });
+      // Clear password from React state as soon as native keychain has taken it.
+      setFields((prev) => ({ ...prev, password: "" }));
       forgetMailProviderLists();
       toast.success(t("exchangeConnected", { account: email }));
       finish(email);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // No second try by itself: a wrong password tried again can lock the account.
-      setError(exchangeErrorCode(message) === "ews:refused" ? t("exchangeRefused") : message);
+      setError(exchangeErrorCode(message) === "ews:refused" ? t("exchangeRefused") : plainMailError(message));
       setBusy(false);
     }
   };

@@ -12,6 +12,7 @@ import * as React from "react";
 
 import { forgetSyncStates, syncStates, SYNC_CHANGED_WINDOW_EVENT, SYNC_STATE_WINDOW_EVENT } from "@/lib/mail/local-store";
 import { mailSay } from "@/lib/mail/i18n";
+import { plainMailError } from "@/lib/mail/plain-mail-error";
 import { mailProviderFor, mailProviderLabel, useIsOutlookAccount } from "@/lib/mail/use-outlook-accounts";
 import { toast } from "@/lib/mail/toast";
 import type { MailSyncState } from "@/lib/mail/store/types";
@@ -152,8 +153,9 @@ export function useMailSyncStates(): MailSyncState[] {
       void tauriEvent
         .listen("mail-sync-send-failed", (event) => {
           const detail = event.payload as { subject?: string; error?: string };
+          const reason = detail.error ? plainMailError(detail.error, "") : "";
           toast.error(mailSay("sendRefused", { subject: detail.subject || "(no subject)" }), {
-            description: `${detail.error ?? ""} ${mailSay("keptInOutbox")}`.trim(),
+            description: `${reason} ${mailSay("keptInOutbox")}`.trim(),
             duration: 15_000,
           });
         })

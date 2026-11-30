@@ -249,7 +249,8 @@ pub async fn open_chat_popout(
   }
 
   let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
-    .title(name.clone())
+    // Fixed generic title: never expose contact names in OS window titles.
+    .title("Digital Habits: Mail")
     .inner_size(CHAT_POPOUT_WIDTH, CHAT_POPOUT_EXPANDED_HEIGHT)
     .min_inner_size(300.0, CHAT_POPOUT_COLLAPSED_HEIGHT)
     .resizable(true)
@@ -681,13 +682,10 @@ pub async fn open_mail_reader_window(
     return Ok(());
   }
 
-  let title = if subject.trim().is_empty() {
-    name.clone()
-  } else {
-    subject.clone()
-  };
+  let _ = (&subject, &name);
   let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
-    .title(title)
+    // Fixed generic title: never expose subjects or contact names in OS window titles.
+    .title("Digital Habits: Mail")
     .inner_size(READER_WINDOW_WIDTH, READER_WINDOW_HEIGHT)
     .min_inner_size(520.0, 400.0)
     .resizable(true)

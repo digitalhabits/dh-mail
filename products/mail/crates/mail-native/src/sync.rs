@@ -79,27 +79,28 @@ const HEADER_FIELDS: &str =
 const SNIPPET_BYTES: usize = 2048;
 const SNIPPET_CHARS: usize = 200;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoogleOauth {
   pub client_id: String,
+  #[serde(default)]
   pub client_secret: String,
   pub token_endpoint: String,
+}
+
+impl Drop for GoogleOauth {
+  fn drop(&mut self) {
+    zeroize::Zeroize::zeroize(&mut self.client_secret);
+  }
 }
 
 /// What the worker needs from the interface: the OAuth client, handed over once.
 #[derive(Default)]
 pub struct SyncConfig {
   google: Mutex<Option<GoogleOauth>>,
-  /// Access tokens by mailbox, with when they stop being good. A token
-  /// lasts an hour; every on-demand fetch would otherwise buy a new one.
-  ///
-  /// By the wall clock, not `Instant`: on macOS an `Instant` stands still
-  /// while the computer sleeps, so after a night asleep a token Google had
-  /// long expired still looked fresh. Gmail refused it, the refusal named
-  /// the full-mail scope as every Gmail refusal does, and Mail asked the
-  /// reader to reconnect for a permission they had (2026-10-24).
-  tokens: Mutex<HashMap<String, (String, SystemTime)>>,
+  /// Access tokens by mailbox, with when they stop being good. Stored as
+  /// Zeroizing<String> so expiry replacement, disconnect, and exit wipe them.
+  tokens: Mutex<HashMap<String, (zeroize::Zeroizing<String>, SystemTime)>>,
 }
 
 const TOKEN_KEEP: Duration = Duration::from_secs(50 * 60);
@@ -573,7 +574,7 @@ pub fn mail_sync_send(
       draft_message_id.as_deref(),
       extra,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(db_user_err)?;
   if provider.is_none() || provider.as_deref() == Some("gmail") {
     wake(&app, &email);
   }
@@ -589,7 +590,7 @@ pub fn mail_outbox_take_due(
 ) -> Result<Vec<serde_json::Value>, String> {
   let email = account.trim().to_lowercase();
   let db = app.state::<MailDb>();
-  let rows = db.outbox_take_due(&email, &provider, crate::db::now_ms()).map_err(|e| e.to_string())?;
+  let rows = db.outbox_take_due(&email, &provider, crate::db::now_ms()).map_err(db_user_err)?;
   Ok(
     rows
       .into_iter()
@@ -615,7 +616,7 @@ pub fn mail_outbox_record_sent(
 ) -> Result<(), String> {
   let email = account.trim().to_lowercase();
   let db = app.state::<MailDb>();
-  db.outbox_record_sent(id).map_err(|e| e.to_string())?;
+  db.outbox_record_sent(id).map_err(db_user_err)?;
   let _ = app.emit(
     SENT_EVENT,
     json!({ "account": email, "id": id, "threadId": thread_id, "rfcMessageId": rfc_message_id }),
@@ -637,10 +638,10 @@ pub fn mail_outbox_unreachable(
   let db = app.state::<MailDb>();
   let now = crate::db::now_ms();
   if unconfirmed == Some(true) {
-    db.outbox_mark_unconfirmed(&email, id, &error).map_err(|e| e.to_string())?;
+    db.outbox_mark_unconfirmed(&email, id, &error).map_err(db_user_err)?;
     return Ok(());
   }
-  let stuck = db.outbox_unreachable(&email, &[id], &error, now).map_err(|e| e.to_string())?;
+  let stuck = db.outbox_unreachable(&email, &[id], &error, now).map_err(db_user_err)?;
   if !stuck.is_empty() {
     let rows: Vec<_> = stuck.iter().map(|r| json!({ "id": r.id, "subject": r.subject })).collect();
     let _ = app.emit(SEND_STUCK_EVENT, json!({ "account": email, "messages": rows, "error": error }));
@@ -652,7 +653,7 @@ pub fn mail_outbox_unreachable(
 #[tauri::command(async)]
 pub fn mail_outbox_clear_unconfirmed(app: AppHandle, account: String, id: i64) -> Result<bool, String> {
   let db = app.state::<MailDb>();
-  db.outbox_clear_unconfirmed(&account.trim().to_lowercase(), id).map_err(|e| e.to_string())
+  db.outbox_clear_unconfirmed(&account.trim().to_lowercase(), id).map_err(db_user_err)
 }
 
 /// Record a server refusal or retryable error on an outbox message.
@@ -667,7 +668,7 @@ pub fn mail_outbox_failed(
 ) -> Result<bool, String> {
   let email = account.trim().to_lowercase();
   let db = app.state::<MailDb>();
-  let gave_up = db.outbox_failed(id, &error, permanent).map_err(|e| e.to_string())?;
+  let gave_up = db.outbox_failed(id, &error, permanent).map_err(db_user_err)?;
   if gave_up {
     let _ = app.emit(
       SEND_FAILED_EVENT,
@@ -681,7 +682,7 @@ pub fn mail_outbox_failed(
 #[tauri::command(async)]
 pub fn mail_sync_outbox(app: AppHandle, account: String) -> Result<Vec<serde_json::Value>, String> {
   let db = app.state::<MailDb>();
-  let rows = db.outbox_list(&account.trim().to_lowercase()).map_err(|e| e.to_string())?;
+  let rows = db.outbox_list(&account.trim().to_lowercase()).map_err(db_user_err)?;
   Ok(rows.iter().map(crate::outbox::row_json).collect())
 }
 
@@ -695,7 +696,7 @@ pub fn mail_outbox_list(app: AppHandle, account: String) -> Result<Vec<serde_jso
 #[tauri::command(async)]
 pub fn mail_sync_outbox_words(app: AppHandle, account: String, id: i64) -> Result<serde_json::Value, String> {
   let db = app.state::<MailDb>();
-  let raw = db.outbox_source(&account.trim().to_lowercase(), id).map_err(|e| e.to_string())?;
+  let raw = db.outbox_source(&account.trim().to_lowercase(), id).map_err(db_user_err)?;
   Ok(raw.map(|raw| crate::outbox::outbox_words(&raw)).unwrap_or(serde_json::Value::Null))
 }
 
@@ -703,23 +704,28 @@ pub fn mail_sync_outbox_words(app: AppHandle, account: String, id: i64) -> Resul
 #[tauri::command(async)]
 pub fn mail_sync_outbox_attachments(app: AppHandle, account: String, id: i64) -> Result<serde_json::Value, String> {
   let db = app.state::<MailDb>();
-  let raw = db.outbox_source(&account.trim().to_lowercase(), id).map_err(|e| e.to_string())?;
+  let raw = db.outbox_source(&account.trim().to_lowercase(), id).map_err(db_user_err)?;
   Ok(raw.map(|raw| crate::outbox::outbox_attachments(&raw)).unwrap_or(serde_json::Value::Null))
 }
 
 #[tauri::command(async)]
 pub fn mail_sync_outbox_cancel(app: AppHandle, account: String, id: i64) -> Result<bool, String> {
   let db = app.state::<MailDb>();
-  db.outbox_cancel(&account.trim().to_lowercase(), id).map_err(|e| e.to_string())
+  db.outbox_cancel(&account.trim().to_lowercase(), id).map_err(db_user_err)
 }
 
 #[tauri::command(async)]
 pub fn mail_sync_outbox_send_now(app: AppHandle, account: String, id: i64) -> Result<bool, String> {
   let email = account.trim().to_lowercase();
   let db = app.state::<MailDb>();
-  let found = db.outbox_send_now(&email, id).map_err(|e| e.to_string())?;
+  let found = db.outbox_send_now(&email, id).map_err(db_user_err)?;
   wake(&app, &email);
   Ok(found)
+}
+
+fn db_user_err(e: crate::db::DbError) -> String {
+  log::warn!("[mail-sync] store error: {e}");
+  e.user_message()
 }
 
 fn wake(app: &AppHandle, email: &str) {
@@ -1377,10 +1383,8 @@ fn set_paused(app: &AppHandle, email: &str, reason: &str) {
 /// rest of the hour — after the reader has already reconnected.
 fn forget_token(app: &AppHandle, email: &str) {
   let config = app.state::<SyncConfig>();
-  let dropped = config.tokens.locked().remove(email);
-  if let Some((mut token, _)) = dropped {
-    zeroize::Zeroize::zeroize(&mut token);
-  }
+  // Dropping Zeroizing<String> overwrites the buffer automatically.
+  let _ = config.tokens.locked().remove(email);
 }
 
 /*
@@ -1403,7 +1407,7 @@ fn credential(app: &AppHandle, email: &str) -> Result<Credential, SyncError> {
       return Ok(Credential::Password(password.to_string()));
     }
   }
-  access_token(app, email).map(Credential::OAuth)
+  access_token(app, email).map(|t| Credential::OAuth(t.as_str().to_string()))
 }
 
 /// Check an app password before the mailbox is saved: sign in to Gmail's
@@ -1411,21 +1415,25 @@ fn credential(app: &AppHandle, email: &str) -> Result<Credential, SyncError> {
 #[tauri::command(async)]
 pub fn mail_check_gmail_app_password(email: String, password: String) -> Result<(), String> {
   let email = email.trim().to_lowercase();
+  let raw_password = zeroize::Zeroizing::new(password);
   // Google shows it in four groups of four; the spaces are not part of it.
-  let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
+  let password = zeroize::Zeroizing::new(
+    raw_password.chars().filter(|c| !c.is_whitespace()).collect::<String>(),
+  );
   if email.is_empty() || password.is_empty() {
     return Err("Enter the Gmail address and the app password".into());
   }
-  let mut client = Client::connect(IMAP_HOST, IMAP_PORT, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+  let mut client = Client::connect(IMAP_HOST, IMAP_PORT, CONNECT_TIMEOUT)
+    .map_err(|_| "Could not connect to Gmail. Check your internet connection.".to_string())?;
   let signed = client.authenticate_plain(&email, &password);
   client.logout();
   signed.map_err(|e| match e {
-    imap::ImapError::Refused { text, .. } => format!("Gmail refused the app password: {text}"),
-    other => other.to_string(),
+    imap::ImapError::Refused { .. } => "Gmail refused the app password. Check the password and try again.".into(),
+    _ => "Could not sign in to Gmail. Try again.".into(),
   })
 }
 
-fn access_token(app: &AppHandle, email: &str) -> Result<String, SyncError> {
+fn access_token(app: &AppHandle, email: &str) -> Result<zeroize::Zeroizing<String>, SyncError> {
   let config = app.state::<SyncConfig>();
   if let Some((token, until)) = config.tokens.locked().get(email) {
     if SystemTime::now() < *until {
@@ -1433,6 +1441,7 @@ fn access_token(app: &AppHandle, email: &str) -> Result<String, SyncError> {
     }
   }
   let token = fresh_access_token(app, email)?;
+  // Replacing an expired entry drops and zeroizes the previous Zeroizing<String>.
   config
     .tokens
     .locked()
@@ -1440,7 +1449,7 @@ fn access_token(app: &AppHandle, email: &str) -> Result<String, SyncError> {
   Ok(token)
 }
 
-fn fresh_access_token(app: &AppHandle, email: &str) -> Result<String, SyncError> {
+fn fresh_access_token(app: &AppHandle, email: &str) -> Result<zeroize::Zeroizing<String>, SyncError> {
   let google = {
     let config = app.state::<SyncConfig>();
     let guard = config.google.locked();
@@ -1451,12 +1460,15 @@ fn fresh_access_token(app: &AppHandle, email: &str) -> Result<String, SyncError>
     .refresh_token("gmail", email)?
     .ok_or_else(|| SyncError::Failed("needs reconnect: no refresh token stored".into()))?;
   let mut form = HashMap::new();
-  form.insert("client_id".to_string(), google.client_id);
-  form.insert("client_secret".to_string(), google.client_secret);
-  form.insert("refresh_token".to_string(), refresh);
+  form.insert("client_id".to_string(), google.client_id.clone());
+  if !google.client_secret.is_empty() {
+    form.insert("client_secret".to_string(), google.client_secret.clone());
+  }
+  form.insert("refresh_token".to_string(), refresh.as_str().to_string());
   form.insert("grant_type".to_string(), "refresh_token".to_string());
-  let reply = tauri::async_runtime::block_on(crate::oauth::oauth_token_request(google.token_endpoint, form))
-    .map_err(SyncError::Failed)?;
+  let mut reply =
+    tauri::async_runtime::block_on(crate::oauth::oauth_token_request(google.token_endpoint.clone(), form))
+      .map_err(SyncError::Failed)?;
   let status = reply.get("status").and_then(|s| s.as_u64()).unwrap_or(0);
   if status != 200 {
     let error = reply
@@ -1471,9 +1483,15 @@ fn fresh_access_token(app: &AppHandle, email: &str) -> Result<String, SyncError>
     };
     return Err(SyncError::Failed(reason));
   }
-  reply
-    .pointer("/body/access_token")
-    .and_then(|t| t.as_str())
-    .map(str::to_string)
-    .ok_or_else(|| SyncError::Failed("token reply had no access token".into()))
+  let token = reply
+    .pointer_mut("/body/access_token")
+    .and_then(|v| match v {
+      serde_json::Value::String(s) => Some(zeroize::Zeroizing::new(std::mem::take(s))),
+      _ => None,
+    })
+    .ok_or_else(|| SyncError::Failed("token reply had no access token".into()))?;
+  if let Some(serde_json::Value::String(rt)) = reply.pointer_mut("/body/refresh_token") {
+    zeroize::Zeroize::zeroize(rt);
+  }
+  Ok(token)
 }

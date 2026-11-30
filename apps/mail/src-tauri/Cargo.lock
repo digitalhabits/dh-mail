@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "digital-habits-mail"
-version = "0.12.20"
+version = "0.12.21"
 dependencies = [
  "log",
  "mail-native",
@@ -2251,6 +2251,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac",
  "keyring",
+ "libc",
  "log",
  "md-5",
  "md4",

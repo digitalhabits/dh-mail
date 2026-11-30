@@ -115,14 +115,10 @@ export function PersonReaderWindow({
     return row.threads[0];
   });
 
-  /**
-   * The window's own title, for the browser popup; the shell sets its own.
-   * The reader names the window after its thread while one is open, so the
-   * person's name is put back when the reader goes.
-   */
+  /** Fixed generic title so contact names are never exposed in OS window titles. */
   React.useEffect(() => {
-    if (!open && row?.name) document.title = row.name;
-  }, [row?.name, open]);
+    document.title = "Digital Habits: Mail";
+  }, []);
 
   const closeSelf = React.useCallback(() => {
     if (isNativeShell()) {

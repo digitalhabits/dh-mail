@@ -70,6 +70,7 @@ public-updater = ["dep:tauri-plugin-updater"]
 # `keyring` (the login keychain) as the fallback and the thing to migrate
 # from; on Windows `keyring` is the Credential Manager.
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 keyring = { version = "3", features = ["apple-native"] }
 # The chat popout is a non-activating panel, so clicking it does not bring
 # this app to the front and take the front from whatever is behind it — a

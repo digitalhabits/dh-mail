@@ -73,12 +73,31 @@ impl OauthListener {
       .clone()
       .ok_or_else(|| "no listener is bound".to_string())?;
 
-    let received = server.recv();
+    let local_port = server
+      .server_addr()
+      .to_ip()
+      .ok_or_else(|| "loopback address has no port".to_string())?
+      .port();
+
+    let received = server
+      .recv_timeout(std::time::Duration::from_secs(300))
+      .map_err(|e| e.to_string())?;
     // Done with it either way — the port goes back, and a cancel arriving
     // after this finds nothing to unblock rather than the next flow's
     // listener.
     self.server.locked().take();
-    let request = received.map_err(|e| e.to_string())?;
+    let request = received.ok_or_else(|| "sign-in timed out waiting for the browser".to_string())?;
+    let peer = request
+      .remote_addr()
+      .ok_or_else(|| "missing peer address on OAuth loopback".to_string())?;
+    if !peer.ip().is_loopback() {
+      let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+      return Err("rejected non-loopback OAuth connection".to_string());
+    }
+    if let Err(reason) = crate::oauth_peer::verify_same_user(peer.port(), local_port) {
+      let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+      return Err(reason);
+    }
     let url = format!("http://127.0.0.1{}", request.url());
     let parsed = url::Url::parse(&url).map_err(|e| e.to_string())?;
     let mut code = None;
@@ -115,7 +134,7 @@ mod tests {
   use std::time::Duration;
 
   fn get(port: u16, query: &str) {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::TcpStream;
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     write!(
@@ -123,6 +142,9 @@ mod tests {
       "GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
     )
     .expect("write");
+    // Stay open until the server answers, as a browser does while waiting for DONE_PAGE.
+    let mut buf = [0u8; 256];
+    let _ = stream.read(&mut buf);
   }
 
   #[test]
@@ -204,32 +226,38 @@ mod tests {
 ///
 /// The command below makes a request that no page could make for itself: from
 /// the app process, with no origin and no same-origin rules. That is the point,
-/// and it is also why the address is not the caller's to choose. Script that
-/// found its way into the webview would otherwise have a way to send anything
-/// anywhere, carrying a client secret.
+/// and it is also why the address is not the caller's to choose.
 const TOKEN_HOSTS: &[&str] = &["login.microsoftonline.com", "oauth2.googleapis.com"];
+const GOOGLE_PROXY_HOST: &str = "plan.digitalhabits.org";
+const GOOGLE_PROXY_PATH: &str = "/api/public/mail/google-token";
 
-/// Post a form to a provider's token endpoint, from outside the browser.
-///
-/// **Microsoft refuses a token request that carries an `Origin` header.** A
-/// webview sends one on every `fetch`, so the exchange fails with AADSTS90023:
-/// cross-origin token redemption is for single-page apps, and a single-page app
-/// gets refresh tokens that last a day. This app is a native client, and a
-/// native client is expected to make this request itself.
-///
-/// The status comes back with the body so the caller reads a refusal the same
-/// way it would read one from `fetch`.
+fn is_allowed_token_endpoint(parsed: &url::Url) -> bool {
+  let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+  if TOKEN_HOSTS.contains(&host.as_str()) {
+    return true;
+  }
+  host == GOOGLE_PROXY_HOST && parsed.path() == GOOGLE_PROXY_PATH
+}
+
+/// Post a form to a provider's token endpoint (or the stateless Google OAuth
+/// token proxy), from outside the browser.
 #[tauri::command]
 pub async fn oauth_token_request(
   endpoint: String,
-  form: HashMap<String, String>,
+  mut form: HashMap<String, String>,
 ) -> Result<Value, String> {
-  let parsed = url::Url::parse(&endpoint).map_err(|e| format!("bad endpoint: {e}"))?;
+  let parsed = url::Url::parse(&endpoint).map_err(|_| "bad endpoint".to_string())?;
   if parsed.scheme() != "https" {
+    for v in form.values_mut() {
+      zeroize::Zeroize::zeroize(v);
+    }
     return Err("a token endpoint must be https".to_string());
   }
   let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-  if !TOKEN_HOSTS.contains(&host.as_str()) {
+  if !is_allowed_token_endpoint(&parsed) {
+    for v in form.values_mut() {
+      zeroize::Zeroize::zeroize(v);
+    }
     return Err(format!("{host} is not a token endpoint this app uses"));
   }
 
@@ -237,18 +265,18 @@ pub async fn oauth_token_request(
     .timeout(std::time::Duration::from_secs(30))
     .build()
     .map_err(|e| e.to_string())?;
-  let response = client
-    .post(parsed)
-    .form(&form)
-    .send()
-    .await
-    .map_err(|e| format!("the token request failed: {e}"))?;
+  let response_res = client.post(parsed).form(&form).send().await;
+  // Wipe all sensitive form values (refresh_token, code, code_verifier, client_secret) immediately.
+  for v in form.values_mut() {
+    zeroize::Zeroize::zeroize(v);
+  }
+  let response = response_res.map_err(|e| format!("the token request failed: {}", e.without_url()))?;
 
   let status = response.status().as_u16();
-  let text = response.text().await.unwrap_or_default();
+  let text = zeroize::Zeroizing::new(response.text().await.unwrap_or_default());
   // A gateway can answer HTML. The caller needs the status either way, so a
   // body that will not parse is reported rather than thrown away.
-  let body: Value = serde_json::from_str(&text).unwrap_or(json!({ "error": text }));
+  let body: Value = serde_json::from_str(&text).unwrap_or(json!({ "error": "unexpected_response" }));
   Ok(json!({ "status": status, "body": body }))
 }
 
@@ -270,6 +298,11 @@ mod token_request_tests {
     // A host that merely ends with an allowed one is a different host.
     assert!(refuse("https://login.microsoftonline.com.evil.test/t")
       .contains("not a token endpoint"));
+    // On the proxy host, only the exact token proxy path is allowed.
+    assert!(refuse("https://plan.digitalhabits.org/api/ping")
+      .contains("not a token endpoint"));
+    let allowed = url::Url::parse("https://plan.digitalhabits.org/api/public/mail/google-token").unwrap();
+    assert!(is_allowed_token_endpoint(&allowed));
   }
 
   #[test]

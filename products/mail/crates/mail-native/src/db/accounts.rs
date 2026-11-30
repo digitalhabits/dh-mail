@@ -258,9 +258,9 @@ impl MailDb {
     let Some(owner_id) = owner else {
       return Ok(Value::Null);
     };
-    match self.vault.read(&provider, &email)? {
+    match self.vault.read(&provider, &email)?.map(zeroize::Zeroizing::new) {
       Some(refresh_token) => Ok(json!({
-        "refreshToken": refresh_token,
+        "refreshToken": refresh_token.as_str(),
         "ownerId": owner_id,
       })),
       None => Ok(Value::Null),
@@ -272,7 +272,7 @@ impl MailDb {
     let provider = str_arg(args, "provider")?;
     crate::account_exchange::refuse_token_operation(&provider, "accounts.replaceToken")?;
     let email = str_arg(args, "email")?;
-    let token = str_arg(args, "refreshToken")?;
+    let token = zeroize::Zeroizing::new(str_arg(args, "refreshToken")?);
     self.vault.store(&provider, &email, &token)?;
     let conn = self.conn_mut();
     conn.execute(

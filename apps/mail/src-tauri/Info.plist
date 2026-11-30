@@ -9,9 +9,5 @@
 	-->
 	<key>NSContactsUsageDescription</key>
 	<string>Digital Habits: Mail reads your contacts to complete names and addresses when you write a message. It never changes them.</string>
-  <key>NSMicrophoneUsageDescription</key>
-  <string>Digital Habits: Mail uses the microphone when you dictate a note or a message.</string>
-  <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Digital Habits: Mail turns your dictation into text. Speech is processed by Apple's speech recognition.</string>
 </dict>
 </plist>

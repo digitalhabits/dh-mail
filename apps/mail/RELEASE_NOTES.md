@@ -1,5 +1,14 @@
 ## What is new
 
+**Security hardening (0.12.21)**
+- Every network request now uses HTTPS or TLS. Remote images upgrade from http to https, and Exchange server discovery uses HTTPS only.
+- Google sign-in no longer stores a client secret inside the app.
+- The local sign-in listener checks that the connecting browser belongs to your own computer user account.
+- Passwords and sign-in tokens are cleared from native memory as soon as Mail finishes with them.
+- Error messages now hide technical database, keychain, and mail server internals.
+- Secondary Mail windows use the fixed title Digital Habits: Mail so subjects and names do not appear in window titles.
+- Release builds add strong stack-canary protection on macOS and full Control Flow Guard coverage on Windows.
+
 **Reliable sending on poor connections (0.12.20)**
 - An outgoing mail stays inside a dashed bubble until the server confirms delivery. While you wait for a connection, the bubble shows Try now, Edit, and Cancel.
 - Exchange and Outlook now save outgoing mail in the local outbox, just like Gmail. When your connection comes back, the mail sends automatically, even after sleep or a restart.

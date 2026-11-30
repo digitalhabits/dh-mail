@@ -212,10 +212,16 @@ macro_rules! mail_commands {
       // A message another app left, for the page to take on load.
       mail_native::popout::take_mail_compose_seed,
       // Drafts another program on this computer left (drafts_inbox.rs).
+      // Team build only: keeps the public app free of file-drop IPC folders.
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::take_drafts_inbox,
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::reject_drafts_inbox,
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::drafts_inbox_path,
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::note_drafts_inbox,
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::show_main_window,
       mail_native::commands::mail_store_call,
       mail_native::pending::set_pending_mail_writes,
@@ -529,8 +535,9 @@ pub fn run() {
           mail_native::popout::show_main_after_last_reply(window.app_handle(), window.label());
         }
       }
-      // Another app brings Mail forward when it has left a message.
+      // Another app brings Mail forward when it has left a message (team build only).
       // See mail_native::handoff.
+      #[cfg(feature = "team")]
       tauri::WindowEvent::Focused(true) if window.label() == "main" => {
         use tauri::Manager as _;
         mail_native::handoff::deliver_waiting(window.app_handle());
@@ -589,10 +596,11 @@ pub fn run() {
       mail_native::setup_store(app.handle(), data_dir)
         .map_err(std::io::Error::other)?;
 
-      // A message another app left before Mail was running.
+      // A message another app left before Mail was running (team build only).
+      #[cfg(feature = "team")]
       mail_native::handoff::deliver_waiting(app.handle());
-      // Drafts another program leaves: looked for from here as well as from
-      // the page, which slows down in the background (drafts_inbox.rs).
+      // Drafts another program leaves (team build only; drafts_inbox.rs).
+      #[cfg(feature = "team")]
       mail_native::drafts_inbox::start_watch(app.handle().clone());
 
       // New versions, for a team build.

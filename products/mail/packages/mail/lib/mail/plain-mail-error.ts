@@ -18,6 +18,9 @@ const BY_CODE: Record<string, string> = {
   "ews:unavailable": "The mail server is not answering just now. Try again in a minute.",
   "ews:http": "The mail server gave an error. Try again in a minute.",
   "ews:refused": "The mail server did not accept the password. Sign in to this mailbox again in Settings.",
+  "ews:fault": "The mail server could not complete the request. Try again in a minute.",
+  "ews:parse": "The mail server returned an unreadable response. Try again in a minute.",
+  "ews:no-scheme": "The mail server offers no sign-in method that this app supports.",
 };
 
 /** The Rust side's words when the server gave no message for an item id. */
