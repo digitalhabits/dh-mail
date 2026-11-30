@@ -141,7 +141,7 @@ export function ScheduledMessageView({ held }: { held: MailScheduledMessage }) {
   const shortcuts = useMailShortcuts();
   const { startCompose } = usePageCompose();
   const t = useMailT();
-  const late = held.status === "failed";
+  const late = held.status === "failed" || held.status === "unconfirmed" || held.status === "stuck";
   const hasWords = Boolean(held.bodyHtml || held.bodyText);
   const html = React.useMemo(() => (held.bodyHtml ? sanitizeEmailHtml(held.bodyHtml) : ""), [held.bodyHtml]);
   const dark = useMailColorMode() === "dark";

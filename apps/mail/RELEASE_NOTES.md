@@ -1,5 +1,17 @@
 ## What is new
 
+**Reliable sending on poor connections (0.12.20)**
+- An outgoing mail stays inside a dashed bubble until the server confirms delivery. While you wait for a connection, the bubble shows Try now, Edit, and Cancel.
+- Exchange and Outlook now save outgoing mail in the local outbox, just like Gmail. When your connection comes back, the mail sends automatically, even after sleep or a restart.
+- If the connection drops during an upload, Mail marks the bubble as Delivery not confirmed and checks Sent Items before a retry. Your recipient never gets two copies.
+- Attachments on outgoing mail now show their file size instead of a stuck Sending label.
+
+**Fixes and polish in 0.12.20**
+- On the welcome screen, the theme picker sits in a framed card, selection borders are clearer, and Find your way around is interactive.
+- On a narrow mail list, conversation counts and Draft labels stay clear of the date.
+- When you scroll beside an open reply box, the conversation above scrolls first.
+- The update bar stays clear of the window buttons.
+
 **Bcc on the mail you send (0.12.19)**
 - A mail that you sent now shows who got it as Bcc. Open the details of the mail to see the Bcc line under Cc. Only you see it: the other people never get your Bcc list.
 - Search now finds a mail when the person you look for got it as Bcc.

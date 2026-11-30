@@ -188,6 +188,7 @@ export function useThreadChrome({
 /** The effects that run last, editing a scheduled reply, the bubbles' actions, the thread's start, find, and the composer's keys. */
 export function useThreadPaneLate({
   account,
+  actOnThreadOutbox,
   adoptStoredDraft,
   dropSettledOutboxRows,
   floatReply,
@@ -211,6 +212,7 @@ export function useThreadPaneLate({
   popOutThread,
   printThread,
   quoteFromMessage,
+  replaceAttachments,
   replyQuoting,
   resetOutbox,
   scrollRef,
@@ -229,8 +231,8 @@ export function useThreadPaneLate({
   thread,
   threadId,
 }: Pick<ReturnType<typeof useThreadPaneSetup>, "loadImagesByDefault" | "olderParts" | "shortcuts" | "stream" | "thread"> &
-  Pick<ReturnType<typeof useReplyState>, "mode" | "setQuoteMessageId" | "setReplyFocus"> &
-  Pick<ReturnType<typeof useReplySpace>, "forwarding" | "scrollRef" | "setOriginalOf"> &
+  Pick<ReturnType<typeof useReplyState>, "actOnThreadOutbox" | "mode" | "setQuoteMessageId" | "setReplyFocus"> &
+  Pick<ReturnType<typeof useReplySpace>, "forwarding" | "replaceAttachments" | "scrollRef" | "setOriginalOf"> &
   Pick<ReturnType<typeof useComposerAndStream>, "focusReply" | "openComposer" | "pinchRef" | "skipOpenPinRef"> &
   Pick<ReturnType<typeof useReplyFlow>, "adoptStoredDraft" | "floatReply" | "forwardMessage" | "popOutThread" | "printThread" | "replyQuoting" | "startReply"> &
   Pick<ReturnType<typeof useThreadSending>, "dropSettledOutboxRows" | "quoteFromMessage" | "resetOutbox" | "send" | "sendForward" | "sendQuickReply" | "setReplacesScheduled" | "startForward"> &
@@ -255,6 +257,32 @@ export function useThreadPaneLate({
       setReplacesScheduled({ account, id: message.id, sendAt: message.sendAt }); focusReply();
     },
     [account, focusReply, openComposer, setReplacesScheduled]
+  );
+  /** Take a queued/failed persistent outbox message back into the reply composer. */
+  const editThreadOutbox = React.useCallback(
+    async (message: MailScheduledMessage) => {
+      const content = await actOnThreadOutbox(message.id, "edit");
+      const html = content?.html ?? message.bodyHtml;
+      const text = content?.text ?? message.bodyText;
+      openComposer({
+        mode: "reply",
+        reply: html ? dropRemoteImagesForEditing(html) : text,
+      });
+      if (content?.attachments?.length) {
+        replaceAttachments(
+          content.attachments.map((a, idx) => ({
+            id: `outbox-${message.id}-${idx}`,
+            filename: a.filename,
+            mimeType: a.mimeType,
+            size: a.size,
+            contentBase64: a.contentBase64,
+            progress: 100,
+          }))
+        );
+      }
+      focusReply();
+    },
+    [actOnThreadOutbox, focusReply, openComposer, replaceAttachments]
   );
   const bubbleActions = React.useCallback(
     (m: MailMessage) => ({
@@ -387,5 +415,5 @@ export function useThreadPaneLate({
     setReplyFocus,
     shortcuts,
   });
-  return { bubbleActions, editScheduled, find, firstMessage, firstPeekAllowImages, firstPeekHtml, firstPeekOpen, goToFirstMessage, goToMessage, latestId, newestKnown, loadingToStart, setFirstPeekOpen, threadOverflows };
+  return { bubbleActions, editScheduled, editThreadOutbox, find, firstMessage, firstPeekAllowImages, firstPeekHtml, firstPeekOpen, goToFirstMessage, goToMessage, latestId, newestKnown, loadingToStart, setFirstPeekOpen, threadOverflows };
 }

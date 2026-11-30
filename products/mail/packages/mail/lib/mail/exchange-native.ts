@@ -309,6 +309,11 @@ export function disconnectExchange(account: string): Promise<void> {
   return call("mail_ews_disconnect", { account });
 }
 
+/** Check whether Sent Items already holds a message with this RFC Message-ID. */
+export function findExchangeSentByMessageId(account: string, messageId: string): Promise<string | null> {
+  return call("mail_ews_find_sent_by_message_id", { account, messageId });
+}
+
 /** One line for the console: the inbox name and its counts. */
 export function describeInbox(summary: ExchangeFolderSummary): string {
   return (

@@ -50,7 +50,11 @@ export function OutboxRowMenu({
         <>
           <button type="button" role="menuitem" className={MENU_ITEM} onClick={run(() => onAct(held, "sendNow"))}>
             <Send className={MENU_ICON} aria-hidden />
-            {held.status === "failed" ? t("tryAgain") : t("sendNow")}
+            {held.status === "unconfirmed"
+              ? t("checkSent")
+              : held.status === "failed"
+                ? t("tryAgain")
+                : t("sendNow")}
           </button>
           <button type="button" role="menuitem" className={MENU_ITEM} onClick={run(() => onAct(held, "cancel"))}>
             <Ban className={MENU_ICON} aria-hidden />

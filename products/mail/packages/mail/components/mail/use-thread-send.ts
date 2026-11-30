@@ -70,6 +70,7 @@ import type {
 import type { useDraftAttachments } from "@/components/mail/draft-attachments";
 import type { useThreadComposer } from "@/components/mail/use-thread-composer";
 import { readyAttachmentsForDraft } from "@/lib/mail/local-drafts";
+import { newRfcMessageId, normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { forwardPayload } from "@/components/mail/forward-payload";
 
 
@@ -190,7 +191,7 @@ export function useThreadSend(input: ThreadSendInput) {
   const { clearForgottenAttachment, confirmingIds, dispatchOutboxSend, forgottenAttachment, outbox, paneAliveRef, putBackFromOutbox, sending, setConfirmingIds, setForgottenAttachment, setOutbox } = useSendOutbox({ account, focusReply, mode, onChatPromoted, onChatThreadChanged, onSent, readableAttachments, restoreComposer, restoreForwardBoxes, setThread, threadId });
   const { armedSendAt, armedSendAtRef, editingScheduled, replacesRef, setArmedSendAt, setReplacesScheduled } = useSendSchedule({ mode });
   const { deliver } = useSendLaunch({ account, closeComposer, closeFloatingCardRef, dispatchOutboxSend, floating, handOverComposer, handsOverSend, loadScheduled, mode, paneAliveRef, putBackFromOutbox, readableAttachments, setArmedSendAt, setOutbox, setThread, threadId });
-  const { editOutboxSend, retryOutboxSend, send } = useSendReply({ account, armedSendAtRef, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, fromAccount, historyAppendix, importedDraftRef, includeSignature, mode, olderParts, outbox, outgoingSubject, putBackFromOutbox, quoteMessageId, quotePayload, replacesRef, reply, replyText, sending, setForgottenAttachment, showCc, signatureHtml, startsNewThread, subjectDraft, thread, threadId, toList, updateRecordsAfterSend });
+  const { cancelOutboxSend, editOutboxSend, retryOutboxSend, send } = useSendReply({ account, armedSendAtRef, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, fromAccount, historyAppendix, importedDraftRef, includeSignature, mode, olderParts, outbox, outgoingSubject, putBackFromOutbox, quoteMessageId, quotePayload, replacesRef, reply, replyText, sending, setForgottenAttachment, setOutbox, setThread, showCc, signatureHtml, startsNewThread, subjectDraft, thread, threadId, toList, updateRecordsAfterSend });
   const { dropSettledOutboxRows, resetOutbox, sendForward, sendQuickReply } = useSendOthers({ account, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, forwardFiles, forwardSource, fromAccount, includeSignature, olderParts, outgoingSubject, quoteMessageId, quotePayload, reply, replySubject, replyText, sending, setConfirmingIds, setOutbox, setThread, showCc, signatureHtml, subjectDraft, thread, threadId, toList });
 
   return {
@@ -208,6 +209,7 @@ export function useThreadSend(input: ThreadSendInput) {
     sendQuickReply,
     retryOutboxSend,
     editOutboxSend,
+    cancelOutboxSend,
     resetOutbox,
     dropSettledOutboxRows,
   };
@@ -332,6 +334,103 @@ export function useSendOutbox({
       });
     }, 220);
   }, []);
+  const outboxRef = React.useRef(outbox);
+  outboxRef.current = outbox;
+  /*
+    Listen for background outbox worker events (`mail-sync-sent`,
+    `mail-sync-send-failed`, `mail-sync-send-stuck`). While a message is
+    persisted in SQLite outbox, its bubble stays dashed until the worker
+    confirms delivery, and updates live if the network drops or the server
+    refuses it.
+  */
+  React.useEffect(() => {
+    const tauriEvent = (
+      window as unknown as {
+        __TAURI__?: {
+          event?: {
+            listen: (
+              name: string,
+              cb: (ev: { payload?: Record<string, unknown> }) => void
+            ) => Promise<() => void>;
+          };
+        };
+      }
+    ).__TAURI__?.event;
+    if (!tauriEvent?.listen) return;
+    let cancelled = false;
+    const unlisten: (() => void)[] = [];
+    const matchLocal = (payload?: Record<string, unknown>): [string, OutboxEntry] | null => {
+      if (!payload) return null;
+      const id = typeof payload.id === "number" ? payload.id : null;
+      const rfc = normalizeRfcMessageId(
+        typeof payload.rfcMessageId === "string" ? payload.rfcMessageId : null
+      );
+      for (const [localId, entry] of Object.entries(outboxRef.current)) {
+        if (id != null && entry.outboxId === id) return [localId, entry];
+        if (rfc && normalizeRfcMessageId(entry.request.rfcMessageId) === rfc) {
+          return [localId, entry];
+        }
+      }
+      return null;
+    };
+    const bind = (name: string, cb: (ev: { payload?: Record<string, unknown> }) => void) => {
+      void tauriEvent
+        .listen(name, cb)
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten.push(fn);
+        })
+        .catch(() => {});
+    };
+    bind("mail-sync-sent", (ev) => {
+      const hit = matchLocal(ev.payload);
+      if (!hit) return;
+      const [localId, entry] = hit;
+      markOutboxConfirmed(localId);
+      if (entry.forward) {
+        sayDone(mailSay("forwardedTo", { who: entry.forward.who }));
+      } else if (entry.startsNewThread) {
+        sayDone(mailSay("sent"));
+        noteReplyUnderNewSubject(account, threadId, entry);
+      }
+      onSent?.(entry.request.account);
+      scheduleThreadRefetchAfterSend(account, threadId, setThread);
+    });
+    bind("mail-sync-send-failed", (ev) => {
+      const hit = matchLocal(ev.payload);
+      if (!hit) return;
+      const [localId, entry] = hit;
+      const unconfirmed = Boolean(ev.payload?.unconfirmed);
+      const error = typeof ev.payload?.error === "string" ? ev.payload.error : undefined;
+      setOutbox((prev) => ({
+        ...prev,
+        [localId]: { ...entry, status: unconfirmed ? "unconfirmed" : "failed", error },
+      }));
+    });
+    bind("mail-sync-send-stuck", (ev) => {
+      const messages = Array.isArray(ev.payload?.messages)
+        ? (ev.payload.messages as { id?: number }[])
+        : [];
+      const stuckIds = new Set(messages.map((m) => m.id).filter((id): id is number => typeof id === "number"));
+      const error = typeof ev.payload?.error === "string" ? ev.payload.error : undefined;
+      if (!stuckIds.size) return;
+      setOutbox((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [localId, entry] of Object.entries(prev)) {
+          if (entry.outboxId != null && stuckIds.has(entry.outboxId)) {
+            next[localId] = { ...entry, status: "stuck", error };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+      for (const fn of unlisten) fn();
+    };
+  }, [account, threadId, markOutboxConfirmed, onSent, setThread]);
   const dispatchOutboxSendRef = React.useRef<
     ((localId: string, entry: OutboxEntry) => Promise<void>) | null
   >(null);
@@ -354,6 +453,9 @@ export function useSendOutbox({
             chat?: MailChatRef;
             threadId?: string;
             rotated?: boolean;
+            rfcMessageId?: string;
+            queued?: boolean;
+            outboxId?: number;
           }
         >("/api/mail/send", {
           method: "POST",
@@ -402,6 +504,36 @@ export function useSendOutbox({
             current ? { ...current, chat: json.chat } : current
           );
           onChatPromoted(json.chat);
+        }
+        if (json.queued) {
+          // Persisted in the local SQLite outbox — keep the bubble dashed
+          // until the worker emits `mail-sync-sent`.
+          const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+          setOutbox((prev) => ({
+            ...prev,
+            [localId]: {
+              ...entry,
+              status: offline ? "waiting" : "sending",
+              outboxId: json.outboxId,
+              request: {
+                ...entry.request,
+                ...(json.rfcMessageId ? { rfcMessageId: json.rfcMessageId } : null),
+              },
+            },
+          }));
+          if (json.rfcMessageId) {
+            setThread((current) =>
+              current
+                ? {
+                    ...current,
+                    messages: current.messages.map((m) =>
+                      m.id === localId ? { ...m, rfcMessageId: json.rfcMessageId } : m
+                    ),
+                  }
+                : current
+            );
+          }
+          return;
         }
         // Provider accepted the send — color the bubble in. Thread refetch
         // still replaces local-* with the real message id when it appears.
@@ -540,6 +672,8 @@ export function useSendReply({
   replyText,
   sending,
   setForgottenAttachment,
+  setOutbox,
+  setThread,
   showCc,
   signatureHtml,
   startsNewThread,
@@ -549,9 +683,9 @@ export function useSendReply({
   toList,
   updateRecordsAfterSend,
 }: { deliver: Deliver } &
-  Pick<ReturnType<typeof useSendOutbox>, "dispatchOutboxSend" | "outbox" | "putBackFromOutbox" | "sending" | "setForgottenAttachment"> &
+  Pick<ReturnType<typeof useSendOutbox>, "dispatchOutboxSend" | "outbox" | "putBackFromOutbox" | "sending" | "setForgottenAttachment" | "setOutbox"> &
   Pick<ReturnType<typeof useSendSchedule>, "armedSendAtRef" | "replacesRef"> &
-  Pick<ThreadSendInput, "account" | "attachItems" | "attachmentPayload" | "attachmentsReady" | "bccList" | "ccList" | "editRecipients" | "fromAccount" | "historyAppendix" | "importedDraftRef" | "includeSignature" | "mode" | "olderParts" | "outgoingSubject" | "quoteMessageId" | "quotePayload" | "reply" | "replyText" | "showCc" | "signatureHtml" | "startsNewThread" | "subjectDraft" | "thread" | "threadId" | "toList" | "updateRecordsAfterSend">) {
+  Pick<ThreadSendInput, "account" | "attachItems" | "attachmentPayload" | "attachmentsReady" | "bccList" | "ccList" | "editRecipients" | "fromAccount" | "historyAppendix" | "importedDraftRef" | "includeSignature" | "mode" | "olderParts" | "outgoingSubject" | "quoteMessageId" | "quotePayload" | "reply" | "replyText" | "setThread" | "showCc" | "signatureHtml" | "startsNewThread" | "subjectDraft" | "thread" | "threadId" | "toList" | "updateRecordsAfterSend">) {
   const send = React.useCallback(async (
     sendAtPicked?: string,
     extras?: { updateRecords?: boolean },
@@ -631,6 +765,7 @@ export function useSendReply({
     const pickedQuote = quoteMessageId && chatNoQuote ? quotePayload : undefined;
     const noQuote = chatNoQuote;
     const localId = `local-${Date.now()}`;
+    const rfcMessageId = newRfcMessageId(fromAccount);
     const localQuote =
       !noQuote && historyAppendix
         ? { text: historyAppendix.text, html: historyAppendix.html }
@@ -676,6 +811,7 @@ export function useSendReply({
         threadId: crossAccount || startsNewThread ? undefined : threadId,
         inReplyTo: thread.reply.inReplyTo,
         references: thread.reply.references,
+        rfcMessageId,
         // The tail is rebuilt from the thread, not inherited from the
         // mail being answered — so it survives a chat-style mail in the
         // middle, and ticking the box back on really brings it back.
@@ -707,6 +843,7 @@ export function useSendReply({
         ? null
         : {
             id: localId,
+            rfcMessageId,
             fromName: "You",
             fromEmail: fromAccount,
             toEmails: flatTo.emails,
@@ -793,21 +930,101 @@ export function useSendReply({
   const retryOutboxSend = React.useCallback(
     (localId: string) => {
       const entry = outbox[localId];
-      if (!entry || entry.status !== "failed" || sending) return;
+      if (
+        !entry ||
+        (entry.status !== "failed" &&
+          entry.status !== "unconfirmed" &&
+          entry.status !== "waiting" &&
+          entry.status !== "stuck") ||
+        sending
+      ) {
+        return;
+      }
+      // Refresh the local bubble's sentAt so providers that rewrite Message-ID
+      // (Outlook Graph) still match it after a long delay.
+      setThread((current) =>
+        current
+          ? {
+              ...current,
+              messages: current.messages.map((m) =>
+                m.id === localId ? { ...m, sentAt: new Date().toISOString() } : m
+              ),
+            }
+          : current
+      );
+      if (entry.outboxId != null) {
+        setOutbox((prev) => ({ ...prev, [localId]: { ...entry, status: "sending", error: undefined } }));
+        void apiJson("/api/mail/outbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account: entry.request.account,
+            id: String(entry.outboxId),
+            action: "retry",
+          }),
+        }).catch((err: unknown) => {
+          setOutbox((prev) => ({
+            ...prev,
+            [localId]: { ...entry, status: "failed", error: plainMailError(err) },
+          }));
+        });
+        return;
+      }
       void dispatchOutboxSend(localId, entry);
     },
-    [outbox, sending, dispatchOutboxSend]
+    [outbox, sending, dispatchOutboxSend, setOutbox, setThread]
   );
-  /** Edit on a bubble that failed: back into the composer, as it was written. */
+  /** Edit on a bubble that failed or is waiting: cancel any queued row and restore composer. */
   const editOutboxSend = React.useCallback(
     (localId: string) => {
       const entry = outbox[localId];
       if (!entry) return;
+      if (entry.outboxId != null) {
+        void apiJson("/api/mail/outbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account: entry.request.account,
+            id: String(entry.outboxId),
+            action: "cancel",
+          }),
+        }).catch(() => {});
+      }
       putBackFromOutbox(localId, entry);
     },
     [outbox, putBackFromOutbox]
   );
-  return { editOutboxSend, retryOutboxSend, send };
+  /** Cancel/delete an unsent or failed local outbox bubble without reopening composer. */
+  const cancelOutboxSend = React.useCallback(
+    (localId: string) => {
+      const entry = outbox[localId];
+      if (!entry) return;
+      if (entry.outboxId != null) {
+        void apiJson("/api/mail/outbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account: entry.request.account,
+            id: String(entry.outboxId),
+            action: "cancel",
+          }),
+        }).catch(() => {});
+      }
+      setOutbox((prev) => {
+        if (!(localId in prev)) return prev;
+        const next = { ...prev };
+        delete next[localId];
+        return next;
+      });
+      setThread((current) =>
+        current
+          ? { ...current, messages: current.messages.filter((m) => m.id !== localId) }
+          : current
+      );
+    },
+    [outbox, setOutbox, setThread]
+  );
+  return { cancelOutboxSend, editOutboxSend, retryOutboxSend, send };
 }
 
 /** Forwarding, the quick reply, and clearing the Outbox. */
@@ -982,6 +1199,7 @@ export function useSendOthers({
       // the one line it is about.
       const noQuote = true;
       const localId = `local-${Date.now()}`;
+      const rfcMessageId = newRfcMessageId(account);
       const entry: OutboxEntry = {
         status: "sending",
         mode: "reply",
@@ -1004,6 +1222,7 @@ export function useSendOthers({
           threadId,
           inReplyTo: thread.reply.inReplyTo,
           references: thread.reply.references,
+          rfcMessageId,
           noQuote: noQuote || undefined,
           messageCount:
             olderParts.reduce((n, p) => n + p.messages.length, 0) +
@@ -1019,6 +1238,7 @@ export function useSendOthers({
                 ...current.messages,
                 {
                   id: localId,
+                  rfcMessageId,
                   fromName: "You",
                   fromEmail: account,
                   toEmails: thread.reply.to,

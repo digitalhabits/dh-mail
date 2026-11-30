@@ -37,6 +37,7 @@ export function useThreadScheduled({
    * forgotten about.
    */
   const [scheduled, setScheduled] = React.useState<MailScheduledMessage[]>([]);
+  const [threadOutbox, setThreadOutbox] = React.useState<MailScheduledMessage[]>([]);
   const loadScheduled = React.useCallback(async () => {
     try {
       const json = await apiJson<{ messages?: MailScheduledMessage[] }>(
@@ -49,13 +50,97 @@ export function useThreadScheduled({
       // Nothing held, or the provider would not say. Either way, show none.
       setScheduled([]);
     }
+    try {
+      const outboxJson = await apiJson<{ messages?: MailScheduledMessage[] }>(
+        `/api/mail/outbox?account=${encodeURIComponent(
+          account
+        )}&threadId=${encodeURIComponent(threadId)}`
+      );
+      setThreadOutbox(outboxJson.messages ?? []);
+    } catch {
+      setThreadOutbox([]);
+    }
   }, [account, threadId]);
   React.useEffect(() => {
     void loadScheduled();
     // Read again when one changes elsewhere: an Undo of a Delete brings
-    // its bubble back here.
-    return onScheduledChanged(() => void loadScheduled());
-  }, [loadScheduled]);
+    // its bubble back here, and outbox worker events update sending rows.
+    const stopScheduled = onScheduledChanged(() => void loadScheduled());
+    const onOnline = () => void loadScheduled();
+    window.addEventListener("online", onOnline);
+    let cancelled = false;
+    const unlisten: (() => void)[] = [];
+    const tauriEvent = (
+      window as unknown as {
+        __TAURI__?: { event?: { listen: (name: string, cb: () => void) => Promise<() => void> } };
+      }
+    ).__TAURI__?.event;
+    if (tauriEvent?.listen) {
+      for (const name of ["mail-sync-sent", "mail-sync-send-failed", "mail-sync-send-stuck"]) {
+        void tauriEvent
+          .listen(name, () => {
+            void loadScheduled();
+            if (name === "mail-sync-sent") {
+              scheduleThreadRefetchAfterSend(account, threadId, setThread);
+            }
+          })
+          .then((fn) => {
+            if (cancelled) fn();
+            else unlisten.push(fn);
+          })
+          .catch(() => {});
+      }
+    }
+    return () => {
+      cancelled = true;
+      stopScheduled();
+      window.removeEventListener("online", onOnline);
+      for (const fn of unlisten) fn();
+    };
+  }, [account, threadId, loadScheduled, setThread]);
+  const actOnThreadOutbox = React.useCallback(
+    async (
+      id: string,
+      action: "retry" | "cancel" | "edit"
+    ): Promise<{
+      text: string;
+      html: string | null;
+      cc: string[];
+      attachments: { filename: string; mimeType: string; size: number; contentBase64: string }[];
+    } | null> => {
+      if (action === "cancel") {
+        setThreadOutbox((cur) => cur.filter((m) => m.id !== id));
+      } else if (action === "retry") {
+        setThreadOutbox((cur) =>
+          cur.map((m) => (m.id === id ? { ...m, status: "sending", error: undefined } : m))
+        );
+      }
+      try {
+        const res = await apiJson<{
+          content?: {
+            text: string;
+            html: string | null;
+            cc: string[];
+            attachments: { filename: string; mimeType: string; size: number; contentBase64: string }[];
+          } | null;
+        }>("/api/mail/outbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ account, id, action }),
+        });
+        if (action === "edit") {
+          setThreadOutbox((cur) => cur.filter((m) => m.id !== id));
+        }
+        notifyScheduledChanged();
+        return res.content ?? null;
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Couldn't change the message");
+        void loadScheduled();
+        return null;
+      }
+    },
+    [account, loadScheduled]
+  );
   const actOnScheduled = React.useCallback(
     async (
       id: string,
@@ -119,7 +204,9 @@ export function useThreadScheduled({
 
   return {
     actOnScheduled,
+    actOnThreadOutbox,
     loadScheduled,
     scheduled: shown,
+    threadOutbox,
   };
 }

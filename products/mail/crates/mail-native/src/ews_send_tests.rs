@@ -114,3 +114,47 @@ fn a_draft_already_gone_is_deleted() {
   let server = fx::serve(handler);
   assert!(run(delete_draft(&fx::client(&server.url), &fx::item_id(3), true)).is_ok());
 }
+
+#[test]
+fn find_sent_by_message_id_builds_valid_sentitems_restriction() {
+  let xml = find_sent_by_message_id_request("<abc123@example.com>").unwrap();
+  assert!(xml.contains(r#"<t:DistinguishedFolderId Id="sentitems""#), "{xml}");
+  assert!(xml.contains(r#"FieldURI="message:InternetMessageId""#), "{xml}");
+  assert!(xml.contains(r#"Value="&lt;abc123@example.com&gt;""#), "{xml}");
+  assert!(matches!(find_sent_by_message_id_request("   "), Err(EwsError::Invalid(_))));
+}
+
+#[test]
+fn find_sent_by_message_id_detects_sent_copy_or_absence() {
+  let found_xml = concat!(
+    r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">"#,
+    r#"<s:Header><t:ServerVersionInfo MajorVersion="15" MinorVersion="2"/></s:Header>"#,
+    r#"<s:Body><m:FindItemResponse>"#,
+    r#"<m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode>"#,
+    r#"<m:RootFolder IncludesLastItemInRange="true"><t:Items><t:Message><t:ItemId Id="sent-item-42" ChangeKey="ck1"/></t:Message></t:Items></m:RootFolder>"#,
+    r#"</m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>"#
+  );
+  let empty_xml = concat!(
+    r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">"#,
+    r#"<s:Header><t:ServerVersionInfo MajorVersion="15" MinorVersion="2"/></s:Header>"#,
+    r#"<s:Body><m:FindItemResponse>"#,
+    r#"<m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode>"#,
+    r#"<m:RootFolder IncludesLastItemInRange="true"><t:Items/></m:RootFolder>"#,
+    r#"</m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>"#
+  );
+  let handler: Handler = Arc::new(move |op, body| match op {
+    "FindItem" if body.contains("already-sent@example.com") => (200, found_xml.to_string()),
+    "FindItem" => (200, empty_xml.to_string()),
+    _ => (500, fx::fault("ErrorInvalidRequest", "unexpected")),
+  });
+  let server = fx::serve(handler);
+  let client = fx::client(&server.url);
+  assert_eq!(
+    run(find_sent_by_message_id(&client, "<already-sent@example.com>")).unwrap(),
+    Some("sent-item-42".into())
+  );
+  assert_eq!(
+    run(find_sent_by_message_id(&client, "<never-sent@example.com>")).unwrap(),
+    None
+  );
+}

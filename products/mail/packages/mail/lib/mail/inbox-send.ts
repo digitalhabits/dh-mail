@@ -15,6 +15,14 @@ import { exchangeSenderName, sendExchangeMessage } from "@/lib/mail/exchange-sen
 import { discardExchangeDraft, discardOwnDraftCopiesInThread } from "@/lib/mail/exchange-drafts";
 import { localStoreServes } from "@/lib/mail/local-store";
 import {
+  attachmentSummaries,
+  flushExchangeOutbox,
+  flushOutlookOutbox,
+  isMissingTauriCommand,
+  tryEnqueueProviderOutbox,
+  type OutlookOutboxPayload,
+} from "@/lib/mail/provider-outbox";
+import {
   canScheduleFromDraft,
   cancelScheduledDraft,
   deleteScheduledDraft,
@@ -211,30 +219,51 @@ export function heldForLaterIn(
   );
 }
 
-/** Gmail messages the outbox holds for a time, as scheduled rows. */
-async function heldInOutbox(account: string): Promise<MailScheduledMessage[]> {
+/** True when `id` names a row in the local SQLite outbox table (numeric row id). */
+function isLocalOutboxId(id: string): boolean {
+  return /^\d+$/.test(id.trim());
+}
+
+/** Messages in this computer's persistent outbox for any provider. */
+async function heldInOutbox(
+  account: string,
+  knownProvider?: "gmail" | "outlook" | "exchange"
+): Promise<MailScheduledMessage[]> {
   const invoke = tauriInvoke();
   if (!invoke) return [];
   if (!(await localStoreServes(account))) return [];
-  const answer = (await invoke("mail_sync_outbox", { account })) as
+  const provider = knownProvider ?? (await resolveMailProvider(account));
+  const listCmd = provider === "gmail" ? "mail_sync_outbox" : "mail_outbox_list";
+  let answer:
     | {
         id: number;
         threadId?: string | null;
         subject: string;
         to: string[];
         sendAt: number;
-        status?: "waiting" | "sending" | "stuck" | "failed" | "late";
+        status?: "waiting" | "sending" | "stuck" | "unconfirmed" | "failed" | "late";
         lastError?: string | null;
+        rfcMessageId?: string | null;
+        attachments?: { filename: string; mimeType: string; size: number }[];
+        bodyText?: string | null;
+        bodyHtml?: string | null;
       }[]
     | null;
+  try {
+    answer = (await invoke(listCmd, { account })) as typeof answer;
+  } catch (err) {
+    if (isMissingTauriCommand(err)) return [];
+    throw err;
+  }
   // A shell without the command answers nothing, which is an empty outbox.
   const rows = Array.isArray(answer) ? answer : [];
-  // Every row, whatever its state: a message on its way and one given
-  // up are both the reader's to see, in the Outbox at the top of the
-  // list, until they have gone.
+  // Every row, whatever its state: a message on its way, waiting for
+  // connection, unconfirmed, or given up are all the reader's to see.
   return Promise.all(
     rows.map(async (row) => {
-      const words = await outboxWords(account, row.id);
+      const words = row.bodyText != null ? null : await outboxWords(account, row.id);
+      const bodyText = row.bodyText ?? words?.text ?? "";
+      const bodyHtml = row.bodyHtml ?? words?.html ?? undefined;
       return {
         id: String(row.id),
         sendAt: new Date(row.sendAt).toISOString(),
@@ -242,8 +271,8 @@ async function heldInOutbox(account: string): Promise<MailScheduledMessage[]> {
         threadId: row.threadId ?? "",
         toName: row.to[0] ?? "",
         subject: row.subject,
-        bodyText: words?.text ?? "",
-        ...(words?.html ? { bodyHtml: words.html } : null),
+        bodyText,
+        ...(bodyHtml ? { bodyHtml } : null),
         to: row.to,
         cc: words?.cc ?? [],
         signed: true,
@@ -252,9 +281,60 @@ async function heldInOutbox(account: string): Promise<MailScheduledMessage[]> {
         status: row.status === "late" ? ("failed" as const) : (row.status ?? "waiting"),
         ...(row.status === "late" ? { missed: true } : null),
         ...(row.lastError ? { error: row.lastError } : null),
+        ...(row.rfcMessageId ? { rfcMessageId: row.rfcMessageId } : null),
+        ...(row.attachments?.length ? { attachments: row.attachments } : null),
       };
     })
   );
+}
+
+/**
+ * Active (non-future-scheduled) outbox messages for one thread: messages
+ * currently sending, waiting for connection, unconfirmed, or failed.
+ */
+export async function listThreadOutboxMessages(input: {
+  account: string;
+  threadId: string;
+}): Promise<MailScheduledMessage[]> {
+  const rows = await heldInOutbox(input.account);
+  const now = Date.now();
+  return rows.filter(
+    (m) =>
+      m.threadId === input.threadId &&
+      !m.missed &&
+      !(m.status === "waiting" && Date.parse(m.sendAt) > now + 30_000)
+  );
+}
+
+/**
+ * Words and files of a local outbox row so the reader can edit it back in
+ * the composer.
+ */
+export async function readLocalOutboxForEdit(input: {
+  account: string;
+  id: string;
+}): Promise<{
+  text: string;
+  html: string | null;
+  cc: string[];
+  attachments: OutboxAttachment[];
+} | null> {
+  const invoke = tauriInvoke();
+  if (!invoke || !isLocalOutboxId(input.id)) return null;
+  const numId = Number(input.id);
+  const [words, files] = await Promise.all([
+    outboxWords(input.account, numId),
+    invoke("mail_sync_outbox_attachments", { account: input.account, id: numId }).catch(() => null) as Promise<
+      OutboxAttachment[] | null
+    >,
+  ]);
+  if (!words && !files) return null;
+  return {
+    text: words?.text ?? "",
+    html: words?.html ?? null,
+    cc: words?.cc ?? [],
+    attachments: Array.isArray(files) ? files : [],
+  };
 }
 
 /**
@@ -323,10 +403,10 @@ export async function listAllScheduledMailMessages(input: {
       try {
         const list =
           a.provider === "exchange"
-            ? exchangeScheduled(a.email)
+            ? Promise.all([exchangeScheduled(a.email), heldInOutbox(a.email)]).then((p) => p.flat())
             : a.provider !== "outlook"
               ? Promise.all([heldInOutbox(a.email), listScheduledDrafts(a.email)]).then((p) => p.flat())
-              : listScheduledOutlookMessages(a.email);
+              : Promise.all([listScheduledOutlookMessages(a.email), heldInOutbox(a.email)]).then((p) => p.flat());
         return await withinTime(list, HELD_LIST_WAIT_MS, a.email);
       } catch (err) {
         // One mailbox refusing must not empty the group for the others.
@@ -345,6 +425,13 @@ export async function cancelScheduledMailMessage(input: {
 }): Promise<void> {
   if (isScheduledDraftId(input.id)) {
     await cancelScheduledDraft(input.account, input.id);
+    invalidateInboxCache();
+    return;
+  }
+  if (isLocalOutboxId(input.id)) {
+    const invoke = tauriInvoke();
+    if (!invoke) throw new PlanError("Only the Mail app holds this message", 400);
+    await invoke("mail_sync_outbox_cancel", { account: input.account, id: Number(input.id) });
     invalidateInboxCache();
     return;
   }
@@ -376,6 +463,9 @@ export async function deleteScheduledMailMessage(input: {
 }): Promise<void> {
   if (isScheduledDraftId(input.id)) {
     await deleteScheduledDraft(input.account, input.id);
+  } else if (isLocalOutboxId(input.id)) {
+    await cancelScheduledMailMessage(input);
+    return;
   } else if ((await resolveMailProvider(input.account)) === "exchange") {
     await deleteExchangeHeld(input.account, input.id);
   } else {
@@ -407,6 +497,16 @@ export async function unscheduleScheduledMailMessage(input: {
     await unscheduleScheduledDraft(input.account, input.id);
     invalidateInboxCache();
     return { kept: "server" };
+  }
+  if (isLocalOutboxId(input.id)) {
+    const invoke = tauriInvoke();
+    if (!invoke) throw new PlanError("Only the Mail app holds this message", 400);
+    const files = (await invoke("mail_sync_outbox_attachments", {
+      account: input.account,
+      id: Number(input.id),
+    })) as OutboxAttachment[] | null;
+    if (!files) throw new PlanError("This message is no longer waiting to be sent", 404);
+    return { kept: "local", attachments: files };
   }
   const provider = await resolveMailProvider(input.account);
   if (provider === "exchange") {
@@ -461,6 +561,15 @@ export async function sendScheduledMailMessageNow(input: {
     return;
   }
   const provider = await resolveMailProvider(input.account);
+  if (isLocalOutboxId(input.id)) {
+    const invoke = tauriInvoke();
+    if (!invoke) throw new PlanError("Only the Mail app holds this message", 400);
+    await invoke("mail_sync_outbox_send_now", { account: input.account, id: Number(input.id) });
+    if (provider === "exchange") void flushExchangeOutbox(input.account);
+    else if (provider === "outlook") void flushOutlookOutbox(input.account);
+    invalidateInboxCache();
+    return;
+  }
   if (provider === "exchange") {
     await sendExchangeHeldNow(input.account, input.id);
     invalidateInboxCache();
@@ -768,7 +877,7 @@ async function buildOutgoingMime(input: OutgoingMail, senderName: string): Promi
     cc: input.cc,
     bcc: input.bcc,
     subject: encodeSubject(input.subject),
-    messageId: newRfcMessageId(input.account),
+    messageId: input.rfcMessageId?.trim() || newRfcMessageId(input.account),
     inReplyTo: input.inReplyTo,
     references: input.references,
   });
@@ -857,10 +966,44 @@ export function withForwardLink<T extends Pick<OutgoingMail, "forward" | "inRepl
  * cancelled (docs/mail-exchange-ews.md, 17.1). It waits as a draft, and
  * this computer sends it (docs/mail-send-later.md).
  */
-async function sendFromExchange(input: OutgoingMail): Promise<{ threadId?: string }> {
-  const mime = await buildOutgoingMime(withForwardLink(input), await exchangeSenderName(input.account));
-  if (input.sendAt) await scheduleFromDraft(input, "exchange", mime);
-  else await sendExchangeMessage(input.account, mime, input.bcc ?? []);
+async function sendFromExchange(
+  input: OutgoingMail,
+  rfcMessageId: string
+): Promise<{ threadId?: string; rfcMessageId?: string; queued?: boolean; outboxId?: number }> {
+  const mime = await buildOutgoingMime(
+    { ...withForwardLink(input), rfcMessageId },
+    await exchangeSenderName(input.account)
+  );
+  if (input.sendAt) {
+    await scheduleFromDraft(input, "exchange", mime);
+  } else {
+    const viaOutbox = Boolean(tauriInvoke()) && (await localStoreServes(input.account));
+    if (viaOutbox) {
+      const recipients = [...input.to, ...(input.cc ?? []), ...(input.bcc ?? [])]
+        .map((e) => e.trim())
+        .filter(Boolean);
+      const outboxId = await tryEnqueueProviderOutbox({
+        account: input.account,
+        provider: "exchange",
+        threadId: input.threadId,
+        recipients,
+        raw: mime,
+        subject: input.subject,
+        to: input.to,
+        draftMessageId: input.discardProviderDraft,
+        rfcMessageId,
+        attachments: attachmentSummaries(input.attachments),
+        bodyText: input.body,
+        bodyHtml: input.html,
+      });
+      if (outboxId !== null) {
+        void flushExchangeOutbox(input.account);
+        invalidateInboxCache();
+        return { threadId: input.threadId, rfcMessageId, queued: true, outboxId };
+      }
+    }
+    await sendExchangeMessage(input.account, mime, input.bcc ?? []);
+  }
   // The server draft this send came from, after the send and never before.
   if (input.discardProviderDraft) await discardExchangeDraft(input.account, input.discardProviderDraft, true);
   // And this app's own copy of the draft, wherever it was kept.
@@ -868,7 +1011,7 @@ async function sendFromExchange(input: OutgoingMail): Promise<{ threadId?: strin
     await discardOwnDraftCopiesInThread(input.account, input.threadId, input.discardProviderDraft).catch(() => undefined);
   }
   invalidateInboxCache();
-  return { threadId: input.threadId };
+  return { threadId: input.threadId, rfcMessageId };
 }
 
 export async function sendMailMessage(input: {
@@ -890,6 +1033,8 @@ export async function sendMailMessage(input: {
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+  /** Stable RFC Message-ID chosen when Send was pressed, reused across retries. */
+  rfcMessageId?: string;
   /** Quoted below the body (and signature) when forwarding. */
   forward?: ForwardedMessage;
   /** The original message, quoted below a reply Gmail-style. */
@@ -921,8 +1066,15 @@ export async function sendMailMessage(input: {
    * is asleep or on a plane. So this asks the provider or it refuses.
    */
   sendAt?: string;
-}): Promise<{ messageId?: string; threadId?: string }> {
+}): Promise<{
+  messageId?: string;
+  threadId?: string;
+  rfcMessageId?: string;
+  queued?: boolean;
+  outboxId?: number;
+}> {
   refuseUnsendable(input);
+  const rfcMessageId = input.rfcMessageId?.trim() || newRfcMessageId(input.account);
 
   /*
    * The pictures in the body become parts of the message.
@@ -946,7 +1098,7 @@ export async function sendMailMessage(input: {
 
   const provider = await resolveMailProvider(input.account);
   // Exchange: the same MIME, over EWS. Never the Gmail path below.
-  if (provider === "exchange") return sendFromExchange(input);
+  if (provider === "exchange") return sendFromExchange(input, rfcMessageId);
   // The outbox holds a Gmail message for its time; the API never could.
   const viaOutbox = provider === "gmail" && Boolean(tauriInvoke()) && (await localStoreServes(input.account));
   // Gmail over the API: the message waits as a draft and this computer
@@ -962,7 +1114,7 @@ export async function sendMailMessage(input: {
     // no history at all, whatever the composer asked. The appendix is
     // rendered into the body instead, the same as the Gmail path.
     const outlookAppendix = appendixHtml(input);
-    await sendOutlookMailMessage({
+    const outlookPayload: OutlookOutboxPayload = {
       account: input.account,
       to: input.to,
       cc: input.cc,
@@ -973,16 +1125,44 @@ export async function sendMailMessage(input: {
       includeSignature: input.includeSignature,
       signatureHtml: input.signatureHtml,
       threadId: input.threadId,
-      sendAt: input.sendAt,
       attachments: input.attachments,
       appendixHtml: outlookAppendix || undefined,
+      clientSendId: rfcMessageId,
+    };
+    if (!input.sendAt && Boolean(tauriInvoke()) && (await localStoreServes(input.account))) {
+      const recipients = [...input.to, ...(input.cc ?? []), ...(input.bcc ?? [])]
+        .map((e) => e.trim())
+        .filter(Boolean);
+      const outboxId = await tryEnqueueProviderOutbox({
+        account: input.account,
+        provider: "outlook",
+        threadId: input.threadId,
+        recipients,
+        raw: JSON.stringify(outlookPayload),
+        subject: input.subject,
+        to: input.to,
+        draftMessageId: input.discardProviderDraft,
+        rfcMessageId,
+        attachments: attachmentSummaries(input.attachments),
+        bodyText: input.body,
+        bodyHtml: input.html,
+      });
+      if (outboxId !== null) {
+        void flushOutlookOutbox(input.account);
+        invalidateInboxCache();
+        return { threadId: input.threadId, rfcMessageId, queued: true, outboxId };
+      }
+    }
+    await sendOutlookMailMessage({
+      ...outlookPayload,
+      sendAt: input.sendAt,
     });
     if (input.discardProviderDraft) {
       await discardOutlookDraft(input.account, input.discardProviderDraft);
     }
     invalidateInboxCache();
     // Graph sendMail doesn't return ids; keep the conversation we replied in.
-    return { threadId: input.threadId };
+    return { threadId: input.threadId, rfcMessageId };
   }
 
   // Only the API path needs a token; the outbox path never asks for one.
@@ -1011,7 +1191,7 @@ export async function sendMailMessage(input: {
     throw err;
   });
   const senderName = await senderNameFor(input.account, { token: gmailToken, provider: "gmail" });
-  const raw = await buildOutgoingMime(input, senderName);
+  const raw = await buildOutgoingMime({ ...input, rfcMessageId }, senderName);
 
   // Send later, on a Gmail with a sign-in: as a draft this computer sends
   // (docs/mail-send-later.md), local copy or not. The draft keeps the words
@@ -1027,20 +1207,18 @@ export async function sendMailMessage(input: {
       await discardGmailDraft(gmailToken, input.discardProviderDraft, input.threadId);
     }
     invalidateInboxCache();
-    return { threadId: input.threadId };
+    return { threadId: input.threadId, rfcMessageId };
   }
 
   if (viaOutbox) {
-    // Written to the outbox and shown as sent; the worker carries it over
-    // SMTP as soon as it is woken, a first sync included, and Gmail files
-    // the copy in Sent itself. Until it has gone it stands in the Outbox
-    // group at the top of the list.
+    // Written to the outbox and sent by the worker over SMTP; the bubble
+    // stays dashed until the worker confirms the send (`mail-sync-sent`).
     const invoke = tauriInvoke();
     if (invoke) {
       const recipients = [...input.to, ...(input.cc ?? []), ...(input.bcc ?? [])]
         .map((e) => e.trim())
         .filter(Boolean);
-      await invoke("mail_sync_send", {
+      const outboxId = (await invoke("mail_sync_send", {
         account: input.account,
         threadId: input.threadId ?? null,
         recipients,
@@ -1051,9 +1229,19 @@ export async function sendMailMessage(input: {
         // Discarded by the worker once the send has gone through, not
         // here: a message the server refused kept its draft that way.
         draftMessageId: input.discardProviderDraft ?? null,
-      });
+        provider: "gmail",
+        rfcMessageId,
+        attachments: attachmentSummaries(input.attachments),
+        bodyText: input.body,
+        bodyHtml: input.html ?? null,
+      })) as number;
       invalidateInboxCache();
-      return { threadId: input.threadId };
+      return {
+        threadId: input.threadId,
+        rfcMessageId,
+        queued: !input.sendAt,
+        outboxId: typeof outboxId === "number" ? outboxId : undefined,
+      };
     }
   }
 
@@ -1074,5 +1262,6 @@ export async function sendMailMessage(input: {
   return {
     messageId: sent?.id,
     threadId: sent?.threadId ?? input.threadId,
+    rfcMessageId,
   };
 }

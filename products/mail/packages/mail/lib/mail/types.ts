@@ -266,13 +266,17 @@ export type MailScheduledMessage = {
    */
   reschedulable?: boolean;
   /**
-   * Where it is on its way: waiting for its time, being sent, or given
-   * up — with the server's words. A provider-held message is "waiting".
+   * Where it is on its way: waiting for its time, being sent, unconfirmed
+   * after a dropped connection, or given up — with the server's words.
    * "stuck": due for more than ten minutes, and the server could not be
    * reached. It is still tried (outbox.rs, `is_stuck`).
    */
-  status?: "waiting" | "sending" | "stuck" | "failed";
+  status?: "waiting" | "sending" | "stuck" | "unconfirmed" | "failed";
   error?: string;
+  /** Stable RFC Message-ID or client send token for dedup and Sent checks. */
+  rfcMessageId?: string;
+  /** File summaries for rendering attachment tiles on queued/sending bubbles. */
+  attachments?: { filename: string; mimeType: string; size: number }[];
   /**
    * Not sent because Mail was not open within an hour of its time: it
    * waits for the person, who is asked once (MissedScheduledDialog). A

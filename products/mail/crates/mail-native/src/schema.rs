@@ -139,12 +139,15 @@ const CORE_TABLES: &str = r#"
   CREATE INDEX IF NOT EXISTS chat_message_ids_chat_idx ON chat_message_ids (chat_id);"#;
 
 /// The number of the last upgrade step. A store at this number is current.
-pub const VERSION: i32 = 1;
+pub const VERSION: i32 = 2;
 
 type Step = fn(&Connection) -> DbResult<()>;
 
 /// The upgrade steps, by number. Each one runs once for each store.
-const STEPS: &[(i32, Step)] = &[(1, columns_added_before_versions)];
+const STEPS: &[(i32, Step)] = &[
+  (1, columns_added_before_versions),
+  (2, crate::outbox::add_columns_v2),
+];
 
 /// Make the tables, and bring an older store up to date.
 pub fn migrate(conn: &Connection) -> DbResult<()> {

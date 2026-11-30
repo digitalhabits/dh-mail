@@ -53,8 +53,10 @@ export function useReplyBand(input: {
   /** Hide the thread and grow the reply/forward composer to fill the pane. */
   replyFocus: boolean;
   mode: ComposerMode | null;
+  /** The thread's own scroller, above the band. */
+  threadRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const { replyFocus, mode } = input;
+  const { replyFocus, mode, threadRef } = input;
   /*
     The growth moves at the pane slide's tempo — the same gesture as the
     list leaving the reader, so the same speed and the same mechanics.
@@ -78,33 +80,32 @@ export function useReplyBand(input: {
   /** The part of the reply band that scrolls: the box, not the band. */
   const composerColumnRef = React.useRef<HTMLDivElement | null>(null);
   /*
-    A scroll over the band beside the box scrolls the box.
+    A scroll over the band beside the box scrolls the thread first.
 
-    The box is right-aligned and as narrow as its dragged width, and only
-    the box scrolls. A reply taller than the band showed its top, and a
-    scroll over the empty band to its left did nothing at all, so the rest
-    was reachable only with the pointer over the box.
-
-    Two things scroll in there: the column, which holds the recipients and
-    the box, and inside the box the letter itself. A scroll over the letter
-    moves the letter first and the column after it. From beside the box the
-    two are read as one page, top to bottom: down takes the column to its
-    end and then the letter; up takes the letter back to its top and then
-    the column. Moving the column alone left the end of a long letter out
-    of reach, and its top too once the letter had been scrolled.
+    The box is right-aligned and as narrow as its dragged width. Over the
+    box, a scroll moves the letter, as it always has. Beside it, the reader
+    means the page: a long reply left the thread above as a thin strip, and
+    there was no way to scroll back through the messages without closing
+    the reply (2026-11-27). So the thread goes first. Once it can go no
+    further that way, the rest goes to the reply, read as one page from the
+    top: down takes the column (the recipients and the box) to its end and
+    then the letter; up takes the letter back to its top and then the
+    column. Without that, the end of a long letter was out of reach from
+    beside the box, and its top too once the letter had been scrolled.
   */
   const scrollComposerFromBand = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
       const column = composerColumnRef.current;
       if (!column || !(event.target instanceof Node)) return;
       if (column.contains(event.target)) return;
+      const thread = threadRef.current;
       const letter = column.querySelector<HTMLElement>(".mail-composer-scroll");
       const unit =
         event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? column.clientHeight : 1;
       let delta = event.deltaY * unit;
       const room = (el: HTMLElement) =>
         delta > 0 ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
-      const order = delta > 0 ? [column, letter] : [letter, column];
+      const order = delta > 0 ? [thread, column, letter] : [thread, letter, column];
       for (const el of order) {
         if (!el || !delta) continue;
         const step = Math.sign(delta) * Math.min(Math.abs(delta), Math.max(0, room(el)));
@@ -113,7 +114,7 @@ export function useReplyBand(input: {
         delta -= step;
       }
     },
-    []
+    [threadRef]
   );
   const replyBandAtRestRef = React.useRef(true);
   replyBandAtRestRef.current = !replyFocus && !replyFocusSliding;

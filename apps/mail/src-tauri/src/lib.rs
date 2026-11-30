@@ -241,6 +241,12 @@ macro_rules! mail_commands {
       mail_native::sync::mail_sync_outbox_attachments,
       mail_native::sync::mail_sync_outbox_cancel,
       mail_native::sync::mail_sync_outbox_send_now,
+      mail_native::sync::mail_outbox_list,
+      mail_native::sync::mail_outbox_take_due,
+      mail_native::sync::mail_outbox_record_sent,
+      mail_native::sync::mail_outbox_unreachable,
+      mail_native::sync::mail_outbox_clear_unconfirmed,
+      mail_native::sync::mail_outbox_failed,
       // Send later from a server draft (docs/mail-send-later.md).
       mail_native::scheduled_sends::mail_scheduled_add,
       mail_native::scheduled_sends::mail_scheduled_list,
@@ -286,6 +292,8 @@ macro_rules! mail_commands {
       mail_native::ews_folder_edits::commands::mail_ews_move_folder,
       #[cfg(feature = "exchange")]
       mail_native::ews_send::commands::mail_ews_send,
+      #[cfg(feature = "exchange")]
+      mail_native::ews_send::commands::mail_ews_find_sent_by_message_id,
       #[cfg(feature = "exchange")]
       mail_native::ews_send::commands::mail_ews_save_draft,
       #[cfg(feature = "exchange")]

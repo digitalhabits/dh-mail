@@ -114,8 +114,10 @@ export function useReplyState({
   const outlookElsewhere = Boolean(outlookTarget) && outlookTarget !== fromAccount;
   const {
     actOnScheduled,
+    actOnThreadOutbox,
     loadScheduled,
     scheduled,
+    threadOutbox,
   } = useThreadScheduled({
     account,
     setThread,
@@ -136,7 +138,7 @@ export function useReplyState({
       cancelled = true;
     };
   }, [fromAccount]);
-  return { actOnScheduled, canOpenInOutlook, canSendLater, ccList, composer, confirmDiscard, editRecipients, editorKey, fromAccount, includeSignature, loadScheduled, mode, outlookElsewhere, outlookTarget, quoteMessageId, reply, replyFocus, scheduled, setCcList, setConfirmDiscard, setEditRecipients, setFromAccount, setIncludeSignature, setQuoteMessageId, setReply, setReplyFocus, setShowCc, setShowPreview, setSigDialogOpen, setSigSettings, setSubjectDraft, setSubjectOpen, setToList, showCc, showPreview, sigDialogOpen, sigSettings, subjectDraft, subjectOpen, toList, updateRecordsAfterSend };
+  return { actOnScheduled, actOnThreadOutbox, canOpenInOutlook, canSendLater, ccList, composer, confirmDiscard, editRecipients, editorKey, fromAccount, includeSignature, loadScheduled, mode, outlookElsewhere, outlookTarget, quoteMessageId, reply, replyFocus, scheduled, setCcList, setConfirmDiscard, setEditRecipients, setFromAccount, setIncludeSignature, setQuoteMessageId, setReply, setReplyFocus, setShowCc, setShowPreview, setSigDialogOpen, setSigSettings, setSubjectDraft, setSubjectOpen, setToList, showCc, showPreview, sigDialogOpen, sigSettings, subjectDraft, subjectOpen, threadOutbox, toList, updateRecordsAfterSend };
 }
 
 /** The pane's refs and nodes, the reply band, attachments, forwarded files and the composer's size. */
@@ -183,7 +185,7 @@ export function useReplySpace({
     replyBandRef,
     composerColumnRef,
     scrollComposerFromBand,
-  } = useReplyBand({ replyFocus, mode });
+  } = useReplyBand({ replyFocus, mode, threadRef: scrollRef });
   /* The attachment strip, with paste and drop — see
      use-composer-attachments.ts. It stands where `useDraftAttachments`
      stood, so its effects keep their place. */

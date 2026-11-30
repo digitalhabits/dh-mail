@@ -72,6 +72,7 @@ import {
   type MailDraft,
 } from "@/lib/mail/local-drafts";
 import { mailSay, useMailT } from "@/lib/mail/i18n";
+import { newRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { useFloatingCard } from "@/components/mail/floating-card";
 
 /**
@@ -967,6 +968,7 @@ export function useComposeSend({
       ...flatTo.bccEmails,
       ...flatCc.bccEmails,
     ];
+    const rfcMessageId = newRfcMessageId(from);
     const payload = JSON.stringify({
       account: from,
       to: flatTo.emails,
@@ -980,6 +982,7 @@ export function useComposeSend({
       // signature, and the message is the same as before copies existed.
       signatureHtml: signatureHtml ?? undefined,
       attachments: attachments.length ? attachments : undefined,
+      rfcMessageId,
       sendAt,
     });
 
@@ -1015,7 +1018,7 @@ export function useComposeSend({
           await takeOffScheduledOriginal(replacesRef.current);
           replacesRef.current = null;
         }
-        await apiJson("/api/mail/send", {
+        const res = await apiJson<{ queued?: boolean }>("/api/mail/send", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: payload,
@@ -1023,7 +1026,7 @@ export function useComposeSend({
         // A message for later had its notice in the Undo pill: one is enough.
         if (pendingId) settlePendingScheduled(pendingId);
         if (!sendAt) {
-          sayDone(mailSay("sent"));
+          sayDone(mailSay(res.queued && typeof navigator !== "undefined" && navigator.onLine === false ? "waitingForConnection" : "sent"));
         }
         onSent?.(from);
         // The key this composer writes under, which is not the shared one:

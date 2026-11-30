@@ -730,6 +730,8 @@ export async function sendOutlookMailMessage(input: {
   threadId?: string;
   /** ISO 8601 time to hold the message until. Exchange does the waiting. */
   sendAt?: string;
+  /** Stable client id for Sent Items verification before retrying. */
+  clientSendId?: string;
   attachments?: {
     filename: string;
     mimeType: string;
@@ -775,6 +777,7 @@ export async function sendOutlookMailMessage(input: {
       html,
       replyToMessageId,
       sendAt: input.sendAt,
+      clientSendId: input.clientSendId,
       attachments,
     });
   } catch (err) {

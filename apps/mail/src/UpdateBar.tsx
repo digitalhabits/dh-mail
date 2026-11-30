@@ -43,11 +43,18 @@ export function UpdateBar({
     </button>
   );
   return (
-    <div className="dh-top-banner flex items-center justify-between gap-4 border-b border-[#cfe5d9] bg-[#e6f3ec] py-2 text-sm text-[#1f5c4a]">
-      <span className="min-w-0 truncate">
+    /*
+      The words in the middle of the window, the buttons at the right: three
+      columns, the outer two of equal share, so the middle one is centred
+      whenever the window has room. The left one gives way first in a
+      narrow window, and the right one never goes under the buttons' width.
+    */
+    <div className="dh-top-banner grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)_minmax(max-content,1fr)] items-center gap-4 border-b border-[#cfe5d9] bg-[#e6f3ec] py-2 text-sm text-[#1f5c4a]">
+      <span aria-hidden />
+      <span className="min-w-0 truncate text-center">
         {error ? t("updateFailed", { error }) : t("updateReady", { version: update.version })}
       </span>
-      <span className="flex shrink-0 items-center gap-4">
+      <span className="flex shrink-0 items-center justify-end gap-4">
         {hasReleaseNotes(update.notes) ? <WhatsNew update={update} restart={restart} /> : null}
         <button
           type="button"

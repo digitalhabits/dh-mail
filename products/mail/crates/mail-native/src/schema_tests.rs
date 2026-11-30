@@ -102,6 +102,14 @@ fn a_store_from_before_the_versions_upgrades_and_keeps_all_its_data() {
   assert!(has("source_contacts", "card"));
   assert!(has("messages", "folder"));
   assert!(has("outbox", "failed_at") && has("outbox", "draft_message_id") && has("outbox", "claimed_at"));
+  assert!(
+    has("outbox", "provider")
+      && has("outbox", "rfc_message_id")
+      && has("outbox", "unconfirmed")
+      && has("outbox", "attachments_json")
+      && has("outbox", "body_text")
+      && has("outbox", "body_html")
+  );
   assert!(has("scheduled_sends", "bcc_json"));
   assert_eq!(stored_version(&db.conn_mut()).unwrap(), VERSION);
 

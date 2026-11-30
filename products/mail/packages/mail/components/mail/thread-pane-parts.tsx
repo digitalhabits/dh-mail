@@ -38,6 +38,7 @@ import {
 import { EmailHtmlView } from "@/components/mail/EmailHtmlView";
 import { ThreadAttachmentsRollup } from "@/components/mail/MailAttachments";
 import { MailBubble, messageSnippet } from "@/components/mail/MailBubble";
+import { ThreadOutboxBubbles } from "@/components/mail/ThreadOutboxBubbles";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
@@ -352,13 +353,16 @@ export function ThreadMessages({
   const {
     account,
     actOnScheduled,
+    actOnThreadOutbox,
     awayFromLatest,
     bubbleActions,
+    cancelOutboxSend,
     canLoadOlderAcrossParts,
     chatParts,
     confirmingIds,
     editOutboxSend,
     editScheduled,
+    editThreadOutbox,
     floating,
     goToLatestMessage,
     headHasOlderInPart,
@@ -382,6 +386,7 @@ export function ThreadMessages({
     setAttachmentPreview,
     setScrollNode,
     t,
+    threadOutbox,
     zoom,
   } = m;
   // The outline rail, for a thread that does not fit (thread-outline.tsx).
@@ -539,7 +544,13 @@ export function ThreadMessages({
               <AnswerLinkLines account={thread.account} links={answerLinks.filter((l) => l.direction === "answers")} t={t} />
             ) : null}
             {thread.messages.map((m) => {
-              const outboxStatus = outbox[m.id]?.status;
+              const outboxEntry = outbox[m.id];
+              const outboxStatus = outboxEntry?.status;
+              const actionableOutbox =
+                outboxStatus === "failed" ||
+                outboxStatus === "unconfirmed" ||
+                outboxStatus === "waiting" ||
+                outboxStatus === "stuck";
               return (
                 <React.Fragment key={`day-${m.id}`}>
                 {newDayIds.has(m.id) ? <DayHeading iso={m.sentAt} /> : null}
@@ -559,20 +570,20 @@ export function ThreadMessages({
                     subject={thread.subject}
                     defaultAllowImages={inPeople}
                     sendStatus={outboxStatus}
+                    sendError={outboxEntry?.error}
                     zoom={zoom}
                     meta={metaById.get(m.id)}
                     earlierFromSender={earlierBySender.get(m.id)}
                     timeLabel={timeOfDay(m.sentAt)}
                     highlight={m.id === focusMessageId ? searchTerms : undefined}
                     onRetrySend={
-                      outboxStatus === "failed"
-                        ? () => retryOutboxSend(m.id)
-                        : undefined
+                      actionableOutbox ? () => retryOutboxSend(m.id) : undefined
                     }
                     onEditSend={
-                      outboxStatus === "failed"
-                        ? () => editOutboxSend(m.id)
-                        : undefined
+                      actionableOutbox ? () => editOutboxSend(m.id) : undefined
+                    }
+                    onCancelSend={
+                      actionableOutbox ? () => cancelOutboxSend(m.id) : undefined
                     }
                     {...bubbleActions(m)}
                     onPreviewAttachment={(attachment) =>
@@ -583,6 +594,19 @@ export function ThreadMessages({
                 </React.Fragment>
               );
             })}
+            {/* Persistent outbox messages for this thread (survive switching threads,
+                closing the laptop, or restarting Mail). Deduplicated against any
+                in-memory local bubble or synced provider message by outboxId / RFC Message-ID. */}
+            <ThreadOutboxBubbles
+              threadOutbox={threadOutbox}
+              outbox={outbox}
+              threadMessages={thread.messages}
+              threadSubject={thread.subject}
+              inPeople={inPeople}
+              zoom={zoom}
+              actOnThreadOutbox={actOnThreadOutbox}
+              editThreadOutbox={editThreadOutbox}
+            />
             {!thread.hasNewer ? (
               <AnswerLinkLines account={thread.account} links={answerLinks.filter((l) => l.direction === "answeredBy")} t={t} />
             ) : null}

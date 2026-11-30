@@ -16,19 +16,29 @@ import * as React from "react";
 import { ChevronsUpDown, Folder, GalleryVerticalEnd, PanelLeft, Users } from "lucide-react";
 
 import { useMailViewMode } from "@/components/mail/mail-list-state";
-import { LANGUAGE_NATIVE_LABELS, useMailLang, type MailLang } from "@/lib/mail/i18n";
+import { LANGUAGE_NATIVE_LABELS, useMailLang, useMailT, type MailLang, type MailStringKey } from "@/lib/mail/i18n";
 import { useMailColorMode, useMailTheme, type MailTheme } from "@/lib/mail/theme";
 import { MAIL_SHOW_WELCOME_EVENT } from "@/lib/mail/welcome";
 
 import { FetchTile, ShownTile } from "@/components/mail/hours-icons";
+import { HoursWeekEditor } from "@/components/mail/hours-week-editor";
+import {
+  FETCH_PRESET_ORDER,
+  FETCH_PRESETS,
+  SHOWN_PRESET_ORDER,
+  SHOWN_PRESETS,
+} from "@/lib/mail/account-rhythm";
+import type { MailQuietWindow } from "@/lib/mail/quiet-hours";
 
-import pausePictureDarkUrl from "../docs/screenshots/welcome-pause.png";
-import pausePictureLightUrl from "../docs/screenshots/welcome-pause-light.png";
-import showPictureDarkUrl from "../docs/screenshots/welcome-show.png";
-import showPictureLightUrl from "../docs/screenshots/welcome-show-light.png";
-import aroundPictureDarkUrl from "../docs/screenshots/around.png";
-import aroundPictureLightUrl from "../docs/screenshots/around-light.png";
-import aroundSpots from "../docs/screenshots/around-spots.json";
+import aroundStartDarkUrl from "../docs/screenshots/around-start.png";
+import aroundStartLightUrl from "../docs/screenshots/around-start-light.png";
+import aroundHideDarkUrl from "../docs/screenshots/around-hide.png";
+import aroundHideLightUrl from "../docs/screenshots/around-hide-light.png";
+import aroundFoldersDarkUrl from "../docs/screenshots/around-folders.png";
+import aroundFoldersLightUrl from "../docs/screenshots/around-folders-light.png";
+import aroundContactsDarkUrl from "../docs/screenshots/around-contacts.png";
+import aroundContactsLightUrl from "../docs/screenshots/around-contacts-light.png";
+import aroundStatesSpots from "../docs/screenshots/around-states-spots.json";
 import logoUrl from "./mail-logo.svg";
 import { acceptEula, eulaAccepted } from "./eula";
 import "./welcome-screen.css";
@@ -49,9 +59,8 @@ const COPY: Record<MailLang, Record<string, string>> = {
     title: "Welcome to Digital Habits: Mail",
     subtitle:
       "Your email in one calm place, with focused inboxes and fewer interruptions.",
-    windowTitle: "Digital Habits: Mail",
     language: "Language",
-    themeLabel: "Theme",
+    themeLabel: "Choose theme",
     themeLight: "Light",
     themeDark: "Dark",
     themeAuto: "Automatic",
@@ -90,6 +99,7 @@ const COPY: Record<MailLang, Record<string, string>> = {
     stacksLater: "You can change this later with the Stacks switch at the top.",
     stacksSwitchLabel: "Stacks",
     aroundTitle: "Find your way around",
+    aroundTry: "Click a name to see what its button does.",
     hideListTitle: "Hide the mail list",
     hideListBody:
       "Then you see only the email you read. Bring the pointer to the left edge, and the list comes back.",
@@ -104,20 +114,17 @@ const COPY: Record<MailLang, Record<string, string>> = {
     hideTitle: "Choose when a mailbox is shown",
     hideBody: "For example, show your work mailbox only on weekdays.",
     quietLater: "You can set pause/show hours for each account when you connect it.",
+    quietWeekShown: "When the mailbox is in your inbox, in this example.",
+    quietWeekFetch: "When new mail comes in, in this example.",
     aroundPictureAlt:
       "The left of the Mail window: the button that hides the list beside New email, the folders, and the mail list with its folders button and its tabs All, In Contacts and Other",
-    pausePictureAlt:
-      "An account's menu, opened from its tab, on New mail arrives: pause new mail for an hour, until tomorrow, or until a time, the words to type to get new mail early, and the hours when new mail arrives",
-    showPictureAlt:
-      "An account's menu, opened from its tab, on Shown in Mail: hide it for an hour, until tomorrow, or until you show it, the words to type to show it early, and the hours when it is shown",
   },
   da: {
     title: "Velkommen til Digital Habits: Mail",
     subtitle:
       "Din e-mail samlet ét roligt sted, med fokuserede indbakker og færre afbrydelser.",
-    windowTitle: "Digital Habits: Mail",
     language: "Sprog",
-    themeLabel: "Tema",
+    themeLabel: "Vælg tema",
     themeLight: "Lys",
     themeDark: "Mørk",
     themeAuto: "Automatisk",
@@ -154,6 +161,7 @@ const COPY: Record<MailLang, Record<string, string>> = {
     stacksLater: "Du kan ændre det senere med Stakke-kontakten øverst.",
     stacksSwitchLabel: "Stakke",
     aroundTitle: "Sådan finder du rundt",
+    aroundTry: "Klik på et navn for at se, hvad knappen gør.",
     hideListTitle: "Skjul postlisten",
     hideListBody:
       "Så ser du kun den e-mail, du læser. Før markøren til venstre kant, så kommer listen frem igen.",
@@ -168,12 +176,10 @@ const COPY: Record<MailLang, Record<string, string>> = {
     hideTitle: "Vælg, hvornår en postkasse vises",
     hideBody: "Vis for eksempel kun din arbejdspostkasse på hverdage.",
     quietLater: "Du kan vælge tider for pause og visning for hver konto, når du forbinder den.",
+    quietWeekShown: "Når postkassen er i din indbakke, i dette eksempel.",
+    quietWeekFetch: "Når ny post kommer ind, i dette eksempel.",
     aroundPictureAlt:
       "Venstre side af Mail-vinduet: knappen der skjuler listen ved siden af Ny e-mail, mapperne, og postlisten med dens knap til mapper og dens faner Alle, I Kontakter og Andre",
-    pausePictureAlt:
-      "En kontos menu, åbnet fra dens fane, under Ny post kommer: sæt ny post på pause i en time, til i morgen eller til et tidspunkt, ordene du skal skrive for at hente ny post før tid, og tiderne hvor ny post kommer",
-    showPictureAlt:
-      "En kontos menu, åbnet fra dens fane, under Vises i Mail: skjul den i en time, til i morgen eller til du viser den, ordene du skal skrive for at vise den før tid, og tiderne hvor den vises",
   },
 };
 
@@ -268,48 +274,52 @@ function LanguagePicker({ label }: { label: string }) {
  */
 function ThemeChoice({ t }: { t: Record<string, string> }) {
   const [theme, setTheme] = useMailTheme();
-  const options: { value: MailTheme; label: string; hint?: string }[] = [
+  const options: { value: MailTheme; label: string }[] = [
     { value: "light", label: t.themeLight },
     { value: "dark", label: t.themeDark },
-    { value: "system", label: t.themeAuto, hint: t.themeAutoHint },
+    { value: "system", label: t.themeAuto },
   ];
   return (
-    <div className="welcome-themes" role="radiogroup" aria-label={t.themeLabel}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={theme === option.value}
-          className={"welcome-theme" + (theme === option.value ? " is-chosen" : "")}
-          onClick={() => setTheme(option.value)}
-        >
-          <span className={"welcome-theme-picture is-" + option.value} aria-hidden="true">
-            {/* Automatic is both: light, and dark over its lower right half. */}
-            {(option.value === "system" ? ["light", "dark"] : [option.value]).map((look) => (
-              <span key={look} className={"welcome-theme-window is-" + look}>
-                <span className="welcome-theme-side">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span className="welcome-theme-cards">
-                  <span>
+    <div className="welcome-themes-wrap">
+      <div className="welcome-themes" role="radiogroup" aria-label={t.themeLabel}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={theme === option.value}
+            className={"welcome-theme" + (theme === option.value ? " is-chosen" : "")}
+            onClick={() => setTheme(option.value)}
+          >
+            <span className={"welcome-theme-picture is-" + option.value} aria-hidden="true">
+              {/* Automatic is both: light, and dark over its lower right half. */}
+              {(option.value === "system" ? ["light", "dark"] : [option.value]).map((look) => (
+                <span key={look} className={"welcome-theme-window is-" + look}>
+                  <span className="welcome-theme-side">
+                    <i />
                     <i />
                     <i />
                   </span>
-                  <span>
-                    <i />
-                    <i />
+                  <span className="welcome-theme-cards">
+                    <span>
+                      <i />
+                      <i />
+                    </span>
+                    <span>
+                      <i />
+                      <i />
+                    </span>
                   </span>
                 </span>
-              </span>
-            ))}
-          </span>
-          <span className="welcome-theme-label">{option.label}</span>
-          {option.hint ? <span className="welcome-theme-hint">{option.hint}</span> : null}
-        </button>
-      ))}
+              ))}
+            </span>
+            <span className="welcome-theme-label">{option.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className={"welcome-theme-hint" + (theme === "system" ? "" : " is-hidden")} aria-hidden={theme !== "system"}>
+        {t.themeAutoHint}
+      </p>
     </div>
   );
 }
@@ -317,54 +327,104 @@ function ThemeChoice({ t }: { t: Record<string, string> }) {
 type Spot = { x: number; y: number };
 type Arrow = { d: string; head: string };
 
+type AroundState = "start" | "hide" | "folders" | "contacts";
+
+/** The four pictures of the window's left, in light and dark (mail-readme-screenshots.mjs). */
+const AROUND_PICTURES: Record<AroundState, { light: string; dark: string }> = {
+  start: { light: aroundStartLightUrl, dark: aroundStartDarkUrl },
+  hide: { light: aroundHideLightUrl, dark: aroundHideDarkUrl },
+  folders: { light: aroundFoldersLightUrl, dark: aroundFoldersDarkUrl },
+  contacts: { light: aroundContactsLightUrl, dark: aroundContactsDarkUrl },
+};
+
 /**
  * Find your way around: the three buttons in a row of columns, and under
- * them a picture of the window, with an arrow from each column down to its
- * button. around-spots.json, written with the picture by
- * scripts/mail-readme-screenshots.mjs, says where. The arrows are drawn
- * again when the step changes size.
+ * them a picture of the window. Each column is a button: pressed, the
+ * picture shows what the button does (the list hidden, the folders, In
+ * Contacts), and pressed again it shows the window as it was. While none
+ * is pressed, an arrow goes from each column down to its button.
+ * around-states-spots.json, written with the pictures by
+ * scripts/mail-readme-screenshots.mjs, says where the buttons are. The
+ * arrows are drawn again when the step changes size.
  */
-function AroundStep({ t, pictureUrl }: { t: Record<string, string>; pictureUrl: string }) {
+function AroundStep({ t, dark }: { t: Record<string, string>; dark: boolean }) {
   const boxRef = React.useRef<HTMLDivElement>(null);
   const pictureRef = React.useRef<HTMLImageElement>(null);
   const textRefs = React.useRef<(HTMLElement | null)[]>([]);
   const [arrows, setArrows] = React.useState<Arrow[]>([]);
+  const [state, setState] = React.useState<AroundState>("start");
+  const spots = aroundStatesSpots.start;
   const items: {
+    state: AroundState;
     icon: React.ComponentType<{ className?: string }>;
     title: string;
     body: React.ReactNode;
     spot: Spot;
+    /**
+     * "top": across, then straight down onto the button, between the
+     * window's own buttons. "side": down, then across onto it.
+     */
+    from: "top" | "side";
   }[] = [
-    { icon: PanelLeft, title: t.hideListTitle, body: t.hideListBody, spot: aroundSpots.hideList },
-    { icon: Folder, title: t.foldersTitle, body: t.foldersBody, spot: aroundSpots.folders },
-    // The list's tabs: the arrow ends at the right of In Contacts, which
-    // the words name, and not at the + beside Other.
-    { icon: Users, title: t.filterTitle, body: t.filterBody, spot: { x: 0.6, y: aroundSpots.filter.y - 0.03 } },
+    // In the order the buttons stand in the window, left to right, so no
+    // arrow crosses another: the folders' button, then the list's.
+    { state: "folders", icon: Folder, title: t.foldersTitle, body: t.foldersBody, spot: spots.folders, from: "top" },
+    { state: "hide", icon: PanelLeft, title: t.hideListTitle, body: t.hideListBody, spot: spots.hideList, from: "top" },
+    // The list's tabs: the arrow ends just over the right end of In
+    // Contacts, in the gap above the tabs, so it crosses no words.
+    {
+      state: "contacts",
+      icon: Users,
+      title: t.filterTitle,
+      body: t.filterBody,
+      spot: { x: spots.filter.x + 0.06, y: spots.filter.y - 0.035 },
+      from: "side",
+    },
   ];
 
   const draw = React.useCallback(() => {
-    const box = boxRef.current?.getBoundingClientRect();
+    const boxEl = boxRef.current;
+    const box = boxEl?.getBoundingClientRect();
     const picture = pictureRef.current?.getBoundingClientRect();
-    if (!box || !picture || picture.width === 0) return;
+    if (!boxEl || !box || !picture || picture.width === 0) return;
+    // Rects against layout size: 1, unless something above scales the step.
+    const k = boxEl.offsetWidth > 0 ? box.width / boxEl.offsetWidth : 1;
     setArrows(
       items.map((item, i) => {
         const words = textRefs.current[i]?.getBoundingClientRect();
         if (!words) return { d: "", head: "" };
-        // From under the words, a little in from their left edge, down and
-        // then across: the bend's point is level with the button.
-        const fx = words.left - box.left + Math.min(48, words.width / 3);
-        const fy = words.bottom - box.top + 12;
-        const sx = picture.left - box.left + item.spot.x * picture.width;
-        const sy = picture.top - box.top + item.spot.y * picture.height;
-        const mx = fx;
-        const my = sy;
-        // Stop short of the button, along the way the curve comes in.
+        const wordsLeft = (words.left - box.left) / k;
+        const wordsWidth = words.width / k;
+        const sx = (picture.left - box.left + item.spot.x * picture.width) / k;
+        const sy = (picture.top - box.top + item.spot.y * picture.height) / k;
+        const fx =
+          item.from === "top" && sx < wordsLeft
+            ? wordsLeft + 18
+            : wordsLeft + Math.min(48, wordsWidth / 3);
+        const fy = (words.bottom - box.top) / k + 10;
+        if (item.from === "top") {
+          // Single smooth quadratic arc: no S-bend at the tip, so the shaft enters
+          // dead-center between the two wings of the arrowhead.
+          const tx = sx;
+          const ty = sy - 16;
+          const mx = tx + (fx - tx) * 0.08;
+          const my = fy + (ty - fy) * 0.15;
+          const angle = Math.atan2(ty - my, tx - mx);
+          const head = (turn: number) =>
+            `${tx - 9 * Math.cos(angle + turn)},${ty - 9 * Math.sin(angle + turn)}`;
+          return {
+            d: `M${fx},${fy} Q${mx},${my} ${tx},${ty}`,
+            head: `M${head(0.5)} L${tx},${ty} L${head(-0.5)}`,
+          };
+        }
+        // "side": down from the text, then across onto the button.
+        const [mx, my] = [fx, sy];
         const dx = sx - mx;
         const dy = sy - my;
         const len = Math.hypot(dx, dy);
         const [ux, uy] = len > 1 ? [dx / len, dy / len] : [0, 1];
-        const tx = len > 1 ? sx - ux * 14 : sx;
-        const ty = len > 1 ? sy - uy * 14 : sy - 14;
+        const tx = sx - ux * 10;
+        const ty = sy - uy * 10;
         const angle = Math.atan2(uy, ux);
         const head = (turn: number) =>
           `${tx - 9 * Math.cos(angle + turn)},${ty - 9 * Math.sin(angle + turn)}`;
@@ -387,29 +447,50 @@ function AroundStep({ t, pictureUrl }: { t: Record<string, string>; pictureUrl: 
     return () => observer.disconnect();
   }, [draw]);
 
+  const look = dark ? "dark" : "light";
   return (
     <div className="welcome-around" ref={boxRef}>
       <ul className="welcome-around-columns">
         {items.map((item, i) => (
-          <li
-            key={item.title}
-            ref={(el) => {
-              textRefs.current[i] = el;
-            }}
-          >
-            <strong>
-              <ButtonIcon icon={item.icon} />
-              {item.title}
-            </strong>
-            <span>{item.body}</span>
+          <li key={item.state}>
+            <button
+              type="button"
+              aria-pressed={state === item.state}
+              className={"welcome-around-choice" + (state === item.state ? " is-chosen" : "")}
+              onClick={() => setState((now) => (now === item.state ? "start" : item.state))}
+            >
+              <strong>
+                <ButtonIcon icon={item.icon} />
+                {item.title}
+              </strong>
+              <span
+                ref={(el) => {
+                  textRefs.current[i] = el;
+                }}
+              >
+                {item.body}
+              </span>
+            </button>
           </li>
         ))}
       </ul>
-      {/* The window alone, without the picture's frame: the box cuts it. */}
+      {/* The window alone, without the picture's frame: the box cuts it.
+          All four pictures are there, so a press shows its one at once. */}
       <div className="welcome-around-shot">
-        <img ref={pictureRef} src={pictureUrl} alt={t.aroundPictureAlt} onLoad={draw} />
+        {(Object.keys(AROUND_PICTURES) as AroundState[]).map((name) => (
+          <img
+            key={name}
+            ref={name === "start" ? pictureRef : undefined}
+            className={name === state ? "is-shown" : undefined}
+            src={AROUND_PICTURES[name][look]}
+            alt={name === state ? t.aroundPictureAlt : ""}
+            aria-hidden={name === state ? undefined : true}
+            onLoad={name === "start" ? draw : undefined}
+          />
+        ))}
       </div>
-      <svg className="welcome-arrows" aria-hidden="true">
+      <p className="welcome-step-note welcome-around-note">{t.aroundTry}</p>
+      <svg className={"welcome-arrows" + (state === "start" ? "" : " is-hidden")} aria-hidden="true">
         {arrows.map((arrow, i) => (
           <g key={i}>
             <path d={arrow.d} />
@@ -524,21 +605,50 @@ function StackOption({
   );
 }
 
+/** The answers of each feature, as the dialog for a new mailbox has them (AccountRhythmDialog.tsx). */
+const QUIET_ANSWERS: Record<
+  "pause" | "show",
+  { id: string; name: MailStringKey; what: MailStringKey; rows: MailQuietWindow[] }[]
+> = {
+  show: SHOWN_PRESET_ORDER.map((id) => ({
+    id,
+    name: ({ always: "rhythmAnswerAlways", weekdays: "rhythmAnswerWeekdays", work: "rhythmAnswerWork" } as const)[id],
+    what: ({ always: "rhythmAnswerAlwaysWhat", weekdays: "rhythmAnswerWeekdaysWhat", work: "rhythmAnswerWorkWhat" } as const)[id],
+    rows: SHOWN_PRESETS[id],
+  })),
+  pause: FETCH_PRESET_ORDER.map((id) => ({
+    id,
+    name: ({ always: "rhythmAnswerAlways", twice: "rhythmAnswerTwice", work: "rhythmAnswerWork" } as const)[id],
+    what: ({ always: "rhythmAnswerAlwaysWhat", twice: "rhythmAnswerTwiceWhat", work: "rhythmAnswerWorkWhat" } as const)[id],
+    rows: FETCH_PRESETS[id],
+  })),
+};
+
 /**
- * Check mails on your own terms: the two features on the left, each a
- * button, and on the right a picture of where the chosen one lives, with a
- * pointer on what to click: the menu next to Sync for pausing, the
- * mailbox's tab for when it is shown.
+ * Check mails on your own terms: first the note that hours are set for each
+ * mailbox when it is connected, then the two features, each a button. On
+ * the right, a picture of the question the chosen feature asks when a
+ * mailbox is connected: its answers and its week, as the dialog draws them
+ * (AccountRhythmDialog.tsx), with Always chosen, as a new mailbox starts. A
+ * picture only: nothing here can be pressed or dragged, so nobody wonders
+ * whether it changed a setting.
  */
-function QuietStep({ t, dark }: { t: Record<string, string>; dark: boolean }) {
-  const [shown, setShown] = React.useState<"pause" | "show">("pause");
+function QuietStep({ t }: { t: Record<string, string> }) {
+  const say = useMailT();
+  const [shown, setShown] = React.useState<"pause" | "show">("show");
+  // Always, the answer a new mailbox starts on: an example that looks like
+  // a setting someone has changed made people wonder what it did.
+  const example = "always";
+  const answers = QUIET_ANSWERS[shown];
+  const rows = answers.find((a) => a.id === example)?.rows ?? [];
   const features = [
-    { id: "pause" as const, tile: <FetchTile />, title: t.pauseTitle, body: t.pauseBody },
     { id: "show" as const, tile: <ShownTile />, title: t.hideTitle, body: t.hideBody },
+    { id: "pause" as const, tile: <FetchTile />, title: t.pauseTitle, body: t.pauseBody },
   ];
   return (
-    <div className="welcome-two-columns">
+    <div className="welcome-two-columns welcome-quiet">
       <div>
+        <p className="welcome-quiet-lead">{t.quietLater}</p>
         <div className="welcome-feature-choices">
           {features.map((f) => (
             <button
@@ -556,17 +666,25 @@ function QuietStep({ t, dark }: { t: Record<string, string>; dark: boolean }) {
             </button>
           ))}
         </div>
-        <p className="welcome-step-note welcome-feature-note">{t.quietLater}</p>
       </div>
-      <img
-        className="welcome-step-picture welcome-quiet-picture"
-        src={
-          shown === "pause"
-            ? dark ? pausePictureDarkUrl : pausePictureLightUrl
-            : dark ? showPictureDarkUrl : showPictureLightUrl
-        }
-        alt={shown === "pause" ? t.pausePictureAlt : t.showPictureAlt}
-      />
+      <div className="welcome-quiet-week" aria-hidden="true" inert>
+        <div className="welcome-quiet-answers">
+          {[...answers, null].map((answer) => (
+            <div
+              key={answer?.id ?? "custom"}
+              className={"welcome-quiet-answer" + (answer?.id === example ? " is-chosen" : "")}
+            >
+              <strong>{say(answer?.name ?? "rhythmAnswerCustom")}</strong>
+              <span>{say(answer?.what ?? "rhythmAnswerCustomWhat")}</span>
+            </div>
+          ))}
+        </div>
+        <p className="welcome-quiet-hint">
+          <span>{say("rhythmPreview")}</span>
+          {shown === "show" ? t.quietWeekShown : t.quietWeekFetch}
+        </p>
+        <HoursWeekEditor rows={rows} onRows={() => {}} />
+      </div>
     </div>
   );
 }
@@ -613,25 +731,28 @@ export function WelcomeScreen({ alwaysShow = false }: { alwaysShow?: boolean }) 
         aria-labelledby="eula-welcome-title"
       >
         <div className="eula-title-bar" data-tauri-drag-region="">
-          {/* The tour has no heading of its own above the card: the window's
-              name stands in the title bar instead. */}
-          {inTour ? (
-            <span className="welcome-window-title" data-tauri-drag-region="">
-              {t.windowTitle}
-            </span>
-          ) : null}
         </div>
-        <div className="eula-onboarding-scroll">
+        <div className={"eula-onboarding-scroll" + (inTour ? " is-tour" : "")}>
           {step === INTRO ? (
-            <div className="welcome-intro">
-              <img className="welcome-app-logo" src={logoUrl} alt="" aria-hidden="true" />
-              <h1 id="eula-welcome-title">{t.title}</h1>
-              <p className="welcome-onboarding-subtitle">{t.subtitle}</p>
-              <LanguagePicker label={t.language} />
-              <ThemeChoice t={t} />
-              <button type="button" className="welcome-next-btn welcome-start-btn" onClick={() => setStep(0)}>
-                {t.getStarted}
-              </button>
+            // The same column as the privacy screen, with the footer under
+            // it, where it has always been.
+            <div className="eula-onboarding-inner">
+              <div className="welcome-intro">
+                <img className="welcome-app-logo" src={logoUrl} alt="" aria-hidden="true" />
+                <h1 id="eula-welcome-title">{t.title}</h1>
+                <p className="welcome-onboarding-subtitle">{t.subtitle}</p>
+                <div className="welcome-onboarding-card welcome-intro-card">
+                  <div className="welcome-intro-card-head">
+                    <span className="welcome-intro-section-label">{t.themeLabel}</span>
+                    <LanguagePicker label={t.language} />
+                  </div>
+                  <ThemeChoice t={t} />
+                </div>
+                <button type="button" className="welcome-next-btn welcome-start-btn" onClick={() => setStep(0)}>
+                  {t.getStarted}
+                </button>
+              </div>
+              <WelcomeFooter t={t} />
             </div>
           ) : (
           <div className={"eula-onboarding-inner" + (inTour ? " is-wide" : "")}>
@@ -707,14 +828,11 @@ export function WelcomeScreen({ alwaysShow = false }: { alwaysShow?: boolean }) 
                     </>,
                     <>
                       <h2 className="eula-privacy-title">{t.quietTitle}</h2>
-                      <QuietStep t={t} dark={colorMode === "dark"} />
+                      <QuietStep t={t} />
                     </>,
                     <>
                       <h2 className="eula-privacy-title">{t.aroundTitle}</h2>
-                      <AroundStep
-                        t={t}
-                        pictureUrl={colorMode === "dark" ? aroundPictureDarkUrl : aroundPictureLightUrl}
-                      />
+                      <AroundStep t={t} dark={colorMode === "dark"} />
                     </>,
                   ].map((pane, i) => (
                     <div
@@ -799,7 +917,6 @@ export function WelcomeScreen({ alwaysShow = false }: { alwaysShow?: boolean }) 
           </div>
           )}
         </div>
-        {step === INTRO ? <WelcomeFooter t={t} /> : null}
       </div>
     </div>
   );

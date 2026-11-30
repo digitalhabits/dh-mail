@@ -45,6 +45,12 @@ import { flushExchangeActions, replayExchangeActions, resumeExchangeActions } fr
 import { wakeExchangeSnoozes } from "@/lib/mail/exchange-snooze";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { notifySyncChanged, notifySyncState } from "@/lib/mail/local-store";
+import {
+  flushExchangeOutbox,
+  hasPendingOutbox,
+  registerExchangeOutboxWake,
+  registerOnlineOutboxWake,
+} from "@/lib/mail/provider-outbox";
 import { mailStore } from "@/lib/mail/store";
 import type { MailStoredMessage, MailSyncState } from "@/lib/mail/store/types";
 
@@ -68,17 +74,36 @@ type Worker = {
   failures: number;
   /** When every folder was last walked; 0 asks for all of them next. */
   lastAll: number;
+  /** Sync Sent Items right away on the next pass (after a send succeeds). */
+  sentSoon: boolean;
   /** Woken during a pass: another one soon after, not at the next tick. */
   again: boolean;
+  unlistenOnline: () => void;
 };
 const workers = new Map<string, Worker>();
+
+registerExchangeOutboxWake((email) => wakeExchangeSync(email, "sent"));
 
 export function startExchangeSync(account: string): boolean {
   const email = account.trim().toLowerCase();
   if (workers.has(email)) return false;
   // A new worker is a new connect: a queue a refused password stopped goes on.
   resumeExchangeActions(email);
-  workers.set(email, { timer: null, running: false, current: null, stop: false, failures: 0, lastAll: 0, again: false });
+  const unlistenOnline = registerOnlineOutboxWake(`exchange:${email}`, () => {
+    void flushExchangeOutbox(email);
+    wakeExchangeSync(email, "sent");
+  });
+  workers.set(email, {
+    timer: null,
+    running: false,
+    current: null,
+    stop: false,
+    failures: 0,
+    lastAll: 0,
+    sentSoon: false,
+    again: false,
+    unlistenOnline,
+  });
   runSoon(email, 0);
   return true;
 }
@@ -89,17 +114,20 @@ export async function stopExchangeSync(account: string): Promise<void> {
   const worker = workers.get(email);
   if (!worker) return;
   worker.stop = true;
+  worker.unlistenOnline();
   if (worker.timer != null) clearTimeout(worker.timer);
   workers.delete(email);
   await worker.current?.catch(() => undefined);
 }
 
 /** Look at the server now rather than at the next tick. */
-export function wakeExchangeSync(account: string, scope: "all" | "inbox" = "all"): void {
-  const worker = workers.get(account.trim().toLowerCase());
+export function wakeExchangeSync(account: string, scope: "all" | "inbox" | "sent" = "all"): void {
+  const email = account.trim().toLowerCase();
+  const worker = workers.get(email);
   if (!worker) return;
   if (scope === "all") worker.lastAll = 0;
-  runSoon(account.trim().toLowerCase(), 500);
+  if (scope === "sent") worker.sentSoon = true;
+  runSoon(email, 500);
 }
 
 export function exchangeSyncRunning(): string[] {
@@ -127,14 +155,32 @@ async function pass(email: string): Promise<void> {
   worker.running = true;
   worker.again = false;
   const all = Date.now() - worker.lastAll >= ALL_EVERY_MS;
-  // The queue first, so the pass reads the server as the reader left it. A
-  // refused password throws here and stops the worker below.
-  const run = flushExchangeActions(email).then(() => syncMailbox(email, all ? "all" : "inbox", worker));
+  const wantSent = worker.sentSoon;
+  worker.sentSoon = false;
+  const scope: "all" | "inbox" | "sent" = all ? "all" : wantSent ? "sent" : "inbox";
+  // Flush queued actions first so the pass reads the server as the reader left it.
+  // Flush the Exchange outbox ahead of Sent sync (or when we know sends are queued),
+  // and after a full pass so rows left from before a restart still go out.
+  const flushFirst = scope === "sent" || hasPendingOutbox("exchange", email);
+  const run = flushExchangeActions(email)
+    .then(() =>
+      flushFirst
+        ? flushExchangeOutbox(email).catch((err: unknown) => {
+            console.warn(`[mail-outbox] ${email}: Exchange outbox flush failed:`, err);
+          })
+        : undefined
+    )
+    .then(() => syncMailbox(email, scope, worker));
   worker.current = run;
   try {
     await run;
     if (all) worker.lastAll = Date.now();
     worker.failures = 0;
+    if (!flushFirst && scope === "all") {
+      void flushExchangeOutbox(email).catch((err: unknown) => {
+        console.warn(`[mail-outbox] ${email}: Exchange outbox flush failed:`, err);
+      });
+    }
     runSoon(email, worker.again ? 500 : INBOX_EVERY_MS);
     // The bodies of the last year, slowly, beside the passes (section 14.2).
     void fillExchangeBodies(email, () => worker.stop || !workers.has(email));
@@ -219,13 +265,23 @@ async function syncFolderTree(email: string, state: ExchangeFolderState): Promis
   return next;
 }
 
-async function syncMailbox(email: string, scope: "all" | "inbox", worker: Worker): Promise<void> {
+async function syncMailbox(email: string, scope: "all" | "inbox" | "sent", worker: Worker): Promise<void> {
   let tree = await readExchangeFolders(email);
   if (scope === "all" || !Object.keys(tree.folders).length) tree = await syncFolderTree(email, tree);
   const rows = exchangeFolderRows(tree);
-  const folders = scope === "inbox" ? rows.filter((f) => f.role === "inbox") : rows;
+  // Prioritize Inbox and Sent Items so newly sent replies appear immediately.
+  const priority = (role?: string | null) => (role === "sent" ? 0 : role === "inbox" ? 1 : 2);
+  const folders =
+    scope === "sent"
+      ? rows.filter((f) => f.role === "sent" || f.role === "inbox").sort((a, b) => priority(a.role) - priority(b.role))
+      : scope === "inbox"
+        ? rows.filter((f) => f.role === "inbox")
+        : [...rows].sort((a, b) => {
+            const p = (r?: string | null) => (r === "inbox" ? 0 : r === "sent" ? 1 : 2);
+            return p(a.role) - p(b.role);
+          });
   const states = await mailStore().sync.list();
-  const progress = await startProgress(email, scope, folders, states);
+  const progress = await startProgress(email, scope === "all" ? "all" : "inbox", folders, states);
   const changed: string[] = [];
   for (const folder of folders) {
     if (worker.stop) return;

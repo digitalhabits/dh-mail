@@ -17,7 +17,11 @@ import { applyStoredBubbleWidth } from "@/lib/mail/bubble-width";
 import { BubbleWidthHandle } from "@/components/mail/bubble-width-handle";
 
 applyStoredBubbleWidth();
-import { Clock } from "lucide-react";
+import {
+  SendStatusCaption,
+  type OutboxStatus,
+} from "@/components/mail/MailBubbleSendStatus";
+export type { OutboxStatus };
 import {
   MessageContextMenu,
   MessageHoverActions,
@@ -187,47 +191,6 @@ function bubbleMetaLines({
 }
 
 /** Whether a message of ours is on its way, or failed to go. */
-type BubbleSendStatus = OutboxStatus | undefined;
-
-/** Under a message of ours on its way: "Sending", or "Not sent" with Retry and Edit. */
-function SendStatusCaption({
-  status,
-  onRetry,
-  onEdit,
-}: {
-  status: BubbleSendStatus;
-  onRetry?: () => void;
-  onEdit?: () => void;
-}) {
-  const t = useMailT();
-  return status === "sending" ? (
-    <div className="mt-1 flex items-center gap-1 px-1 text-[11px] text-stone-400">
-      <Clock className="h-3 w-3 shrink-0" aria-hidden />
-      <span>{t("sending")}</span>
-    </div>
-  ) : status === "failed" ? (
-    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[11px] text-red-600/90">
-      <span>{t("notSent")}</span>
-      <span aria-hidden>·</span>
-      <button
-        type="button"
-        className="font-medium underline-offset-2 hover:underline"
-        onClick={onRetry}
-      >
-        {t("retry")}
-      </button>
-      <span aria-hidden>·</span>
-      <button
-        type="button"
-        className="font-medium underline-offset-2 hover:underline"
-        onClick={onEdit}
-      >
-        {t("edit")}
-      </button>
-    </div>
-  ) : null;
-}
-
 /** The message a bubble draws. */
 type BubbleMessage = {
   id: string;
@@ -256,12 +219,15 @@ export type MailBubbleProps = {
   subject?: string;
   /** Tab default: known contacts load images; unknown senders stay blocked. */
   defaultAllowImages: boolean;
-  /** Optimistic send: in flight to the provider, or rejected. */
+  /** Optimistic or outbox send: in flight, waiting for connection, unconfirmed, or failed. */
   sendStatus?: OutboxStatus;
+  /** Optional error detail shown on hover over the status caption. */
+  sendError?: string;
   /** Pane zoom, forwarded into the email iframe (CSS zoom can't cross it). */
   zoom?: number;
   onRetrySend?: () => void;
   onEditSend?: () => void;
+  onCancelSend?: () => void;
   onPreviewAttachment: (attachment: MailAttachment) => void;
   /**
    * The actions that appear beside a message on hover.
@@ -328,9 +294,11 @@ export function MailBubble({
   subject,
   defaultAllowImages,
   sendStatus,
+  sendError,
   zoom = 1,
   onRetrySend,
   onEditSend,
+  onCancelSend,
   onPreviewAttachment,
   showMeta = true,
   earlierFromSender,
@@ -346,7 +314,7 @@ export function MailBubble({
   highlight,
 }: MailBubbleProps) {
   const { allowImages, bubbleRef, detailsOpen, fullBody, hasHidden, hasImages, htmlSplit, loadImagesByDefault, printThisMessage, railAnchorRef, readInTheDark, setDetailsOpen, showHtml, showQuoted, shownHtml, stripped, t, toggleImages, toggleQuoted } = useBubbleContent({ defaultAllowImages, earlierFromSender, message, subject });
-  const { canLoadImages, displayName, failedOut, fileAttachments, messageRecipients, metaDetails, metaHeadline, noteCalendarUnavailable, onBubbleDoubleClick, outgoing, reactAction, replyAction, savableFiles, sendingOut, showMetaRow, statusCaption, timeCorner, toggleDetailsFromBody } = useBubbleMeta({ account, detailsOpen, hasImages, loadImagesByDefault, message, metaNeeds, onEditSend, onReact, onReplyTo, onRetrySend, sendStatus, setDetailsOpen, showHtml, showMeta, t, timeLabel });
+  const { canLoadImages, displayName, failedOut, fileAttachments, messageRecipients, metaDetails, metaHeadline, noteCalendarUnavailable, onBubbleDoubleClick, outgoing, reactAction, replyAction, savableFiles, sendingOut, showMetaRow, statusCaption, timeCorner, toggleDetailsFromBody, unconfirmedOut } = useBubbleMeta({ account, detailsOpen, hasImages, loadImagesByDefault, message, metaNeeds, onCancelSend, onEditSend, onReact, onReplyTo, onRetrySend, sendError, sendStatus, setDetailsOpen, showHtml, showMeta, t, timeLabel });
   const { bodyBoxRef, bubbleReader, contextMenu, menuActions, onBubbleContextMenu, onBubbleMouseDown, setContextMenu } = useBubbleMenu({ account, allowImages, bubbleRef, detailsOpen, displayName, fullBody, highlight, htmlSplit, message, messageRecipients, onEditAsNew, onForward, onReplyAll, onShowOriginal, outgoing, printThisMessage, readInTheDark, replyAction, savableFiles, setDetailsOpen, showMeta, showPrint, showQuoted, shownHtml, stripped, subject, zoom });
 
   return (
@@ -428,7 +396,7 @@ export function MailBubble({
           onDismiss={() => setContextMenu(null)}
         />
       ) : null}
-      <BubbleWords account={account} allowImages={allowImages} bodyBoxRef={bodyBoxRef} failedOut={failedOut} fileAttachments={fileAttachments} fullBody={fullBody} hasHidden={hasHidden} highlight={highlight} htmlSplit={htmlSplit} message={message} noteCalendarUnavailable={noteCalendarUnavailable} onBubbleContextMenu={onBubbleContextMenu} onBubbleDoubleClick={onBubbleDoubleClick} onBubbleMouseDown={onBubbleMouseDown} onPreviewAttachment={onPreviewAttachment} readInTheDark={readInTheDark} sendingOut={sendingOut} setContextMenu={setContextMenu} showHtml={showHtml} showQuoted={showQuoted} shownHtml={shownHtml} stripped={stripped} t={t} timeCorner={timeCorner} toggleDetailsFromBody={toggleDetailsFromBody} toggleQuoted={toggleQuoted} zoom={zoom} />
+      <BubbleWords account={account} allowImages={allowImages} bodyBoxRef={bodyBoxRef} failedOut={failedOut} fileAttachments={fileAttachments} fullBody={fullBody} hasHidden={hasHidden} highlight={highlight} htmlSplit={htmlSplit} message={message} noteCalendarUnavailable={noteCalendarUnavailable} onBubbleContextMenu={onBubbleContextMenu} onBubbleDoubleClick={onBubbleDoubleClick} onBubbleMouseDown={onBubbleMouseDown} onPreviewAttachment={onPreviewAttachment} readInTheDark={readInTheDark} sendingOut={sendingOut} setContextMenu={setContextMenu} showHtml={showHtml} showQuoted={showQuoted} shownHtml={shownHtml} stripped={stripped} t={t} timeCorner={timeCorner} toggleDetailsFromBody={toggleDetailsFromBody} toggleQuoted={toggleQuoted} unconfirmedOut={unconfirmedOut} zoom={zoom} />
       </div>
       {statusCaption}
     </div>
@@ -464,6 +432,7 @@ function BubbleWords({
   timeCorner,
   toggleDetailsFromBody,
   toggleQuoted,
+  unconfirmedOut,
   zoom,
 }: {
   account: MailBubbleProps["account"];
@@ -492,6 +461,7 @@ function BubbleWords({
   timeCorner: ReturnType<typeof useBubbleMeta>["timeCorner"];
   toggleDetailsFromBody: ReturnType<typeof useBubbleMeta>["toggleDetailsFromBody"];
   toggleQuoted: ReturnType<typeof useBubbleContent>["toggleQuoted"];
+  unconfirmedOut: ReturnType<typeof useBubbleMeta>["unconfirmedOut"];
   zoom: Exclude<MailBubbleProps["zoom"], undefined>;
 }) {
   return (
@@ -512,10 +482,13 @@ function BubbleWords({
           "w-fit max-w-full",
           showHtml ? undefined : "px-3 py-2",
           sendingOut &&
-            "border border-dashed border-stone-300 bg-white text-stone-500",
+            "border-2 border-dashed border-[var(--mail-compose-edge-focus)] bg-[var(--mail-bubble-own)] text-stone-800",
+          unconfirmedOut &&
+            "border-2 border-dashed border-amber-400 bg-amber-50/70 text-stone-800",
           failedOut &&
-            "border border-red-300 bg-red-50/50 text-stone-800",
+            "border-2 border-dashed border-red-300 bg-red-50/60 text-stone-800",
           !sendingOut &&
+            !unconfirmedOut &&
             !failedOut &&
             (message.own
               ? "border border-[var(--mail-bubble-own-border)] bg-[var(--mail-bubble-own)]"
@@ -628,8 +601,6 @@ export function nearestScrollParent(el: HTMLElement | null): HTMLElement | null 
 // Compose
 // ---------------------------------------------------------------------------
 
-/** In-flight or failed optimistic send — drives bubble chrome + captions. */
-export type OutboxStatus = "sending" | "failed";
 export function useLoadImagesByDefault(): [boolean, (next: boolean) => void] {
   const value = React.useSyncExternalStore(
     subscribeLoadImagesByDefault,
@@ -743,7 +714,6 @@ function BubbleBody({
           <div
             className={cn(
               "relative",
-              sendingOut && "opacity-60",
               /*
                 No wrapper of ours around the sender's page.
 
@@ -816,7 +786,7 @@ function BubbleBody({
                 // is only a picture, which is most of the pictures.
                 // This gives the paragraph the float's height back.
                 "after:block after:clear-both after:content-['']",
-                sendingOut ? "text-stone-500" : "text-stone-800"
+                "text-stone-800"
               )}
             >
               <LinkifiedText
@@ -1164,10 +1134,12 @@ export function useBubbleMeta({
   loadImagesByDefault,
   message,
   metaNeeds,
+  onCancelSend,
   onEditSend,
   onReact,
   onReplyTo,
   onRetrySend,
+  sendError,
   sendStatus,
   setDetailsOpen,
   showHtml,
@@ -1175,17 +1147,21 @@ export function useBubbleMeta({
   t,
   timeLabel,
 }: Pick<ReturnType<typeof useBubbleContent>, "detailsOpen" | "hasImages" | "loadImagesByDefault" | "setDetailsOpen" | "showHtml" | "t"> &
-  { account: MailBubbleProps["account"]; message: MailBubbleProps["message"]; metaNeeds: Exclude<MailBubbleProps["meta"], undefined>; onEditSend: MailBubbleProps["onEditSend"]; onReact: MailBubbleProps["onReact"]; onReplyTo: MailBubbleProps["onReplyTo"]; onRetrySend: MailBubbleProps["onRetrySend"]; sendStatus: MailBubbleProps["sendStatus"]; showMeta: Exclude<MailBubbleProps["showMeta"], undefined>; timeLabel: MailBubbleProps["timeLabel"] }) {
-  const sendingOut = sendStatus === "sending";
+  { account: MailBubbleProps["account"]; message: MailBubbleProps["message"]; metaNeeds: Exclude<MailBubbleProps["meta"], undefined>; onCancelSend: MailBubbleProps["onCancelSend"]; onEditSend: MailBubbleProps["onEditSend"]; onReact: MailBubbleProps["onReact"]; onReplyTo: MailBubbleProps["onReplyTo"]; onRetrySend: MailBubbleProps["onRetrySend"]; sendError: MailBubbleProps["sendError"]; sendStatus: MailBubbleProps["sendStatus"]; showMeta: Exclude<MailBubbleProps["showMeta"], undefined>; timeLabel: MailBubbleProps["timeLabel"] }) {
+  const sendingOut = sendStatus === "sending" || sendStatus === "waiting" || sendStatus === "stuck";
+  const unconfirmedOut = sendStatus === "unconfirmed";
   const failedOut = sendStatus === "failed";
+  const outgoing = sendingOut || unconfirmedOut || failedOut;
   const { displayName, fromLabel } = bubbleSender(message, account);
   /** Nothing to stamp until it has gone. */
-  const stamp = sendingOut || failedOut ? "" : messageStamp(message.sentAt);
+  const stamp = outgoing ? "" : messageStamp(message.sentAt);
   const statusCaption = (
     <SendStatusCaption
       status={sendStatus}
+      error={sendError}
       onRetry={onRetrySend}
       onEdit={onEditSend}
+      onCancel={onCancelSend}
     />
   );
   const [failedCalendarIds, setFailedCalendarIds] = React.useState(
@@ -1219,7 +1195,7 @@ export function useBubbleMeta({
     // Yours in the blue of your bubble, held back: it is a timestamp.
     message.own ? "text-[color:var(--mail-own-ink)] opacity-70" : "text-stone-400"
   );
-  const timeCorner = timeLabel ? (
+  const timeCorner = timeLabel && !outgoing ? (
     <span className={cn("float-right ml-2 mt-1", timeCornerClass)}>
       {timeLabel}
     </span>
@@ -1248,7 +1224,7 @@ export function useBubbleMeta({
     t,
   });
   const canLoadImages =
-    !loadImagesByDefault && showHtml && hasImages && !sendingOut && !failedOut;
+    !loadImagesByDefault && showHtml && hasImages && !outgoing;
   const showMetaRow =
     showMeta && (detailsOpen ? true : Boolean(metaHeadline) || canLoadImages);
   /**
@@ -1288,10 +1264,9 @@ export function useBubbleMeta({
     }
     return out;
   }, [message.toEmails, message.ccEmails]);
-  const outgoing = sendingOut || failedOut;
   const reactAction = outgoing ? undefined : onReact;
   const replyAction = outgoing ? undefined : onReplyTo;
-  return { canLoadImages, displayName, failedOut, fileAttachments, messageRecipients, metaDetails, metaHeadline, noteCalendarUnavailable, onBubbleDoubleClick, outgoing, reactAction, replyAction, savableFiles, sendingOut, showMetaRow, statusCaption, timeCorner, toggleDetailsFromBody };
+  return { canLoadImages, displayName, failedOut, fileAttachments, messageRecipients, metaDetails, metaHeadline, noteCalendarUnavailable, onBubbleDoubleClick, outgoing, reactAction, replyAction, savableFiles, sendingOut, showMetaRow, statusCaption, timeCorner, toggleDetailsFromBody, unconfirmedOut };
 }
 
 /** Reading the selection, and the bubble's menu. */

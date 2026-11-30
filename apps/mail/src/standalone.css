@@ -208,8 +208,14 @@ html.dh-popout #root {
   padding-right: calc(1rem + var(--dh-banner-inset-right, 0px));
 }
 
+/* The traffic lights are the window's, drawn at its own size, while the page
+   is zoomed by the Text size setting (--mail-css-zoom, use-ui-scale.ts). A
+   fixed 64px of page shrank under them at a smaller Text size, and the
+   update bar's words ran into the buttons. Divided by the zoom, the gap is
+   64 window pixels at every size. The Windows buttons are drawn in the page
+   (WindowControls.tsx) and zoom with it, so their gap stays as it is. */
 html:not([data-dh-os="windows"]) {
-  --dh-banner-inset-left: 64px;
+  --dh-banner-inset-left: calc(64px / var(--mail-css-zoom, 1));
 }
 
 html[data-dh-os="windows"] {

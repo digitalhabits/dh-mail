@@ -29,6 +29,12 @@ function toRecipients(emails: string[]): GraphSendRecipient[] {
 const DEFERRED_SEND_TIME = "SystemTime 0x3FEF";
 
 /**
+ * Custom extended property stamped on outgoing Outlook messages so that if a
+ * send drops mid-flight we can check Sent Items before retrying.
+ */
+const CLIENT_SEND_ID = "String {66f5a359-4659-4830-9070-00047ec6ac6e} Name DHClientSendId";
+
+/**
  * Write the message into the mailbox as a draft, and leave it there.
  *
  * The same shape a send takes, stopping one step earlier: Graph makes the
@@ -109,6 +115,8 @@ export async function sendOutlookMail(
     replyToMessageId?: string;
     /** ISO 8601 UTC time to hold the message until. */
     sendAt?: string;
+    /** Stable client id for Sent Items verification before retrying. */
+    clientSendId?: string;
     attachments?: {
       filename: string;
       mimeType: string;
@@ -118,13 +126,14 @@ export async function sendOutlookMail(
     }[];
   }
 ): Promise<void> {
-  const deferred = input.sendAt
-    ? {
-        singleValueExtendedProperties: [
-          { id: DEFERRED_SEND_TIME, value: input.sendAt },
-        ],
-      }
-    : null;
+  const extProps: { id: string; value: string }[] = [];
+  if (input.sendAt) {
+    extProps.push({ id: DEFERRED_SEND_TIME, value: input.sendAt });
+  }
+  if (input.clientSendId && !input.sendAt) {
+    extProps.push({ id: CLIENT_SEND_ID, value: input.clientSendId });
+  }
+  const deferred = extProps.length ? { singleValueExtendedProperties: extProps } : null;
   const attachments = (input.attachments ?? []).map((a) => ({
     "@odata.type": "#microsoft.graph.fileAttachment",
     name: a.filename,
@@ -281,4 +290,27 @@ export async function sendOutlookDraftNow(
     method: "POST",
     body: "{}",
   });
+}
+
+/**
+ * Check whether Sent Items already holds a message stamped with `clientSendId`.
+ * Returns the Graph message id if found, or null when definitely absent.
+ */
+export async function findOutlookSentByClientId(
+  accessToken: string,
+  clientSendId: string
+): Promise<string | null> {
+  const id = clientSendId.trim();
+  if (!id) return null;
+  const escaped = id.replace(/'/g, "''");
+  const params = new URLSearchParams({
+    $filter: `singleValueExtendedProperties/Any(ep: ep/id eq '${CLIENT_SEND_ID}' and ep/value eq '${escaped}')`,
+    $select: "id",
+    $top: "1",
+  });
+  const data = await graphFetch<{ value?: { id?: string }[] }>(
+    accessToken,
+    `/me/mailFolders/sentitems/messages?${params.toString()}`
+  );
+  return data.value?.[0]?.id ?? null;
 }

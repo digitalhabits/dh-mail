@@ -7,6 +7,22 @@ use super::*;
 /// gives the message back to the reader with the server's words.
 pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
   let now = crate::db::now_ms();
+  // First check any unconfirmed Gmail rows against our local synced copy:
+  // if IMAP already pulled the sent copy in, mark the row sent so it never
+  // lingers or gets retried.
+  if let Ok(unconfirmed_rows) = db.outbox_due_for(email, Some("gmail"), now, true) {
+    for (row, _) in unconfirmed_rows.into_iter().filter(|(r, _)| r.unconfirmed) {
+      if let Some(rfc_id) = row.rfc_message_id.as_deref() {
+        if db.messages_has_rfc_id(email, rfc_id).unwrap_or(false) {
+          let _ = db.outbox_record_sent(row.id);
+          let _ = app.emit(
+            SENT_EVENT,
+            json!({ "account": email, "id": row.id, "threadId": row.thread_id, "rfcMessageId": row.rfc_message_id }),
+          );
+        }
+      }
+    }
+  }
   let due = match db.outbox_due(email, now) {
     Ok(rows) => rows,
     Err(e) => {
@@ -83,7 +99,20 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
         // By the outbox row, never the subject or the addresses: the log is a
         // file on disk, and no one's mail belongs in it (CASA, 2026-10-19).
         log::info!("[mail-sync] {email}: sent outbox message {} to {} recipient(s)", row.id, row.recipients.len());
-        let _ = app.emit(SENT_EVENT, json!({ "account": email, "id": row.id, "threadId": row.thread_id }));
+        let _ = app.emit(
+          SENT_EVENT,
+          json!({ "account": email, "id": row.id, "threadId": row.thread_id, "rfcMessageId": row.rfc_message_id }),
+        );
+      }
+      Err(SmtpError::Unconfirmed(e)) => {
+        let msg = format!("the server did not confirm the send ({e}). Check Sent before you send it again");
+        log::warn!("[mail-sync] {email}: send of outbox message {} unconfirmed: {e}", row.id);
+        let _ = db.outbox_mark_unconfirmed(email, row.id, &msg);
+        let _ = app.emit(
+          SEND_FAILED_EVENT,
+          json!({ "account": email, "id": row.id, "subject": row.subject, "error": msg, "unconfirmed": true }),
+        );
+        break;
       }
       Err(e) => {
         let permanent = e.is_permanent();

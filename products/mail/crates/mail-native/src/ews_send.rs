@@ -13,7 +13,8 @@ use ews::{
 };
 
 use crate::ews::{EwsAccounts, EwsClient, EwsError, EwsResult};
-use crate::ews_ops::{document, message_error, read};
+use crate::ews_ops::{self, document, message_error, read};
+use crate::ews_xml::escape;
 use crate::secrets::Secrets;
 
 /// The most base64 MIME one request may carry. Exchange 2019 takes requests
@@ -175,6 +176,46 @@ pub async fn send(client: &EwsClient, mime_base64: &str, bcc: &[String]) -> EwsR
   Ok(Sent { sent: true })
 }
 
+/// `FindItem` on Sent Items filtered by `message:InternetMessageId`.
+///
+/// Used before retrying a send whose connection dropped mid-flight: if
+/// Exchange already saved the copy in Sent Items, the message went out and
+/// must not be sent a second time.
+pub fn find_sent_by_message_id_request(message_id: &str) -> EwsResult<String> {
+  let id = message_id.trim();
+  if id.is_empty() {
+    return Err(EwsError::Invalid("No Message-ID was given.".into()));
+  }
+  use ews::find_item::{FindItem, Traversal};
+  use ews::{BasePoint, BaseShape, ItemShape, View};
+  let doc = document(FindItem {
+    traversal: Traversal::Shallow,
+    item_shape: ItemShape { base_shape: BaseShape::IdOnly, ..Default::default() },
+    view: Some(View::IndexedPageItemView {
+      max_entries_returned: Some(1),
+      base_point: BasePoint::Beginning,
+      offset: 0,
+    }),
+    parent_folder_ids: vec![ews_ops::distinguished("sentitems")],
+  })?;
+  let at = doc
+    .find("<ParentFolderIds")
+    .ok_or_else(|| EwsError::Invalid("FindItem was written without ParentFolderIds.".into()))?;
+  let restriction = format!(
+    r#"<Restriction><t:IsEqualTo><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURIOrConstant><t:Constant Value="{}"/></t:FieldURIOrConstant></t:IsEqualTo></Restriction>"#,
+    escape(id)
+  );
+  Ok(format!("{}{}{}", &doc[..at], restriction, &doc[at..]))
+}
+
+/// Look up a message by RFC Message-ID in Sent Items.
+/// Returns `Ok(Some(item_id))` when already sent, `Ok(None)` when absent.
+pub async fn find_sent_by_message_id(client: &EwsClient, message_id: &str) -> EwsResult<Option<String>> {
+  let xml = client.call(&find_sent_by_message_id_request(message_id)?).await?;
+  let found = ews_ops::read_newest(&xml)?;
+  Ok(found.into_iter().next().map(|(id, _)| id))
+}
+
 /// The commands. Registered with the `exchange` feature.
 pub mod commands {
   use super::*;
@@ -190,6 +231,18 @@ pub mod commands {
   ) -> Result<Sent, String> {
     let client = accounts.client(&secrets, &account).map_err(|e| e.to_string())?;
     send(&client, &mime, &bcc).await.map_err(|e| e.to_string())
+  }
+
+  /// Check whether Sent Items already holds a message with this RFC Message-ID.
+  #[tauri::command]
+  pub async fn mail_ews_find_sent_by_message_id(
+    secrets: tauri::State<'_, Secrets>,
+    accounts: tauri::State<'_, EwsAccounts>,
+    account: String,
+    message_id: String,
+  ) -> Result<Option<String>, String> {
+    let client = accounts.client(&secrets, &account).map_err(|e| e.to_string())?;
+    find_sent_by_message_id(&client, &message_id).await.map_err(|e| e.to_string())
   }
 
   /// Save the server copy of a draft into Drafts. With `replaces`, the

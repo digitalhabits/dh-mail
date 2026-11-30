@@ -379,6 +379,7 @@ export function useThreadSending({
     sendQuickReply,
     retryOutboxSend,
     editOutboxSend,
+    cancelOutboxSend,
     resetOutbox,
     dropSettledOutboxRows,
   } = useThreadSend({
@@ -453,5 +454,5 @@ export function useThreadSending({
     signature: sigSettings?.signature,
     closeComposer,
   });
-  return { armedSendAt, clearForgottenAttachment, confirmingIds, dropSettledOutboxRows, earlierBySender, editOutboxSend, editingScheduled, forgottenAttachment, forwardSource, forwardSubject, handingOver, historyAppendix, metaById, newDayIds, openInOutlook, outbox, outgoingSubject, quoteFromMessage, quotePayload, quotedForReply, recipientName, replyBoxPlaceholder, replySubject, resetOutbox, retryOutboxSend, send, sendForward, sendQuickReply, senderName, sending, setArmedSendAt, setReplacesScheduled, startForward };
+  return { armedSendAt, cancelOutboxSend, clearForgottenAttachment, confirmingIds, dropSettledOutboxRows, earlierBySender, editOutboxSend, editingScheduled, forgottenAttachment, forwardSource, forwardSubject, handingOver, historyAppendix, metaById, newDayIds, openInOutlook, outbox, outgoingSubject, quoteFromMessage, quotePayload, quotedForReply, recipientName, replyBoxPlaceholder, replySubject, resetOutbox, retryOutboxSend, send, sendForward, sendQuickReply, senderName, sending, setArmedSendAt, setReplacesScheduled, startForward };
 }

@@ -102,6 +102,8 @@ import {
   draftMailInOutlook,
   sendMailMessage,
   listScheduledMailMessages,
+  listThreadOutboxMessages,
+  readLocalOutboxForEdit,
   listAllScheduledMailMessages,
   cancelScheduledMailMessage,
   deleteScheduledMailMessage,
@@ -147,6 +149,7 @@ type SendInput = {
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+  rfcMessageId?: string;
   includeSignature?: boolean;
   /** This message's own copy of the signature. Absent: the saved one. */
   signatureHtml?: string;
@@ -314,6 +317,33 @@ async function replyLink({ method, body }: RouteContext): Promise<Response> {
     to,
   });
   return ok({ success: true });
+}
+
+/** Active outbox sends for one thread (sending, waiting for connection, unconfirmed, failed). */
+async function threadOutbox({ q, method, body }: RouteContext): Promise<Response> {
+  if (method === "GET") {
+    const account = q.get("account");
+    const threadId = q.get("threadId");
+    if (!account || !threadId) return failed("account and threadId are required", 400);
+    const messages = await listThreadOutboxMessages({ account, threadId });
+    return ok({ success: true, messages });
+  }
+  if (method === "POST") {
+    const input = await body<{ account?: string; id?: string; action?: "retry" | "cancel" | "edit" }>();
+    if (!input.account || !input.id) return failed("account and id are required", 400);
+    if (input.action === "edit") {
+      const content = await readLocalOutboxForEdit({ account: input.account, id: input.id });
+      await cancelScheduledMailMessage({ account: input.account, id: input.id });
+      return ok({ success: true, content });
+    }
+    if (input.action === "retry") {
+      await sendScheduledMailMessageNow({ account: input.account, id: input.id });
+      return ok({ success: true });
+    }
+    await cancelScheduledMailMessage({ account: input.account, id: input.id });
+    return ok({ success: true });
+  }
+  return failed("method not allowed", 405);
 }
 
 /** Messages the provider is holding for a thread, and the two ways out. */
@@ -645,10 +675,18 @@ async function send({ body }: RouteContext): Promise<Response> {
       html: input.html,
       attachments: input.attachments,
       discardProviderDraft: input.discardProviderDraft,
+      rfcMessageId: input.rfcMessageId,
       includeSignature: false,
     });
     if (!sent.threadId) {
-      return ok({ success: true, chat: null, rotated: false });
+      return ok({
+        success: true,
+        chat: null,
+        rotated: false,
+        rfcMessageId: sent.rfcMessageId,
+        queued: sent.queued,
+        outboxId: sent.outboxId,
+      });
     }
     const chat = await ensureThreadConversation({
       account: input.account,
@@ -666,6 +704,9 @@ async function send({ body }: RouteContext): Promise<Response> {
       chat,
       threadId: sent.threadId,
       messageId: sent.messageId,
+      rfcMessageId: sent.rfcMessageId,
+      queued: sent.queued,
+      outboxId: sent.outboxId,
       rotated: false,
     });
   }
@@ -710,6 +751,7 @@ async function send({ body }: RouteContext): Promise<Response> {
         threadId: prep.sendThreadId ?? undefined,
         inReplyTo: prep.sendThreadId ? input.inReplyTo : undefined,
         references: prep.sendThreadId ? input.references : undefined,
+        rfcMessageId: input.rfcMessageId,
         // Whatever the composer asked for. Chat style does not force the
     // signature off here. That undoes the composer's own choice, and
     // leaving the history out says nothing about signing.
@@ -722,6 +764,9 @@ async function send({ body }: RouteContext): Promise<Response> {
           success: true,
           chat: prep.chat,
           rotated: prep.rotated,
+          rfcMessageId: sent.rfcMessageId,
+          queued: sent.queued,
+          outboxId: sent.outboxId,
         });
       }
       const chat = await recordChatSend({
@@ -736,12 +781,15 @@ async function send({ body }: RouteContext): Promise<Response> {
         chat,
         threadId: bindThreadId,
         messageId: sent.messageId,
+        rfcMessageId: sent.rfcMessageId,
+        queued: sent.queued,
+        outboxId: sent.outboxId,
         rotated: prep.rotated,
       });
     }
   }
 
-  await sendMailMessage({
+  const sent = await sendMailMessage({
     account: input.account,
     to: input.to,
     cc: input.cc,
@@ -752,6 +800,7 @@ async function send({ body }: RouteContext): Promise<Response> {
     threadId: input.threadId,
     inReplyTo: input.inReplyTo,
     references: input.references,
+    rfcMessageId: input.rfcMessageId,
     forward: input.forward,
     attachments: input.attachments,
     discardProviderDraft: input.discardProviderDraft,
@@ -764,7 +813,13 @@ async function send({ body }: RouteContext): Promise<Response> {
   // A build with a team layer can answer something more about a send
   // (see `@/team-shell`). This one answers nothing more.
   const crmProposal = input.updateCrmNotes ? await proposeAfterSend(input) : undefined;
-  return ok({ success: true, crmProposal });
+  return ok({
+    success: true,
+    crmProposal,
+    rfcMessageId: sent.rfcMessageId,
+    queued: sent.queued,
+    outboxId: sent.outboxId,
+  });
 }
 
 async function chatStyle({ body }: RouteContext): Promise<Response> {
@@ -1122,6 +1177,7 @@ export const STANDALONE_MAIL_ROUTES: Record<string, Route> = {
   "/api/mail/forward-links": forwardLinks,
   "/api/mail/reply-link": replyLink,
   "/api/mail/scheduled": scheduled,
+  "/api/mail/outbox": threadOutbox,
   "/api/mail/folders": folders,
   "/api/mail/drafts": drafts,
   "/api/mail/archive": moveThread,
@@ -1184,6 +1240,7 @@ export const STANDALONE_MAIL_PATHS = [
   "/api/mail/answer-links",
   "/api/mail/forward-links",
   "/api/mail/reply-link",
+  "/api/mail/outbox",
   "/api/mail/folders",
   "/api/mail/drafts",
   "/api/mail/junk",

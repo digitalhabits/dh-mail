@@ -521,10 +521,11 @@ pub fn mail_sync_action(
   Ok(id)
 }
 
-/// A message to send: into the outbox now, out over SMTP as soon as the
-/// worker is woken — between two batches of a first sync if that is where
-/// it is — or at `send_at` when one is given.
+/// A message to send: into the outbox now, out over SMTP (Gmail) or the
+/// provider's worker (Exchange, Outlook) as soon as it is woken, or at
+/// `send_at` when one is given.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn mail_sync_send(
   app: AppHandle,
   account: String,
@@ -535,6 +536,11 @@ pub fn mail_sync_send(
   to: Option<Vec<String>>,
   send_at: Option<i64>,
   draft_message_id: Option<String>,
+  provider: Option<String>,
+  rfc_message_id: Option<String>,
+  attachments: Option<Vec<crate::outbox::OutboxAttachmentMeta>>,
+  body_text: Option<String>,
+  body_html: Option<String>,
 ) -> Result<i64, String> {
   let email = account.trim().to_lowercase();
   if recipients.is_empty() {
@@ -548,8 +554,15 @@ pub fn mail_sync_send(
     return Err(format!("\"{bad}\" is not an address"));
   }
   let db = app.state::<MailDb>();
+  let extra = crate::outbox::OutboxExtra {
+    provider: provider.as_deref(),
+    rfc_message_id: rfc_message_id.as_deref(),
+    attachments: attachments.as_deref(),
+    body_text: body_text.as_deref(),
+    body_html: body_html.as_deref(),
+  };
   let id = db
-    .outbox_enqueue(
+    .outbox_enqueue_with(
       &email,
       thread_id.as_deref(),
       &recipients,
@@ -558,10 +571,110 @@ pub fn mail_sync_send(
       to.as_deref().unwrap_or(&[]),
       send_at,
       draft_message_id.as_deref(),
+      extra,
     )
     .map_err(|e| e.to_string())?;
-  wake(&app, &email);
+  if provider.is_none() || provider.as_deref() == Some("gmail") {
+    wake(&app, &email);
+  }
   Ok(id)
+}
+
+/// Atomically claim due outbox rows for a JS-driven worker (Exchange or Outlook).
+#[tauri::command(async)]
+pub fn mail_outbox_take_due(
+  app: AppHandle,
+  account: String,
+  provider: String,
+) -> Result<Vec<serde_json::Value>, String> {
+  let email = account.trim().to_lowercase();
+  let db = app.state::<MailDb>();
+  let rows = db.outbox_take_due(&email, &provider, crate::db::now_ms()).map_err(|e| e.to_string())?;
+  Ok(
+    rows
+      .into_iter()
+      .map(|(row, raw)| {
+        let mut val = crate::outbox::row_json(&row);
+        if let Some(map) = val.as_object_mut() {
+          map.insert("raw".into(), json!(raw));
+        }
+        val
+      })
+      .collect(),
+  )
+}
+
+/// Record that the provider accepted an outbox message, and tell the UI.
+#[tauri::command(async)]
+pub fn mail_outbox_record_sent(
+  app: AppHandle,
+  account: String,
+  id: i64,
+  thread_id: Option<String>,
+  rfc_message_id: Option<String>,
+) -> Result<(), String> {
+  let email = account.trim().to_lowercase();
+  let db = app.state::<MailDb>();
+  db.outbox_record_sent(id).map_err(|e| e.to_string())?;
+  let _ = app.emit(
+    SENT_EVENT,
+    json!({ "account": email, "id": id, "threadId": thread_id, "rfcMessageId": rfc_message_id }),
+  );
+  Ok(())
+}
+
+/// Record a transient network failure on an outbox message (releasing its claim).
+/// When `unconfirmed` is true, the next pass checks Sent before retrying.
+#[tauri::command(async)]
+pub fn mail_outbox_unreachable(
+  app: AppHandle,
+  account: String,
+  id: i64,
+  error: String,
+  unconfirmed: Option<bool>,
+) -> Result<(), String> {
+  let email = account.trim().to_lowercase();
+  let db = app.state::<MailDb>();
+  let now = crate::db::now_ms();
+  if unconfirmed == Some(true) {
+    db.outbox_mark_unconfirmed(&email, id, &error).map_err(|e| e.to_string())?;
+    return Ok(());
+  }
+  let stuck = db.outbox_unreachable(&email, &[id], &error, now).map_err(|e| e.to_string())?;
+  if !stuck.is_empty() {
+    let rows: Vec<_> = stuck.iter().map(|r| json!({ "id": r.id, "subject": r.subject })).collect();
+    let _ = app.emit(SEND_STUCK_EVENT, json!({ "account": email, "messages": rows, "error": error }));
+  }
+  Ok(())
+}
+
+/// Clear `unconfirmed` after Sent verification proves the server does not hold it.
+#[tauri::command(async)]
+pub fn mail_outbox_clear_unconfirmed(app: AppHandle, account: String, id: i64) -> Result<bool, String> {
+  let db = app.state::<MailDb>();
+  db.outbox_clear_unconfirmed(&account.trim().to_lowercase(), id).map_err(|e| e.to_string())
+}
+
+/// Record a server refusal or retryable error on an outbox message.
+#[tauri::command(async)]
+pub fn mail_outbox_failed(
+  app: AppHandle,
+  account: String,
+  id: i64,
+  subject: String,
+  error: String,
+  permanent: bool,
+) -> Result<bool, String> {
+  let email = account.trim().to_lowercase();
+  let db = app.state::<MailDb>();
+  let gave_up = db.outbox_failed(id, &error, permanent).map_err(|e| e.to_string())?;
+  if gave_up {
+    let _ = app.emit(
+      SEND_FAILED_EVENT,
+      json!({ "account": email, "id": id, "subject": subject, "error": error }),
+    );
+  }
+  Ok(gave_up)
 }
 
 /// What the outbox holds for a mailbox, without the messages' source.
@@ -570,6 +683,12 @@ pub fn mail_sync_outbox(app: AppHandle, account: String) -> Result<Vec<serde_jso
   let db = app.state::<MailDb>();
   let rows = db.outbox_list(&account.trim().to_lowercase()).map_err(|e| e.to_string())?;
   Ok(rows.iter().map(crate::outbox::row_json).collect())
+}
+
+/// Provider-neutral alias for listing persistent outbox rows (used by Exchange/Outlook).
+#[tauri::command(async)]
+pub fn mail_outbox_list(app: AppHandle, account: String) -> Result<Vec<serde_json::Value>, String> {
+  mail_sync_outbox(app, account)
 }
 
 /// A held message's words and Cc, for its page and for Edit.

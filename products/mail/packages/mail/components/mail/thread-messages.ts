@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { OutboxStatus } from "@/components/mail/MailBubble";
 import { isPendingLocalMessage } from "@/lib/mail/local-message";
+import { normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { type MailRecipient } from "@/lib/mail/contact-list-types";
 import { signalPopoutSend } from "@/lib/mail/popout";
@@ -47,6 +48,10 @@ export function messageKeys(
 
 export type OutboxEntry = {
   status: OutboxStatus;
+  /** Persistent SQLite outbox row id once enqueued, if backed by the local outbox. */
+  outboxId?: number;
+  /** Last error reported by the worker or server. */
+  error?: string;
   mode: ComposerMode;
   reply: string;
   /** The subject the writer set, if they set one. Empty means the thread's. */
@@ -109,6 +114,8 @@ export type OutboxEntry = {
     threadId?: string;
     inReplyTo?: string;
     references?: string;
+    /** Stable RFC Message-ID chosen once at Send time, reused across retries. */
+    rfcMessageId?: string;
     discardProviderDraft?: string;
     /** The thread's history, rebuilt by the composer. */
     appendix?: { text: string; html: string };
@@ -161,7 +168,7 @@ export function scheduleThreadRefetchAfterSend(
     the reader, made mutual.
   */
   signalPopoutSend(account, threadId);
-  const delaysMs = [800, 2000, 4500];
+  const delaysMs = [800, 2000, 4500, 9000];
   void (async () => {
     for (const delayMs of delaysMs) {
       await new Promise<void>((resolve) => {
@@ -221,13 +228,30 @@ export function mergeNewestThreadPage(
 
 /**
  * True when a real (provider) message is the indexed copy of an optimistic
- * local-* bubble. Providers (especially Outlook) can lag on conversation
- * queries right after send — we must not drop the bubble until then.
+ * local-* bubble. Providers (especially Outlook and Exchange) can lag on
+ * conversation queries right after send — we must not drop the bubble until then.
+ *
+ * Matches by RFC Message-ID first (no timestamp cutoff, so a message retried
+ * after a long commute still deduplicates cleanly). Falls back to normalized
+ * body lead with a wide forward window for providers like Outlook Graph that
+ * rewrite Message-ID on send.
  */
-function optimisticCoveredBy(
+export function optimisticCoveredBy(
   local: MailMessage,
   reals: MailMessage[]
 ): boolean {
+  const localRfc = normalizeRfcMessageId(local.rfcMessageId);
+  if (localRfc) {
+    if (
+      reals.some(
+        (m) =>
+          !isPendingLocalMessage(m.id) &&
+          normalizeRfcMessageId(m.rfcMessageId) === localRfc
+      )
+    ) {
+      return true;
+    }
+  }
   const localLead = optimisticBodyLead(local.bodyText);
   /*
     The words alone, when the bubble has them. A short reply with a
@@ -241,7 +265,12 @@ function optimisticCoveredBy(
   return reals.some((m) => {
     if (!m.own || isPendingLocalMessage(m.id)) return false;
     const at = Date.parse(m.sentAt ?? "") || 0;
-    if (localAt && at && Math.abs(at - localAt) > 15 * 60 * 1000) return false;
+    // Allow minor clock skew before localAt (2 min) and up to 24h after
+    // localAt (covers offline commutes / retries without falsely matching
+    // an older identical short reply).
+    if (localAt && at && (at < localAt - 2 * 60 * 1000 || at > localAt + 24 * 60 * 60 * 1000)) {
+      return false;
+    }
     const lead = optimisticBodyLead(m.bodyText);
     if (ownLead && lead.startsWith(ownLead)) return true;
     if (!localLead) return Math.abs(at - localAt) < 2 * 60 * 1000;

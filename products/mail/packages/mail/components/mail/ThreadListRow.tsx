@@ -1155,7 +1155,8 @@ function StackedRowBody({
   return (
     <div className="min-w-0 flex-1">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
+        {/* Cut at its edge, so the count and Draft never run into the date. */}
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           <p data-unread={t.unread ? "" : undefined}
             className={cn(
               // 500 when read, semibold when not (see the compact row).

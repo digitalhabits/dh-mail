@@ -45,6 +45,8 @@ export {
   type QuotedMessage,
   listScheduledMailMessages,
   listAllScheduledMailMessages,
+  listThreadOutboxMessages,
+  readLocalOutboxForEdit,
   cancelScheduledMailMessage,
   deleteScheduledMailMessage,
   unscheduleScheduledMailMessage,

@@ -40,6 +40,11 @@ import { mailStore } from "@/lib/mail/store";
 import type { MailStoredMessage, MailSyncState } from "@/lib/mail/store/types";
 import { notifySyncChanged, notifySyncState } from "@/lib/mail/local-store";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
+import {
+  flushOutlookOutbox,
+  registerOnlineOutboxWake,
+  registerOutlookOutboxWake,
+} from "@/lib/mail/provider-outbox";
 
 /*
   How often the server is asked.
@@ -66,6 +71,8 @@ type Worker = {
   triedFresh?: boolean;
   /** When every folder was last walked; 0 asks for all of them next. */
   lastAll: number;
+  /** Sync Sent Items right away on the next pass (after a send succeeds). */
+  sentSoon: boolean;
   /** The folder list from the last full walk, for the inbox-only passes. */
   folders: OutlookFolder[] | null;
   /**
@@ -74,12 +81,19 @@ type Worker = {
    * count — however many times an error or a stop cut the one before short.
    */
   firstReadDone: boolean;
+  unlistenOnline: () => void;
 };
 const workers = new Map<string, Worker>();
+
+registerOutlookOutboxWake((email) => wakeOutlookSync(email, "sent"));
 
 export function startOutlookSync(account: string): boolean {
   const email = account.trim().toLowerCase();
   if (workers.has(email)) return false;
+  const unlistenOnline = registerOnlineOutboxWake(`outlook:${email}`, () => {
+    void flushOutlookOutbox(email);
+    wakeOutlookSync(email, "sent");
+  });
   const worker: Worker = {
     timer: null,
     running: false,
@@ -87,8 +101,10 @@ export function startOutlookSync(account: string): boolean {
     stop: false,
     failures: 0,
     lastAll: 0,
+    sentSoon: false,
     folders: null,
     firstReadDone: false,
+    unlistenOnline,
   };
   workers.set(email, worker);
   void runSoon(email, 0);
@@ -105,6 +121,7 @@ export async function stopOutlookSync(account: string): Promise<void> {
   const worker = workers.get(email);
   if (!worker) return;
   worker.stop = true;
+  worker.unlistenOnline();
   if (worker.timer != null) window.clearTimeout(worker.timer);
   workers.delete(email);
   await worker.current?.catch(() => undefined);
@@ -120,13 +137,14 @@ async function overallRow(email: string): Promise<MailSyncState | undefined> {
 }
 
 /** Look at the server now rather than at the next tick. */
-export function wakeOutlookSync(account: string, scope: "all" | "inbox" = "all"): void {
+export function wakeOutlookSync(account: string, scope: "all" | "inbox" | "sent" = "all"): void {
   const email = account.trim().toLowerCase();
   const worker = workers.get(email);
   if (!worker) return;
   // Mail that moved went to a folder that is not the inbox, so the next
   // pass walks them all. Read or unread moved nothing: the inbox is enough.
   if (scope === "all") worker.lastAll = 0;
+  if (scope === "sent") worker.sentSoon = true;
   void runSoon(email, 500);
 }
 
@@ -149,11 +167,16 @@ async function pass(email: string): Promise<void> {
   if (!worker || worker.stop || worker.running) return;
   worker.running = true;
   const all = Date.now() - worker.lastAll >= ALL_EVERY_MS || !worker.folders;
-  // The queue first, so the pass reads Graph as the reader left it. A flush
-  // that cannot reach Graph keeps the queue and lets the pass say why.
-  const run = flushOutlookActions(email)
+  const wantSent = worker.sentSoon;
+  worker.sentSoon = false;
+  const scope: "all" | "inbox" | "sent" = all ? "all" : wantSent ? "sent" : "inbox";
+  // Flush queued sends and actions first so the pass reads Graph as the
+  // reader left it.
+  const run = flushOutlookOutbox(email)
+    .catch((err: unknown) => console.warn(`[mail-outbox] ${email}: Outlook outbox flush failed:`, err))
+    .then(() => flushOutlookActions(email))
     .catch((err: unknown) => console.warn(`[mail-sync] ${email}: the queued actions did not go: ${err instanceof Error ? err.message : String(err)}`))
-    .then(() => syncFolders(email, all ? "all" : "inbox", worker));
+    .then(() => syncFolders(email, scope, worker));
   worker.current = run;
   // Set when a refused token is dropped: the pass runs again once it is over.
   let againFresh = false;
@@ -436,14 +459,29 @@ async function dropReplacedAndRemoved(
   return changed;
 }
 
-async function syncFolders(email: string, scope: "all" | "inbox", worker: Worker): Promise<void> {
+async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worker: Worker): Promise<void> {
   const known = scope === "all" || !worker.folders ? await listOutlookFolders(email) : worker.folders;
   worker.folders = known;
-  // The inbox first, whatever order Graph lists them in: the list reads
-  // the copy from the start of the first walk, and an Archive of twenty
-  // thousand walked before the inbox left it empty for minutes.
-  const ordered = [...known].sort((a, b) => Number(b.role === "inbox") - Number(a.role === "inbox"));
-  const folders = scope === "inbox" ? ordered.filter((f) => f.role === "inbox") : ordered;
+  // The inbox and sent items first, whatever order Graph lists them in.
+  const rank = (role: string | undefined) =>
+    scope === "sent"
+      ? role === "sent"
+        ? 0
+        : role === "inbox"
+          ? 1
+          : 2
+      : role === "inbox"
+        ? 0
+        : role === "sent"
+          ? 1
+          : 2;
+  const ordered = [...known].sort((a, b) => rank(a.role) - rank(b.role));
+  const folders =
+    scope === "sent"
+      ? ordered.filter((f) => f.role === "sent" || f.role === "inbox")
+      : scope === "inbox"
+        ? ordered.filter((f) => f.role === "inbox")
+        : ordered;
   const store = mailStore();
   const states = await store.sync.list();
   const overall = states.find((s) => s.account === email && s.folder === "");

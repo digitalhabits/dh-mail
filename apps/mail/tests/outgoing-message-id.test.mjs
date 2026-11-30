@@ -51,9 +51,10 @@ suite(async () => {
   // fresh id, and the thread ids it answers.
   check(
     "every message we build carries one",
-    send.includes("messageId: newRfcMessageId(input.account)") &&
+    send.includes("newRfcMessageId(input.account)") &&
+      send.includes("messageId:") &&
       send.includes("outgoingHeaderLines({"),
-    send.includes("messageId: newRfcMessageId") ? "in the headers" : "missing"
+    send.includes("newRfcMessageId(input.account)") ? "in the headers" : "missing"
   );
   const lines = outgoingHeaderLines({
     from: "vera@vaerksted.example",

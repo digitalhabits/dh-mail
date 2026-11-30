@@ -62,35 +62,7 @@ function gmailMessageHasFile(m: GmailMessage): boolean {
   return built.toLowerCase().includes("multipart/mixed");
 }
 
-/**
- * The name this message will be known by, everywhere it lands.
- *
- * Written by us rather than left to the provider. A message sent without
- * one is named by the server as it goes. So the same message sent twice
- * (for example, by two workers over one outbox) arrives under two names,
- * and nothing at either end can tell that it is one message. With a
- * name of our own, a second copy folds into the first wherever messages
- * are folded by it, this app's own reader included.
- *
- * The domain is the sender's, which is what a receiving server expects to
- * see and what its checks are least surprised by.
- */
-export function newRfcMessageId(account: string): string {
-  const domain = account.split("@")[1]?.trim().toLowerCase() || "mail.invalid";
-  const random =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID().replace(/-/g, "")
-      : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-  return `<${Date.now().toString(36)}.${random}@${domain}>`;
-}
-
-/** Normalize RFC 822 Message-ID for snooze / cross-mailbox matching. */
-export function normalizeRfcMessageId(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return null;
-  return trimmed.replace(/^<|>$/g, "");
-}
+export { newRfcMessageId, normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
 
 /** Surfaces Gmail's 403 (old readonly token) as an actionable message. */
 export function translateGmailError(err: unknown, accountEmail: string): never {

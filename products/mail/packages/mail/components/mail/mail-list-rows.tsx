@@ -789,7 +789,10 @@ function PersonListRow({
                 ) : (
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline justify-between gap-3">
-                    <span className="flex min-w-0 items-center gap-1.5">
+                    {/* Cut at its edge: on a narrow list the name gives way
+                        first, and the count and Draft no longer run on into
+                        the date. */}
+                    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                       <span data-unread={row.unread ? "" : undefined} className="mail-name min-w-0 truncate text-[14.5px] leading-5 text-[var(--mail-row-name)]">
                         {meLead}
                         <Highlighted text={row.name} terms={highlightTerms} onNavy={chromeDark} />
@@ -797,10 +800,12 @@ function PersonListRow({
                       <PersonCount threads={row.threads} open={stackOpen} />
                       {personHasDraft ? <DraftBadge /> : null}
                     </span>
-                    {/* The time, away on hover for the actions. As wide a
-                        slot as a thread row keeps for them, so a name is as
-                        long with Stacks on as off. */}
-                    <span className="flex min-w-[5rem] shrink-0 items-center justify-end gap-2 group-hover:invisible">
+                    {/* The time, away on hover for the actions, which float
+                        over it. As wide as the time and its marks, and no
+                        wider: a fixed 5rem slot left about 50px empty
+                        beside a time like 13:21, and on a narrow list that
+                        was the room the name needed (2026-11-27). */}
+                    <span className="flex shrink-0 items-center justify-end gap-2 group-hover:invisible">
                       <span className={cn("text-xs", timeClass)}>
                         <HiddenAccountMark accounts={row.threads.map((th) => th.account)} />
                         <TeamStackMark threads={row.threads} />
@@ -1184,7 +1189,14 @@ export function OutboxGroup() {
                         ? "hover:bg-white/5"
                         : "hover:bg-[var(--mail-chrome-hover)]"
                   )}
-                  title={held.status === "failed" || held.status === "stuck" ? held.error : undefined}
+                  title={
+                    held.status === "failed" ||
+                    held.status === "stuck" ||
+                    held.status === "unconfirmed" ||
+                    (held.status === "sending" && held.error)
+                      ? held.error
+                      : undefined
+                  }
                   onClick={() => open(held)}
                   onContextMenu={(event) => {
                     event.preventDefault();
@@ -1195,8 +1207,10 @@ export function OutboxGroup() {
                   {held.missed ? (
                     // Missed, not broken: the clock, as a waiting one has.
                     <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600/80" aria-hidden />
-                  ) : held.status === "failed" || held.status === "stuck" ? (
+                  ) : held.status === "failed" || held.status === "stuck" || held.status === "unconfirmed" ? (
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+                  ) : held.status === "sending" && held.error ? (
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600/80" aria-hidden />
                   ) : held.status === "sending" ? (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-teal-700/75" aria-hidden />
                   ) : (
@@ -1238,9 +1252,11 @@ export function OutboxGroup() {
                         </RowAction>
                       ) : null}
                     </span>
-                  ) : held.status === "failed" ? (
+                  ) : held.status === "failed" || held.status === "unconfirmed" ? (
                     <span className="flex shrink-0 items-center gap-2 text-xs font-semibold">
-                      <span className="text-amber-700">{t("notSent")}</span>
+                      <span className="text-amber-700">
+                        {t(held.status === "unconfirmed" ? "unconfirmedSend" : "notSent")}
+                      </span>
                       <span
                         role="button"
                         tabIndex={0}
@@ -1257,7 +1273,7 @@ export function OutboxGroup() {
                           }
                         }}
                       >
-                        {t("tryAgain")}
+                        {t(held.status === "unconfirmed" ? "checkSent" : "tryAgain")}
                       </span>
                       <span
                         role="button"
@@ -1279,9 +1295,11 @@ export function OutboxGroup() {
                         {t(isScheduledDraftId(held.id) ? "keepAsDraft" : "delete")}
                       </span>
                     </span>
-                  ) : held.status === "stuck" ? (
-                    // Still tried: nothing to do but know it has not gone.
-                    <span className="shrink-0 text-xs font-semibold text-amber-700">{t("notSentYet")}</span>
+                  ) : held.status === "stuck" || (held.status === "sending" && held.error) ? (
+                    // Still tried when connectivity returns.
+                    <span className="shrink-0 text-xs font-semibold text-amber-700">
+                      {t(held.status === "stuck" ? "notSentYet" : "waitingForConnection")}
+                    </span>
                   ) : held.status === "sending" ? (
                     <span className="shrink-0 text-xs font-semibold text-teal-700/90">
                       {t("sendingNow")}

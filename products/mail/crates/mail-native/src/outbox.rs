@@ -17,20 +17,26 @@ use crate::lock::LockExt;
 
 pub const SCHEMA: &str = r#"
   CREATE TABLE IF NOT EXISTS outbox (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_email   TEXT NOT NULL,
-    thread_id       TEXT,
-    recipients_json TEXT NOT NULL,
-    raw             TEXT NOT NULL,
-    subject         TEXT NOT NULL DEFAULT '',
-    to_json         TEXT NOT NULL DEFAULT '[]',
-    send_at         INTEGER NOT NULL,
-    attempts        INTEGER NOT NULL DEFAULT 0,
-    last_error      TEXT,
-    created_at      INTEGER NOT NULL,
-    failed_at       INTEGER,
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_email    TEXT NOT NULL,
+    thread_id        TEXT,
+    recipients_json  TEXT NOT NULL,
+    raw              TEXT NOT NULL,
+    subject          TEXT NOT NULL DEFAULT '',
+    to_json          TEXT NOT NULL DEFAULT '[]',
+    send_at          INTEGER NOT NULL,
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    last_error       TEXT,
+    created_at       INTEGER NOT NULL,
+    failed_at        INTEGER,
     draft_message_id TEXT,
-    claimed_at      INTEGER
+    claimed_at       INTEGER,
+    provider         TEXT,
+    rfc_message_id   TEXT,
+    unconfirmed      INTEGER NOT NULL DEFAULT 0,
+    attachments_json TEXT,
+    body_text        TEXT,
+    body_html        TEXT
   );
   CREATE INDEX IF NOT EXISTS outbox_account_idx ON outbox (account_email, send_at);
 "#;
@@ -41,6 +47,19 @@ pub fn add_columns(conn: &rusqlite::Connection) -> DbResult<()> {
   crate::schema::add_column(conn, "outbox", "failed_at", "INTEGER")?;
   crate::schema::add_column(conn, "outbox", "draft_message_id", "TEXT")?;
   crate::schema::add_column(conn, "outbox", "claimed_at", "INTEGER")?;
+  Ok(())
+}
+
+/// Step 2 columns: multi-provider outbox (Exchange, Outlook, Gmail), stable
+/// RFC Message-ID for dedup and Sent checks, unconfirmed state after a
+/// mid-flight connection drop, and cached preview words and file metadata.
+pub fn add_columns_v2(conn: &rusqlite::Connection) -> DbResult<()> {
+  crate::schema::add_column(conn, "outbox", "provider", "TEXT")?;
+  crate::schema::add_column(conn, "outbox", "rfc_message_id", "TEXT")?;
+  crate::schema::add_column(conn, "outbox", "unconfirmed", "INTEGER NOT NULL DEFAULT 0")?;
+  crate::schema::add_column(conn, "outbox", "attachments_json", "TEXT")?;
+  crate::schema::add_column(conn, "outbox", "body_text", "TEXT")?;
+  crate::schema::add_column(conn, "outbox", "body_html", "TEXT")?;
   Ok(())
 }
 
@@ -71,6 +90,14 @@ const RECORD_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct OutboxAttachmentMeta {
+  pub filename: String,
+  pub mime_type: String,
+  pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct OutboxRow {
   pub id: i64,
   pub account: String,
@@ -91,15 +118,45 @@ pub struct OutboxRow {
   /// The draft this message was written from, discarded once it is sent.
   #[serde(default)]
   pub draft_message_id: Option<String>,
+  /// Which provider owns this row ("gmail", "exchange", "outlook"). None means "gmail".
+  #[serde(default)]
+  pub provider: Option<String>,
+  /// Stable RFC Message-ID (or Outlook client send token) for exact dedup and Sent verification.
+  #[serde(default)]
+  pub rfc_message_id: Option<String>,
+  /// True when a send dropped mid-flight and the server answer was lost.
+  /// The worker checks Sent before retrying so the message never goes twice.
+  #[serde(default)]
+  pub unconfirmed: bool,
+  /// Lightweight file summaries for rendering attachment tiles while unsent.
+  #[serde(default)]
+  pub attachments: Vec<OutboxAttachmentMeta>,
+  #[serde(default)]
+  pub body_text: Option<String>,
+  #[serde(default)]
+  pub body_html: Option<String>,
+}
+
+/// Optional metadata when enqueuing a message into the outbox.
+#[derive(Default)]
+pub struct OutboxExtra<'a> {
+  pub provider: Option<&'a str>,
+  pub rfc_message_id: Option<&'a str>,
+  pub attachments: Option<&'a [OutboxAttachmentMeta]>,
+  pub body_text: Option<&'a str>,
+  pub body_html: Option<&'a str>,
 }
 
 impl OutboxRow {
   /// "waiting" for its time, "sending" when due, "failed" when given up,
+  /// "unconfirmed" when a mid-flight drop needs a Sent check before retry,
   /// "late" when a scheduled message waits for the person (`is_late`),
   /// "stuck" when it is due and has not gone for a while (`is_stuck`).
   pub fn status(&self, now: i64) -> &'static str {
     if self.failed_at.is_some() {
       "failed"
+    } else if self.unconfirmed {
+      "unconfirmed"
     } else if self.send_at > now {
       "waiting"
     } else if self.is_late(now) {
@@ -138,11 +195,44 @@ impl MailDb {
     send_at: Option<i64>,
     draft_message_id: Option<&str>,
   ) -> DbResult<i64> {
+    self.outbox_enqueue_with(
+      account,
+      thread_id,
+      recipients,
+      raw,
+      subject,
+      to,
+      send_at,
+      draft_message_id,
+      OutboxExtra::default(),
+    )
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub fn outbox_enqueue_with(
+    &self,
+    account: &str,
+    thread_id: Option<&str>,
+    recipients: &[String],
+    raw: &str,
+    subject: &str,
+    to: &[String],
+    send_at: Option<i64>,
+    draft_message_id: Option<&str>,
+    extra: OutboxExtra<'_>,
+  ) -> DbResult<i64> {
     let conn = self.conn_mut();
     let now = now_ms();
+    let attachments_json = extra
+      .attachments
+      .filter(|list| !list.is_empty())
+      .map(serde_json::to_string)
+      .transpose()?;
     conn.execute(
-      "INSERT INTO outbox (account_email, thread_id, recipients_json, raw, subject, to_json, send_at, created_at, draft_message_id)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+      "INSERT INTO outbox (
+         account_email, thread_id, recipients_json, raw, subject, to_json, send_at, created_at,
+         draft_message_id, provider, rfc_message_id, attachments_json, body_text, body_html
+       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
       params![
         account,
         thread_id,
@@ -153,6 +243,11 @@ impl MailDb {
         send_at.unwrap_or(now),
         now,
         draft_message_id,
+        extra.provider,
+        extra.rfc_message_id,
+        attachments_json,
+        extra.body_text,
+        extra.body_html,
       ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -160,9 +255,23 @@ impl MailDb {
 
   /// Rows whose time has come, oldest first, with their source.
   ///
+  /// For the Gmail SMTP worker: only Gmail rows (NULL or 'gmail').
   /// A row that the server took is never in the answer, also if the store
   /// could not record the send (`outbox_record_sent`).
   pub fn outbox_due(&self, account: &str, now: i64) -> DbResult<Vec<(OutboxRow, String)>> {
+    self.outbox_due_for(account, None, now, false)
+  }
+
+  /// Rows whose time has come for one provider (`None` = Gmail/legacy),
+  /// optionally including `unconfirmed` rows so the worker can verify Sent
+  /// before retrying.
+  pub fn outbox_due_for(
+    &self,
+    account: &str,
+    provider: Option<&str>,
+    now: i64,
+    include_unconfirmed: bool,
+  ) -> DbResult<Vec<(OutboxRow, String)>> {
     self.outbox_retry_unrecorded();
     let unrecorded = self.outbox_unrecorded.locked().clone();
     let conn = self.conn_mut();
@@ -173,20 +282,87 @@ impl MailDb {
     ) {
       log::warn!("[mail-outbox] could not remove sent rows: {e}");
     }
-    let mut stmt = conn.prepare(&format!(
+    let provider_clause = match provider {
+      Some("gmail") | None => "(provider IS NULL OR provider = 'gmail')",
+      Some(_) => "provider = ?5",
+    };
+    let unconfirmed_clause = if include_unconfirmed { "" } else { " AND unconfirmed = 0" };
+    let sql = format!(
       "{OUTBOX_SELECT}, raw FROM outbox
        WHERE account_email = ?1 AND send_at <= ?2 AND failed_at IS NULL
          AND (claimed_at IS NULL OR claimed_at <= ?3)
          AND NOT (send_at > created_at AND send_at < ?4)
+         AND {provider_clause}{unconfirmed_clause}
        ORDER BY send_at, id"
-    ))?;
+    );
     let late_before = now - crate::scheduled_sends::LATE_AFTER_MS;
-    let rows = stmt.query_map(params![account, now, now - CLAIM_STALE_MS, late_before], |r| {
-      Ok((read_row(r)?, r.get::<_, String>(12)?))
-    })?;
-    let mut due: Vec<(OutboxRow, String)> = rows.collect::<Result<_, _>>()?;
+    let mut stmt = conn.prepare(&sql)?;
+    let mut due: Vec<(OutboxRow, String)> = match provider {
+      Some(p) if p != "gmail" => stmt
+        .query_map(params![account, now, now - CLAIM_STALE_MS, late_before, p], |r| {
+          Ok((read_row(r)?, r.get::<_, String>(OUTBOX_RAW_COL)?))
+        })?
+        .collect::<Result<_, _>>()?,
+      _ => stmt
+        .query_map(params![account, now, now - CLAIM_STALE_MS, late_before], |r| {
+          Ok((read_row(r)?, r.get::<_, String>(OUTBOX_RAW_COL)?))
+        })?
+        .collect::<Result<_, _>>()?,
+    };
     due.retain(|(row, _)| !unrecorded.contains(&row.id));
     Ok(due)
+  }
+
+  /// Atomically claim and return due rows for a JS-driven worker (Exchange or
+  /// Outlook), including `unconfirmed` rows so the worker checks Sent first.
+  pub fn outbox_take_due(&self, account: &str, provider: &str, now: i64) -> DbResult<Vec<(OutboxRow, String)>> {
+    let candidates = self.outbox_due_for(account, Some(provider), now, true)?;
+    let mut taken = Vec::with_capacity(candidates.len());
+    for (row, raw) in candidates {
+      if self.outbox_claim(row.id, now)? {
+        taken.push((row, raw));
+      }
+    }
+    Ok(taken)
+  }
+
+  /// Mark a row as unconfirmed after a mid-flight network drop and release its
+  /// claim. On the next pass, the worker checks Sent before retrying.
+  pub fn outbox_mark_unconfirmed(&self, account: &str, id: i64, error: &str) -> DbResult<bool> {
+    let conn = self.conn_mut();
+    let n = conn.execute(
+      "UPDATE outbox SET unconfirmed = 1, last_error = ?3, claimed_at = NULL
+       WHERE id = ?1 AND account_email = ?2 AND (claimed_at IS NULL OR claimed_at <> ?4)",
+      params![id, account, error, SENT_MARK],
+    )?;
+    Ok(n > 0)
+  }
+
+  /// Clear `unconfirmed` after Sent verification confirms the server does not
+  /// have this message. Keeps the current claim so the worker can send now.
+  pub fn outbox_clear_unconfirmed(&self, account: &str, id: i64) -> DbResult<bool> {
+    let conn = self.conn_mut();
+    let n = conn.execute(
+      "UPDATE outbox SET unconfirmed = 0, last_error = NULL
+       WHERE id = ?1 AND account_email = ?2 AND (claimed_at IS NULL OR claimed_at <> ?3)",
+      params![id, account, SENT_MARK],
+    )?;
+    Ok(n > 0)
+  }
+
+  /// True when the local copy already holds a message with this RFC Message-ID.
+  pub fn messages_has_rfc_id(&self, account: &str, rfc_message_id: &str) -> DbResult<bool> {
+    let wanted = rfc_message_id.trim();
+    if wanted.is_empty() {
+      return Ok(false);
+    }
+    let conn = self.conn_mut();
+    let found: i64 = conn.query_row(
+      "SELECT COUNT(*) FROM messages WHERE account_email = ?1 AND LOWER(TRIM(rfc_message_id)) = LOWER(?2)",
+      params![account, wanted],
+      |r| r.get(0),
+    )?;
+    Ok(found > 0)
   }
 
   /// One message's source, for its words on its page (`outbox_words`).
@@ -305,15 +481,17 @@ impl MailDb {
   }
 
   /// The server could not be reached: these messages keep that as their
-  /// last error. It is not an attempt, so a network that is down for a day
-  /// never makes the app give a message up. Answers the ones that are now
-  /// stuck (`OutboxRow::is_stuck`), for the reader to be told.
+  /// last error and release any claim so the next pass tries again. It is
+  /// not an attempt, so a network that is down for a day never makes the
+  /// app give a message up. Answers the ones that are now stuck
+  /// (`OutboxRow::is_stuck`), for the reader to be told.
   pub fn outbox_unreachable(&self, account: &str, ids: &[i64], error: &str, now: i64) -> DbResult<Vec<OutboxRow>> {
     let conn = self.conn_mut();
     for id in ids {
       conn.execute(
-        "UPDATE outbox SET last_error = ?3 WHERE id = ?1 AND account_email = ?2 AND failed_at IS NULL",
-        params![id, account, error],
+        "UPDATE outbox SET last_error = ?3, claimed_at = NULL
+         WHERE id = ?1 AND account_email = ?2 AND failed_at IS NULL AND (claimed_at IS NULL OR claimed_at <> ?4)",
+        params![id, account, error, SENT_MARK],
       )?;
     }
     drop(conn);
@@ -328,10 +506,19 @@ impl MailDb {
 
   /// Send now — and for a message that was given up, try again from the
   /// start: the failure is cleared and the attempts begin at nought.
+  /// For Exchange and Outlook rows that are `unconfirmed`, `unconfirmed` stays
+  /// set so the worker verifies Sent before resending. For Gmail rows, the
+  /// reader explicitly asked to send again after checking Sent.
   pub fn outbox_send_now(&self, account: &str, id: i64) -> DbResult<bool> {
     let conn = self.conn_mut();
     let n = conn.execute(
-      "UPDATE outbox SET send_at = ?3, failed_at = NULL, attempts = 0, last_error = NULL, claimed_at = NULL
+      "UPDATE outbox
+       SET send_at = ?3,
+           failed_at = NULL,
+           attempts = 0,
+           last_error = NULL,
+           claimed_at = NULL,
+           unconfirmed = CASE WHEN provider IS NULL OR provider = 'gmail' THEN 0 ELSE unconfirmed END
        WHERE id = ?1 AND account_email = ?2 AND (claimed_at IS NULL OR claimed_at <> ?4)",
       params![id, account, now_ms(), SENT_MARK],
     )?;
@@ -361,11 +548,17 @@ impl MailDb {
   }
 }
 
-const OUTBOX_SELECT: &str = "SELECT id, account_email, thread_id, recipients_json, subject, to_json, send_at, attempts, last_error, created_at, failed_at, draft_message_id";
+const OUTBOX_SELECT: &str = "SELECT id, account_email, thread_id, recipients_json, subject, to_json, send_at, attempts, last_error, created_at, failed_at, draft_message_id, provider, rfc_message_id, unconfirmed, attachments_json, body_text, body_html";
+const OUTBOX_RAW_COL: usize = 18;
 
 fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
   let recipients: String = r.get(3)?;
   let to: String = r.get(5)?;
+  let attachments_raw: Option<String> = r.get(15)?;
+  let attachments: Vec<OutboxAttachmentMeta> = attachments_raw
+    .as_deref()
+    .and_then(|s| serde_json::from_str(s).ok())
+    .unwrap_or_default();
   Ok(OutboxRow {
     id: r.get(0)?,
     account: r.get(1)?,
@@ -379,16 +572,32 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
     created_at: r.get(9)?,
     failed_at: r.get(10)?,
     draft_message_id: r.get(11)?,
+    provider: r.get(12)?,
+    rfc_message_id: r.get(13)?,
+    unconfirmed: r.get::<_, i64>(14).unwrap_or(0) != 0,
+    attachments,
+    body_text: r.get(16)?,
+    body_html: r.get(17)?,
   })
 }
 
 /// What a held message says: its words and its Cc, read from its source.
 ///
-/// A new message sent later from a Gmail mailbox with a local copy waits
-/// here, and its page showed an empty bubble and no Edit, because the list
-/// carries no source (Ulrik, 2026-10-20). The words carry the signature,
-/// which was put on when the message was written.
+/// Works for both MIME sources (Gmail, Exchange) and JSON send payloads
+/// (Outlook).
 pub fn outbox_words(raw: &str) -> Value {
+  if raw.trim_start().starts_with('{') {
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+      let text = parsed.get("body").and_then(|v| v.as_str()).unwrap_or("");
+      let html = parsed.get("html").and_then(|v| v.as_str());
+      let cc: Vec<String> = parsed
+        .get("cc")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+      return json!({ "text": text, "html": html, "cc": cc });
+    }
+  }
   let parsed = crate::mime::parse_message(raw.as_bytes());
   let cc: Vec<String> = crate::imap::header(&parsed.headers, "cc")
     .map(crate::imap::parse_address_list)
@@ -400,12 +609,38 @@ pub fn outbox_words(raw: &str) -> Value {
   json!({ "text": parsed.text.unwrap_or_default(), "html": parsed.html, "cc": cc })
 }
 
-/// The files a held message carries, whole, for Unschedule: the message
-/// becomes a draft on this computer, and a draft without its files would
-/// lose them. Each file is its name, its type, its size and its bytes in
-/// base64, as a draft keeps an attachment.
+/// The files a held message carries, whole, for Unschedule or Edit.
+/// Works for both MIME sources (Gmail, Exchange) and JSON payloads (Outlook).
 pub fn outbox_attachments(raw: &str) -> Value {
   use base64::Engine;
+  if raw.trim_start().starts_with('{') {
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+      let files: Vec<Value> = parsed
+        .get("attachments")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter(|a| a.get("contentId").and_then(|v| v.as_str()).is_none())
+            .filter_map(|a| {
+              let filename = a.get("filename")?.as_str()?;
+              let mime_type = a.get("mimeType").and_then(|v| v.as_str()).unwrap_or("application/octet-stream");
+              let content_base64 = a.get("contentBase64")?.as_str()?;
+              let clean: String = content_base64.chars().filter(|c| !c.is_whitespace()).collect();
+              let size = (clean.len() * 3) / 4;
+              Some(json!({
+                "filename": filename,
+                "mimeType": mime_type,
+                "size": size,
+                "contentBase64": content_base64,
+              }))
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+      return Value::Array(files);
+    }
+  }
   let bytes = raw.as_bytes();
   let parsed = crate::mime::parse_message(bytes);
   let files: Vec<Value> = parsed
@@ -669,5 +904,125 @@ mod tests {
     let id = claimed_message(&db, now_ms());
     db.outbox_record_sent(id).unwrap();
     assert!(db.outbox_list(ME).unwrap().is_empty());
+  }
+
+  #[test]
+  fn multi_provider_outbox_isolates_providers_and_preserves_metadata() {
+    let db = MailDb::open_in_memory().unwrap();
+    let now = now_ms();
+    let att = vec![OutboxAttachmentMeta {
+      filename: "notes.docx".into(),
+      mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into(),
+      size: 3_600_000,
+    }];
+    let ex_id = db
+      .outbox_enqueue_with(
+        ME,
+        Some("conv-1"),
+        &["friend@example.org".into()],
+        "From: reader@example.com\r\nTo: friend@example.org\r\nSubject: Notes\r\n\r\nSee attached.\r\n",
+        "Notes",
+        &["friend@example.org".into()],
+        None,
+        None,
+        OutboxExtra {
+          provider: Some("exchange"),
+          rfc_message_id: Some("<ex-1@example.com>"),
+          attachments: Some(&att),
+          body_text: Some("See attached."),
+          body_html: Some("<p>See attached.</p>"),
+        },
+      )
+      .unwrap();
+    let ol_payload = json!({
+      "account": ME,
+      "to": ["friend@example.org"],
+      "cc": ["cc@example.org"],
+      "subject": "Outlook note",
+      "body": "Hello from train",
+      "html": "<p>Hello from train</p>",
+      "attachments": [{ "filename": "plan.txt", "mimeType": "text/plain", "contentBase64": "U3RlcCBvbmUu" }]
+    })
+    .to_string();
+    let ol_id = db
+      .outbox_enqueue_with(
+        ME,
+        Some("conv-2"),
+        &["friend@example.org".into()],
+        &ol_payload,
+        "Outlook note",
+        &["friend@example.org".into()],
+        None,
+        None,
+        OutboxExtra {
+          provider: Some("outlook"),
+          rfc_message_id: Some("<ol-1@example.com>"),
+          attachments: None,
+          body_text: Some("Hello from train"),
+          body_html: Some("<p>Hello from train</p>"),
+        },
+      )
+      .unwrap();
+
+    // Gmail's due query ignores Exchange and Outlook rows.
+    assert!(db.outbox_due(ME, now + 100).unwrap().is_empty());
+
+    // Exchange worker claims only the Exchange row.
+    let ex_due = db.outbox_take_due(ME, "exchange", now + 100).unwrap();
+    assert_eq!(ex_due.len(), 1);
+    assert_eq!(ex_due[0].0.id, ex_id);
+    assert_eq!(ex_due[0].0.rfc_message_id.as_deref(), Some("<ex-1@example.com>"));
+    assert_eq!(ex_due[0].0.attachments, att);
+
+    // Outlook JSON payload parses words and attachments for Edit.
+    let words = outbox_words(&ol_payload);
+    assert_eq!(words["text"], "Hello from train");
+    assert_eq!(words["cc"], json!(["cc@example.org"]));
+    let files = outbox_attachments(&ol_payload);
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert_eq!(files[0]["filename"], "plan.txt");
+    assert_eq!(files[0]["size"], 9);
+
+    let ol_due = db.outbox_take_due(ME, "outlook", now + 100).unwrap();
+    assert_eq!(ol_due.len(), 1);
+    assert_eq!(ol_due[0].0.id, ol_id);
+  }
+
+  #[test]
+  fn unconfirmed_row_reports_status_and_is_offered_for_sent_verification() {
+    let db = MailDb::open_in_memory().unwrap();
+    let now = now_ms();
+    let id = db
+      .outbox_enqueue_with(
+        ME,
+        Some("conv-9"),
+        &["friend@example.org".into()],
+        "raw",
+        "Report",
+        &["friend@example.org".into()],
+        None,
+        None,
+        OutboxExtra {
+          provider: Some("exchange"),
+          rfc_message_id: Some("<report-9@example.com>"),
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    assert!(db.outbox_mark_unconfirmed(ME, id, "ews:network: timed out").unwrap());
+    let rows = db.outbox_list(ME).unwrap();
+    assert_eq!(rows[0].status(now + 1000), "unconfirmed");
+    assert!(rows[0].unconfirmed);
+
+    // Worker takes unconfirmed rows so it can verify Sent before retrying.
+    let taken = db.outbox_take_due(ME, "exchange", now + 1000).unwrap();
+    assert_eq!(taken.len(), 1);
+    assert!(taken[0].0.unconfirmed);
+
+    assert!(db.outbox_clear_unconfirmed(ME, id).unwrap());
+    let rows = db.outbox_list(ME).unwrap();
+    assert!(!rows[0].unconfirmed);
+    assert_eq!(rows[0].status(now + 1000), "sending");
   }
 }

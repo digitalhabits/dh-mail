@@ -231,7 +231,10 @@ function AttachmentTile({
         onMenu(e, { path: filePath, filename: attachment.filename, onPreview });
       }}
       title={attachment.filename}
-      className="mail-light-surface w-[184px] overflow-hidden rounded-surface border border-stone-200 bg-white text-left shadow-sm transition hover:border-stone-300 hover:shadow"
+      className={cn(
+        "mail-light-surface w-[184px] overflow-hidden rounded-surface border border-stone-200 bg-white text-left shadow-sm transition",
+        pending ? "cursor-default opacity-90" : "hover:border-stone-300 hover:shadow"
+      )}
     >
       <div className="relative flex h-[104px] items-center justify-center bg-stone-100">
         {image && src ? (
@@ -268,7 +271,7 @@ function AttachmentTile({
           {attachment.filename}
         </p>
         <p className="text-[11px] text-stone-400">
-          {pending ? "Sending…" : formatFileSize(attachment.size)}
+          {formatFileSize(attachment.size)}
         </p>
       </div>
     </button>

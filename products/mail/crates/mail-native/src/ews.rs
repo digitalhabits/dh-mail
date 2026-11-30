@@ -359,7 +359,13 @@ impl EwsClient {
       .body(body.to_string())
       .send()
       .await
-      .map_err(|e| EwsError::Network(e.to_string()))
+      .map_err(|e| {
+        if e.is_connect() {
+          EwsError::Network(format!("connect: {e}"))
+        } else {
+          EwsError::Network(e.to_string())
+        }
+      })
   }
 }
 
