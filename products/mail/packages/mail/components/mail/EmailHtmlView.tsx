@@ -1,5 +1,6 @@
 "use client";
 
+import { isFixedLayout } from "@/lib/mail/fixed-layout";
 import * as React from "react";
 
 import { MAIL_PINCH_SCALE_EVENT, MAIL_PINCH_WHEEL_EVENT } from "@/lib/mail/pinch";
@@ -252,6 +253,7 @@ export function EmailHtmlView({
    * as a plain-text message. `max-width: 100%` still caps it.
    */
   const [naturalWidth, setNaturalWidth] = React.useState<number | null>(null);
+  const [fixedLayout, setFixedLayout] = React.useState(false);
   /*
     The size the mail is shown at inside the frame — the reader's zoom,
     less whatever it was scaled by to fit. Kept beside the width so the
@@ -341,6 +343,7 @@ export function EmailHtmlView({
       // A floor of 160px, so a one-word message still has room for the
       // time in its corner.
       if (next.natural > 0) setNaturalWidth(Math.max(next.natural, 160));
+      setFixedLayout(isFixedLayout(next.natural, next.narrowest));
       applyFit();
     },
     [applyFit, measureLater]
@@ -490,6 +493,8 @@ export function EmailHtmlView({
         onLoad={sendConfig}
         // MAIL_FRAME_ATTR: find-in-thread asks the frames that carry it.
         data-dh-mail-frame=""
+        // A mail laid out at a fixed width (mail.css centres it in a wide card).
+        data-fixed-layout={ready && fixedLayout ? "" : undefined}
         className={
           ready
             ? "block w-full border-0 bg-transparent"

@@ -642,6 +642,7 @@ export function usePageListSlice({
   railSystemView,
   refreshFolders,
   scheduleSentRefreshForAccount,
+  screenThreadOrderRef,
   search,
   searchDeleted,
   searchEmptyText,
@@ -678,7 +679,7 @@ export function usePageListSlice({
   Pick<ReturnType<typeof useListFolders>, "accountFolders" | "folders" | "foldersLoading" | "refreshFolders"> &
   Pick<ReturnType<typeof useListView>, "draggingAccount" | "inJunkView" | "inTrashView" | "mailProviderNames" | "searchInputRef" | "searchingMailboxCount"> &
   Pick<ReturnType<typeof useListData>, "hiddenSearch" | "listCacheKey" | "listCursor" | "listError" | "loadMoreThreads" | "loadingList" | "loadingMore" | "scheduleSentRefreshForAccount" | "searchDeleted" | "setSearchDeleted" | "setThreads" | "snoozedCount" | "threads" | "unreadable"> &
-  Pick<ReturnType<typeof useVisibleRows>, "listScrollRef" | "tabHasUnread" | "threadsForAccount"> &
+  Pick<ReturnType<typeof useVisibleRows>, "listScrollRef" | "screenThreadOrderRef" | "tabHasUnread" | "threadsForAccount"> &
   Pick<ReturnType<typeof useSelectionPart>, "clearMultiSelection" | "multiKeys" | "multiSelectedCount" | "selectedThreadsNow"> &
   Pick<ReturnType<typeof useOutbox>, "heldMessages"> &
   Pick<ReturnType<typeof useListRowsPart>, "groups" | "pendingTokens" | "pinnedThreads" | "searchedVisible" | "showPinnedBand"> &
@@ -698,7 +699,7 @@ export function usePageListSlice({
     loadingMore, mailProviderNames, draggingAccount, multiKeys,
     multiSelectedCount, clearMultiSelection, selectedThreadsNow, passesFilters, pendingTokens,
     personGroups, personRows, pinKeySet, pinnedThreads, pins, railSystemView, refreshFolders,
-    scheduleSentRefreshForAccount, search, searchHits, searchDeleted, searchEmptyText,
+    scheduleSentRefreshForAccount, screenThreadOrderRef, search, searchHits, searchDeleted, searchEmptyText,
     searchFocused, searchInputRef, searchedVisible, searchingMailboxCount, setActiveFolder,
     setListEditor, setSearch, setSearchDeleted, setSearchFocused, setTab, setTabOrder, setThreads,
     setUnreadOnly, showPinnedBand, snoozedCount, tab, tabHasUnread, tabOrder, tabReorderSensors,

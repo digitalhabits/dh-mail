@@ -644,6 +644,44 @@ function subscribeLoadImagesByDefault(onChange: () => void): () => void {
 export { isPendingLocalMessage } from "@/lib/mail/local-message";
 
 /**
+ * The foot of a message: the dots that open the quoted text on the left,
+ * the time on the right, on one row of one height for every message.
+ */
+function BubbleFoot({
+  dots,
+  time,
+  className,
+}: {
+  dots: React.ReactNode;
+  time: React.ReactNode;
+  className?: string;
+}) {
+  if (!dots && !time) return null;
+  return (
+    <div className={cn("flex h-4 items-center justify-between gap-2", className)}>
+      {dots ?? <span />}
+      {time}
+    </div>
+  );
+}
+
+/** The dots that show or hide the quoted text under a message. */
+function QuoteDots({ open, t, onClick }: { open: boolean; t: MailT; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="inline-flex h-3 items-center justify-center gap-[2.5px] rounded-full bg-stone-200/70 px-2 text-stone-600 hover:bg-stone-200"
+      title={open ? t("hideQuotedText") : t("showQuotedText")}
+      onClick={onClick}
+    >
+      <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
+      <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
+      <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
+    </button>
+  );
+}
+
+/**
  * The message's words: its html in a frame, or its text, with the quoted
  * history behind a toggle and the time in the corner. Always the whole
  * message. A long one is not cut behind "Show full message", because that is
@@ -726,14 +764,6 @@ function BubbleBody({
               */
             )}
           >
-            {/* A frame cannot be floated into, so the time sits over its
-                bottom corner. The frame is the sender's own layout and
-                ends in whitespace far more often than not. */}
-            {timeCorner ? (
-              <span className="pointer-events-none absolute bottom-1.5 right-3 z-10">
-                {timeCorner}
-              </span>
-            ) : null}
             <EmailHtmlView
               onContentDoubleClick={toggleDetailsFromBody}
               onContentContextMenu={onFrameContextMenu}
@@ -752,24 +782,11 @@ function BubbleBody({
               darkRecolor={readInTheDark}
               highlight={highlight}
             />
-            {htmlSplit?.hadQuote ? (
-              <button
-                type="button"
-                /* Up into the frame's own tail, which is empty by
-                   construction: the frame carries 20pt of bottom padding
-                   for the time to sit in, and the height it reports adds
-                   a little more so a footer cannot clip. With the dots
-                   here the time sits below the frame instead, so that
-                   room is a hole, and this takes most of it back. */
-                className="mx-3.5 -mt-4 mb-1.5 inline-flex h-3 items-center justify-center gap-[2.5px] rounded-full bg-stone-200/70 px-2 text-stone-600 hover:bg-stone-200"
-                title={showQuoted ? t("hideQuotedText") : t("showQuotedText")}
-                onClick={toggleQuoted}
-              >
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-              </button>
-            ) : null}
+            <BubbleFoot
+              className="px-3.5 pb-2"
+              dots={htmlSplit?.hadQuote ? <QuoteDots open={showQuoted} t={t} onClick={toggleQuoted} /> : null}
+              time={timeCorner}
+            />
           </div>
         ) : (
           <>
@@ -777,15 +794,6 @@ function BubbleBody({
               ref={plainRef}
               className={cn(
                 "whitespace-pre-wrap break-words text-sm",
-                // The time is floated so that it settles beside the
-                // last line rather than spending a line of its own.
-                // A message with no words has no line for it to settle
-                // on, and a box holding nothing but a float has no
-                // height — so the time fell out of the bubble and sat
-                // on its bottom edge. That happens on a message that
-                // is only a picture, which is most of the pictures.
-                // This gives the paragraph the float's height back.
-                "after:block after:clear-both after:content-['']",
                 "text-stone-800"
               )}
             >
@@ -793,20 +801,12 @@ function BubbleBody({
                 text={showQuoted ? fullBody : stripped}
                 onEmailClick={requestMailComposeTo}
               />
-              {timeCorner}
             </p>
-            {hasHidden ? (
-              <button
-                type="button"
-                className="mt-1 inline-flex h-3 items-center justify-center gap-[2.5px] rounded-full bg-stone-200/70 px-2 text-stone-600 hover:bg-stone-200"
-                title={showQuoted ? t("hideQuotedText") : t("showQuotedText")}
-                onClick={toggleQuoted}
-              >
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-                <span className="h-[2.5px] w-[2.5px] rounded-full bg-current" />
-              </button>
-            ) : null}
+            <BubbleFoot
+              className="mt-1"
+              dots={hasHidden ? <QuoteDots open={showQuoted} t={t} onClick={toggleQuoted} /> : null}
+              time={timeCorner}
+            />
           </>
         )}
       </div>
@@ -1183,12 +1183,11 @@ export function useBubbleMeta({
     });
   }, []);
   /**
-   * The time, in the corner of the bubble.
-   *
-   * Floated and written after the words, so it settles on the right of the
-   * last line — a short message keeps it beside the words instead of
-   * spending a whole line on four digits. Declared before them it floated to
-   * the top corner, which is not where a chat puts it.
+   * The time, at the right of the message's foot (BubbleFoot), on the same
+   * row as the dots that open the quoted text. One foot for every message,
+   * plain or HTML, so each card ends the same way (2026-12-01). It used to
+   * float beside a plain message's last line and sit over an HTML frame's
+   * corner, and each kind ended in its own amount of white.
    */
   const timeCornerClass = cn(
     "select-none text-[10px] leading-none tabular-nums",
@@ -1196,7 +1195,7 @@ export function useBubbleMeta({
     message.own ? "text-[color:var(--mail-own-ink)] opacity-70" : "text-stone-400"
   );
   const timeCorner = timeLabel && !outgoing ? (
-    <span className={cn("float-right ml-2 mt-1", timeCornerClass)}>
+    <span className={timeCornerClass}>
       {timeLabel}
     </span>
   ) : null;

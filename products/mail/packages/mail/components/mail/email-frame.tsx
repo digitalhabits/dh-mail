@@ -115,7 +115,7 @@ export function buildSrcDoc(
       wide in a 150px box: the heading kept 53px and one line under this
       rule, and was cut to 37px and two lines under the other.
     */
-    `body{padding:12px 14px 20px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:${bodyColor ?? "#292524"};overflow-wrap:break-word;background:transparent}`,
+    `body{padding:12px 14px 4px;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:${bodyColor ?? "#292524"};overflow-wrap:break-word;background:transparent}`,
     /*
       Links may break anywhere, and only links.
 

@@ -855,12 +855,19 @@ pub fn notify_mail_changed(
   app: tauri::AppHandle,
   account: String,
   thread_id: String,
+  // Archived, deleted or moved out of the list: the main window drops the
+  // row at once. Absent from an older caller, and then false.
+  gone: Option<bool>,
 ) -> Result<(), String> {
   use tauri::Emitter;
   app
     .emit(
       "mail-changed",
-      serde_json::json!({ "account": account, "threadId": thread_id }),
+      serde_json::json!({
+        "account": account,
+        "threadId": thread_id,
+        "gone": gone.unwrap_or(false),
+      }),
     )
     .map_err(|e| e.to_string())
 }

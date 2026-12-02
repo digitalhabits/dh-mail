@@ -25,6 +25,15 @@ import { useThreadPaneSetup, useThreadChrome, useThreadPaneLate } from "@/compon
 import { useReplyState, useReplySpace, useReplyFlow } from "@/components/mail/use-thread-pane-reply";
 import { useComposerAndStream, useThreadSending } from "@/components/mail/use-thread-pane-flow";
 
+/** The thread's place in the list on screen (see `readerPlace`). */
+export type ReaderPlace = {
+  /** 0 is the top row. */
+  index: number;
+  count: number;
+  /** -1 is the row above, 1 the row below. */
+  onStep: (direction: -1 | 1) => void;
+};
+
 export type ThreadPaneProps = {
   account: string;
   accounts: string[];
@@ -34,6 +43,17 @@ export type ThreadPaneProps = {
   focusMessageId?: string;
   /** First in the toolbar row: the way back to the list the thread came from. */
   toolbarLead?: React.ReactNode;
+  /**
+   * Where the thread is in the list on screen, for the bar over the whole
+   * window: "4 of 9", and the arrows to the row above and below. Absent
+   * where there is no list (a window of its own).
+   */
+  readerPlace?: ReaderPlace;
+  /**
+   * The pane is a window of its own (ThreadReaderWindow, a double-click on
+   * a row): drawn as the reader view, without Back or a place in a list.
+   */
+  inOwnWindow?: boolean;
   /** The search's words, painted in the focus message. */
   searchTerms?: string[];
   zoom: number;

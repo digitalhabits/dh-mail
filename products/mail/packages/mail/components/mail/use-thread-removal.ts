@@ -27,7 +27,8 @@ import { hideRow, unhideRow, type HiddenRows } from "@/lib/mail/hidden-rows";
 import { forgetThreadEverywhere } from "@/lib/mail/list-cache";
 import { successorInEitherOrder, successorInStack } from "@/lib/mail/successor";
 import type { PersonRow } from "@/lib/mail/person-participants";
-import { threadKey } from "@/lib/mail/thread-copies";
+import { everyCopy, rowStandsFor, threadKey } from "@/lib/mail/thread-copies";
+import { useGoneFromOtherWindows } from "@/components/mail/use-gone-from-other-windows";
 import type { MailThreadSummary } from "@/lib/mail/types";
 
 /**
@@ -212,6 +213,15 @@ export function useThreadRemoval({
   const unhideRows = React.useCallback((keys: string[]) => {
     for (const rowKey of keys) unhideRow(hiddenRowsRef.current, rowKey);
   }, [hiddenRowsRef]);
+
+  // Archived, deleted or moved in another window: gone from here at once.
+  useGoneFromOtherWindows((gone) => {
+    const rows = threadsRef.current ?? [];
+    if (!rows.some((row) => rowStandsFor(row, gone))) return;
+    const keys = everyCopy(gone, rows).map(threadKey);
+    removeThread(threadKey(gone), keys);
+    hideRemovedRows(keys);
+  });
 
   return {
     removeThread,

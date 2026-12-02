@@ -44,12 +44,10 @@ import {
 } from "@/components/mail/reader-composer";
 import { ReaderThreadContext, useReaderThreadInfo } from "@/components/mail/reader-thread";
 import {
-  closeThreadFullWindow,
   useThreadFullWindow,
   useThreadFullWindowEsc,
 } from "@/components/mail/thread-full-window";
-import { ThreadFullWindowBar } from "@/components/mail/thread-full-window-bar";
-import { ThreadFullWindowMore } from "@/components/mail/thread-full-window-more";
+import { windowStripParts, type ReaderLook } from "@/components/mail/thread-full-window-bar";
 import { READER_TEXT_SIZES, useReaderTextSize } from "@/lib/mail/reader-settings";
 
 
@@ -111,9 +109,12 @@ export function ThreadPane(props: ThreadPaneProps) {
   /* The whole window (thread-full-window): the same pane, its type the
      Reader's size, under a quiet bar. */
   const fullWindow = useThreadFullWindow(!props.floating);
+  /* A window of its own (a double-click on a row) is drawn as the reader
+     view too: its text size, its column, its strip (thread-full-window-bar). */
+  const look: ReaderLook | null = fullWindow ? "whole" : props.inOwnWindow ? "own" : null;
   const [sizeIndex] = useReaderTextSize();
   const m = useThreadPane(
-    fullWindow
+    look
       ? { ...props, zoom: (props.zoom * READER_TEXT_SIZES[sizeIndex]) / BUBBLE_TEXT_PX }
       : props
   );
@@ -274,7 +275,7 @@ export function ThreadPane(props: ThreadPaneProps) {
          dialog. Put away, neither: that one is its heading, and as wide
          as a heading needs. */
       style={card.style}
-      data-thread-full-window={fullWindow ? "" : undefined}
+      data-thread-full-window={look ? "" : undefined}
       className={cn(
         "mail-thread-surface relative flex flex-col bg-[var(--mail-thread)]",
         fullWindow && "fixed inset-0 z-40",
@@ -313,20 +314,16 @@ export function ThreadPane(props: ThreadPaneProps) {
       />
       {/* The thread in one column, and beside it the team's discussion,
           when the build has one and it shows. */}
-      <div className="flex min-h-0 flex-1 flex-row">
+      <div
+        className="flex min-h-0 flex-1 flex-row"
+        // Over the whole window the column's text size, so the subject
+        // above it can line up with the messages (mail.css).
+        style={look ? ({ "--mail-column-zoom": m.zoom } as React.CSSProperties) : undefined}
+      >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {fullWindow ? (
-        <ThreadFullWindowBar
-          lead={props.toolbarLead}
-          title={headerTitle}
-          more={<ThreadFullWindowMore m={m} />}
-          onArchive={m.inTrash ? undefined : m.onArchive}
-          onTrash={m.inTrash || fromDrafts ? undefined : () => m.onTrash({ account, threadId })}
-          onExit={closeThreadFullWindow}
-        />
-      ) : (
-        <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} showReplyAll={showReplyAll} threadOthers={threadOthers} totalMessageCount={totalMessageCount} />
-      )}
+      {/* Over the whole window the same header, with Back in front and the
+          thread's place in the list at the end (thread-full-window-bar). */}
+      <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} showReplyAll={showReplyAll} threadOthers={threadOthers} totalMessageCount={totalMessageCount} inWindow={windowStripParts(m, look, props.readerPlace)} />
 
       {!floating && !replyFocus && find.open ? (
         <ThreadFindBar

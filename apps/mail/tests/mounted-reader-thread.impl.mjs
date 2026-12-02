@@ -258,27 +258,31 @@ async function main() {
     assert(pane.classList.contains("fixed") && pane.classList.contains("inset-0"), "over the whole window");
     assert.equal(pane.parentElement.parentElement, document.body, "drawn into the page itself, over everything");
     const bar = pane.querySelector("[data-thread-full-window-bar]");
-    assert(bar, "under the quiet bar");
-    assert.equal(bar.querySelector("h2")?.textContent, SUBJECT, "with the subject in the middle");
+    assert(bar, "under the bar");
+    assert.equal(pane.querySelector(".mail-thread-header h2")?.textContent, SUBJECT, "with the subject under the bar");
     assert(!toolbarButton(), "the toolbar is not in it");
     const barLabels = [...bar.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
-    assert(!barLabels.includes("Reply"), `no Reply in the bar, it is in the tray: ${barLabels.join(", ")}`);
+    assert(/^Back to the list/.test(barLabels[0] ?? ""), `Back is first: ${barLabels.join(", ")}`);
+    for (const label of barLabels) {
+      assert(!/^(Reply|Reply all|Forward)\b/.test(label ?? ""), `no Reply or Forward in the bar, they are on the messages and in the tray: ${barLabels.join(", ")}`);
+    }
+    assert(barLabels.some((l) => /^Archive/.test(l ?? "")) && barLabels.some((l) => /^Delete/.test(l ?? "")), `the pane's buttons: ${barLabels.join(", ")}`);
     assert(barLabels.includes("More"), "the bar has the … menu");
     assert(pane.querySelector("[data-reply-tray]"), "the reply tray floats over the thread");
     assert.equal(pane.querySelector("[data-reply-tray] [data-team-comment-button]"), null, "the public app has no Comment button in the tray");
     const text = pane.textContent || "";
     assert(/paint it the week after/.test(text) && /dry weather before we can paint/.test(text), "the same bubbles, both messages");
     assert(!reader(), "it is not the Reader");
-    pass("the toolbar's button shows the thread over the whole window, under a quiet bar");
+    pass("the toolbar's button shows the thread over the whole window, under the pane's toolbar with Back");
 
     document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     assert(await waitFor(() => !fullWindow()), "Esc goes back to the pane");
     assert(await waitFor(toolbarButton), "with its toolbar");
     clickEl(toolbarButton());
     assert(await waitFor(fullWindow), "open again");
-    clickEl(fullWindow().querySelector("[data-thread-full-window-exit]"));
-    assert(await waitFor(() => !fullWindow()), "Exit reader goes back to the pane");
-    pass("Esc and Exit reader go back to the thread in its pane");
+    clickEl(fullWindow().querySelector("[data-thread-full-window-exit] button"));
+    assert(await waitFor(() => !fullWindow()), "Back goes back to the pane");
+    pass("Esc and Back go back to the thread in its pane");
 
     root.unmount();
     process.exit(0);

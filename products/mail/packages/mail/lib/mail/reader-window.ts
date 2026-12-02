@@ -269,14 +269,14 @@ export async function openMailDraftWindow(input: {
  * browsers, a Tauri event for the desktop shells, where cross-window
  * storage events are unreliable.
  */
-export function signalMailChanged(account: string, threadId: string): void {
+export function signalMailChanged(account: string, threadId: string, gone = false): void {
   try {
     window.localStorage.setItem(
       MAIL_CHANGED_KEY,
-      JSON.stringify({ account, threadId, at: Date.now() })
+      JSON.stringify({ account, threadId, gone, at: Date.now() })
     );
   } catch {}
-  void notifyMailChanged({ account, threadId }).catch(() => {});
+  void notifyMailChanged({ account, threadId, gone }).catch(() => {});
 }
 
 /**

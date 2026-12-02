@@ -174,7 +174,8 @@ export function ThreadReaderWindow({
     async (path: string, failure: string, extra?: Record<string, unknown>) => {
       try {
         await actOnEveryCopy(path, extra);
-        signalMailChanged(account, threadId);
+        // Gone from the list: the main window drops the row at once.
+        signalMailChanged(account, threadId, true);
         if (onRemoved) onRemoved();
         else closeSelf();
       } catch (err) {
@@ -219,7 +220,7 @@ export function ThreadReaderWindow({
         }
       );
       toast.success(mailSay("movedToFolder", { name: json.folderName }));
-      signalMailChanged(account, threadId);
+      signalMailChanged(account, threadId, true);
     },
     [account, threadId]
   );
@@ -249,6 +250,8 @@ export function ThreadReaderWindow({
         // toggle: the handler stays unset and the control stays off the
         // toolbar.
         focusMode={false}
+        // Drawn as the reader view: a window opened to read in.
+        inOwnWindow
         onArchive={() =>
           void removeAndClose("/api/mail/archive", "Couldn't archive")
         }

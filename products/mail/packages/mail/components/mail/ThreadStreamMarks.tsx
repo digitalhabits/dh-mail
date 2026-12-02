@@ -27,10 +27,12 @@ export function DayHeading({ iso }: { iso: string | null }) {
          it, only the subject. The stream's own padding is the space it
          needs. It keeps the padding whenever something does come first,
          such as the button that fetches older messages. */
-      /* `-mb-2` takes back half the stream's 16px gap below it: a day
-         names the message under it, and the full gap leaves it floating
-         between the two. */
-      className="-mb-2 pt-3 text-center text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--mail-chrome-faint)] first:pt-0"
+      /* The stream's 16px gap at each side, and 4px more above: nearly even,
+         so the day sits in the space between two messages, a little nearer
+         the one it names. It took back half the gap below it, and with
+         the gap above too it read as stuck to the message under it
+         (2026-12-01). */
+      className="pt-1 text-center text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--mail-chrome-faint)] first:pt-0"
     >
       {chatDayLabel(iso, t)}
     </p>

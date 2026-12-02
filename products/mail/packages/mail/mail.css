@@ -1767,15 +1767,28 @@ html[data-dh-os="android"] .mail-phone .mail-phone-fab {
 :root[data-mail-bubble-grow="left"] [data-thread-full-window] .mail-thread-column {
   margin-left: max(0px, calc(var(--mail-full-right) - var(--mail-full-column)));
 }
-/* In the Reader, a width the reader dragged is every message's width.
-   Elsewhere a message is as wide as its words, and the dragged width is
-   only the most it may take: a message with a short note and a file did
-   not move when its edge was dragged (Ulrik, 2026-10-17). The attribute
-   is on the page root only while a width is set. */
-:root[data-mail-bubble-grow] [data-thread-full-window] .mail-bubble-anchor,
-:root[data-mail-bubble-grow] [data-thread-full-window] .mail-bubble-box {
-  width: 100%;
+/* Over the whole window too, a message is as wide as its words, and a
+   width the reader dragged is only the most it may take, as in the pane.
+   From 2026-10-17 a dragged width was every message's width here, and a
+   two-word reply stood in a card as wide as a long letter (Ulrik,
+   2026-12-01). */
+/* The same room at both sides of the thread, whether or not the outline
+   rail is showing at the right: the rail took 4rem at the right only
+   (OUTLINE_READER_ROOM), which moved the column off the middle. */
+[data-thread-full-window] [data-thread-scroller] {
+  padding-left: 4rem;
+  padding-right: 4rem;
 }
+/* The subject in line with the words of the messages, as Gmail has it.
+   The column is scaled by the text size (`--mail-column-zoom`, set on the
+   pane) and stands in the middle of the scroller, inside its 4rem at each
+   side. 12px is a message's own inner edge. */
+[data-thread-full-window] .mail-thread-header {
+  --mail-column-side: max(4rem, calc((100% - var(--mail-full-column) * var(--mail-column-zoom, 1)) / 2));
+  padding-left: calc(var(--mail-column-side) + 12px * var(--mail-column-zoom, 1));
+  padding-right: calc(var(--mail-column-side) + 12px * var(--mail-column-zoom, 1));
+}
+
 /* The reply tray, at the right edge of that column. */
 [data-thread-full-window] .mail-thread-reply-tray {
   right: max(1.5rem, calc(100% - max(0px, min(var(--mail-full-left), calc(100% - var(--mail-full-column)))) - var(--mail-full-column)));
@@ -1865,9 +1878,14 @@ html[data-mail-list-snap="go"] .mail-list-snap-hint {
  * narrower than its card (GitHub's, a newsletter's) stands in the middle
  * of the card, as it does in a browser, not against its left edge
  * (2026-10-27). In the thread beside the list the card fits the mail.
+ *
+ * Only a fixed layout (`data-fixed-layout`, isFixedLayout in
+ * EmailHtmlView). A short letter sent as HTML has a frame as wide as its
+ * words, and centred in a wide card it read as oddly indented
+ * (2026-12-01).
  */
-[data-thread-full-window] iframe[data-dh-mail-frame],
-[data-mail-reader] iframe[data-dh-mail-frame] {
+[data-thread-full-window] iframe[data-dh-mail-frame][data-fixed-layout],
+[data-mail-reader] iframe[data-dh-mail-frame][data-fixed-layout] {
   margin-inline: auto;
 }
 

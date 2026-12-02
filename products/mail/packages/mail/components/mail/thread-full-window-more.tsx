@@ -2,9 +2,10 @@
 
 /**
  * The "…" in the bar over the thread in the whole window (see
- * thread-full-window-bar): what the pane's toolbar has, apart from Reply,
- * Archive and Delete, which stand in the bar or the reply tray, and the
- * zoom, which "Aa" does here.
+ * thread-full-window-bar). The bar is the pane's own toolbar, so this menu
+ * holds what the pane's "…" holds: the buttons that did not fit on the
+ * row. It also holds Pop out, which has no button on the row. The text
+ * size is not in it: the Reader's "Aa" stands beside it.
  */
 
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
@@ -13,34 +14,37 @@ import type { ThreadPaneModel } from "@/components/mail/use-thread-pane";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 
-/** Every row the menu can hold, as when the pane is at its narrowest. */
-const IN_THE_MENU = new Set<ThreadToolbarSlot>(["print", "popOut", "pin", "move", "records", "read", "snooze"]);
-
 export function ThreadFullWindowMore({ m }: { m: ThreadPaneModel }) {
-  const { account, threadId, inTrash, shortcuts, t } = m;
+  const { account, hidden, inTrash, shortcuts, t, threadId } = m;
+  // Only the rows the row could not hold. Not the zoom: "Aa" is on the row.
+  const inMenu = new Set<ThreadToolbarSlot>([...hidden].filter((slot) => slot !== "zoom" && slot !== "reader"));
+  const ifFolded = <T,>(slot: ThreadToolbarSlot, action: T) =>
+    inMenu.has(slot) ? action : undefined;
   return (
     <ThreadToolbarOverflow
-      hidden={IN_THE_MENU}
+      hidden={inMenu}
       zoom={m.zoom}
       onZoomAdjust={m.adjustZoomFromControls}
-      onPrint={m.printThread}
+      onPrint={ifFolded("print", m.printThread)}
       onPopOut={m.popOutThread}
       pinned={m.pinned}
-      onTogglePin={m.onTogglePin}
+      onTogglePin={ifFolded("pin", m.onTogglePin)}
       unread={m.unread}
-      onToggleUnread={m.onToggleUnread}
-      onSnooze={m.onSnooze}
+      onToggleUnread={ifFolded("read", m.onToggleUnread)}
+      onSnooze={ifFolded("snooze", m.onSnooze)}
       onCancelSnooze={m.onCancelSnooze}
       snoozedUntil={m.snoozedUntil}
       folders={m.folders}
       account={account}
-      onMoveToFolder={m.onMoveToFolder}
+      onMoveToFolder={ifFolded("move", m.onMoveToFolder)}
       onMoveToJunk={m.onJunk}
       onMoveToInbox={m.onMoveToInbox}
       onArchive={m.onArchive}
       onTrash={inTrash ? undefined : () => m.onTrash({ account, threadId })}
       here={m.here}
-      onUpdateRecords={mailHasTeamRecords() ? (hint) => void m.updateRecordsFromThread(hint) : undefined}
+      onUpdateRecords={
+        mailHasTeamRecords() ? ifFolded("records", (hint?: string) => void m.updateRecordsFromThread(hint)) : undefined
+      }
       recordsBusy={m.updatingRecords}
       printLabel={`${t("actionPrint")} (${formatShortcut(shortcuts.print)})`}
       popOutLabel={`${t("popOutChat")} (${formatShortcut(shortcuts.popOut)})`}

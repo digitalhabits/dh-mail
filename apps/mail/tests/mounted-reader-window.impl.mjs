@@ -143,6 +143,15 @@ async function main() {
     assert(!byTitle(/focus mode/i) && !byTitle(/show mail list/i));
     pass("no focus toggle — there is no list here to hide");
 
+    const pane = document.querySelector("[data-thread-full-window]");
+    assert(pane, "the thread is drawn as the reader view");
+    assert(!pane.classList.contains("fixed"), "in the window, not laid over it");
+    const strip = pane.querySelector("[data-thread-full-window-bar]");
+    assert(strip, "under the reader's strip");
+    assert(!strip.querySelector("[data-thread-full-window-exit]"), "with no Back: the window's own close is the way out");
+    assert(!strip.hasAttribute("data-tauri-drag-region"), "and the system's title bar, not the strip, moves the window");
+    pass("a window of its own shows the thread in the reader view, without Back");
+
     clickEl(byTitle(/^archive/i));
     await sleep(500);
     const hit = archived
@@ -159,6 +168,7 @@ async function main() {
     assert(windowClosed, "the window closed with the conversation");
     const signal = window.localStorage.getItem(MAIL_CHANGED_KEY);
     assert(signal && signal.includes(THREAD_ID), "and told the other windows");
+    assert.equal(JSON.parse(signal).gone, true, "that the thread is gone, so the list drops its row at once");
     pass("then the window goes, and the list is told to catch up");
 
     root.unmount();

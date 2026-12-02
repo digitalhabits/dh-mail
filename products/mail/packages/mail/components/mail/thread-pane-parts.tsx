@@ -22,12 +22,12 @@ import { ChangeTimeMenu } from "@/components/mail/ScheduledMessageView";
 import { ScheduledActions } from "@/components/mail/scheduled-actions";
 import { ownMailIdentity } from "@/lib/own-addresses";
 import * as React from "react";
-import { Archive, ArchiveRestore, ChevronDown, Clock, Forward, Loader2, Maximize2, Pin, Printer, Reply, ReplyAll, ShieldCheck, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Clock, Forward, Loader2, Pin, Printer, Reply, ReplyAll, ShieldCheck, Trash2, X } from "lucide-react";
 import { openThreadFullWindow } from "@/components/mail/thread-full-window";
 import { useReplyTrayDrag } from "@/components/mail/reply-tray-drag";
 import { TrashForeverIcon } from "@/components/mail/TrashForeverIcon";
 
-import { TeamThreadControl, ThreadAssistMenu, ThreadCommentButton, ThreadDiaryDialog, ThreadDiscussionButton, TriageBanner, useAccountAssist } from "@/components/mail/team-layer";
+import { TeamThreadControl, ThreadAssistMenu, ThreadCommentButton, ThreadDiaryDialog, TriageBanner, useAccountAssist } from "@/components/mail/team-layer";
 import { AnswerLinkLines, useAnswerLinks } from "@/components/mail/thread-answer-links";
 import { ThreadForwardStrip } from "@/components/mail/thread-forward-mark";
 import { MailDotIcon } from "@/components/mail/MailDotIcon";
@@ -47,11 +47,7 @@ import {
   formatSnoozeWakeLabel,
   SnoozeMenu,
 } from "@/components/mail/SnoozeMenu";
-import {
-  THREAD_ACTION_ACTIVE_CLASS,
-} from "@/components/mail/thread-actions";
 import { isInteractiveDoubleClickTarget } from "@/components/mail/use-mail-layout";
-import { AA_BUTTON_CLASS, ZoomTextSize } from "@/components/mail/ZoomControls";
 import { EmojiReactionButton } from "@/components/ui/EmojiPicker";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
@@ -61,6 +57,8 @@ import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import { cn } from "@/lib/utils";
 import { ThreadParticipants, participantsWithAddresses } from "@/components/mail/ThreadParticipants";
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
+import type { WindowStripParts } from "@/components/mail/thread-full-window-bar";
+import { ThreadReplyActions, ThreadZoomAndReader } from "@/components/mail/thread-strip-groups";
 import { ThreadAction } from "@/components/mail/ThreadAction";
 import { DayHeading, PartSeam } from "@/components/mail/ThreadStreamMarks";
 import { circleActionClass, threadActionClass, threadActionIconClass, threadActionSecondaryClass } from "@/components/mail/thread-pane-classes";
@@ -323,14 +321,6 @@ export function ReplyButtons({
     </>
   );
 }
-
-/**
- * Reply, Reply all and Forward, a step up from the toolbar's other icons.
- * Their arrows are thin and fill less of the box than the envelope or the
- * bin beside them, so at the same size they looked a size smaller.
- */
-const ARROW_ICON_CLASS =
-  "[&_svg]:size-[21px] group-data-[tight]/toolbar:[&_svg]:size-[19px]";
 
 /** Room at the end of the thread for the reply tray floating over it. */
 const REPLY_TRAY_ROOM = "pb-24";
@@ -718,11 +708,14 @@ export function ThreadHeader({
   threadOthers,
   totalMessageCount,
   thread,
+  inWindow,
 }: {
   m: ThreadPaneModel;
   /** One mailbox's tab is chosen: the people line says "You". */
   oneMailbox?: boolean;
   toolbarLead?: React.ReactNode;
+  /** Over the whole window (thread-full-window-bar); null in the pane. */
+  inWindow?: WindowStripParts | null;
   chat: MailChatRef | undefined;
   dateRange: string;
   headerTitle: string;
@@ -742,7 +735,7 @@ export function ThreadHeader({
       {!floating ? (
       <div
         onDoubleClick={(e) => {
-          if (isInteractiveDoubleClickTarget(e.target)) return;
+          if (inWindow || isInteractiveDoubleClickTarget(e.target)) return;
           onToggleFocus?.();
         }}
       >
@@ -755,6 +748,7 @@ export function ThreadHeader({
           showReplyAll={showReplyAll}
           thread={thread}
           span={<ThreadSpan m={m} dateRange={dateRange} totalMessageCount={totalMessageCount} />}
+          inWindow={inWindow}
         />
         {/* The subject stays while the thread moves under it, and says so
             with a shadow rather than a rule. It reaches about ten pixels
@@ -777,6 +771,7 @@ export function ThreadHeader({
           jumpToPart={jumpToPart}
           threadOthers={threadOthers}
           thread={thread}
+          inWindow={Boolean(inWindow)}
         />
         <ThreadForwardStrip account={thread.account} threadId={thread.threadId} />
       </div>
@@ -951,6 +946,7 @@ function ThreadTitleBlock({
   jumpToPart,
   threadOthers,
   thread,
+  inWindow,
 }: {
   m: ThreadPaneModel;
   oneMailbox?: boolean;
@@ -959,6 +955,8 @@ function ThreadTitleBlock({
   jumpToPart: (p: MailChatPartSummary) => void;
   threadOthers: { email: string; name?: string; }[];
   thread: MailThreadDetail;
+  /** Over the whole window: in line with the column of messages (mail.css). */
+  inWindow?: boolean;
 }) {
   const {
     account,
@@ -978,7 +976,12 @@ function ThreadTitleBlock({
     // 8px over the row and 8.5px under it: the line under the subject
     // meets the line under the list's filters (both end 138px down in the
     // demo).
-    <div className="mail-thread-header relative z-10 -ml-2 w-[calc(100%+0.5rem)] min-w-0 border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread-chrome)] pb-[8.5px] pl-10 pr-[14px] pt-2">
+    <div
+      className={cn(
+        "mail-thread-header relative z-10 min-w-0 border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread-chrome)] pb-[8.5px] pr-[14px] pt-2",
+        inWindow ? "" : "-ml-2 w-[calc(100%+0.5rem)] pl-10"
+      )}
+    >
       {/* The subject and the people share a baseline, and the row is set so
           that baseline is the one the list's filter labels (All, Other and
           the rest) stand on beside it: 126px down in the demo. */}
@@ -1068,8 +1071,15 @@ function ThreadActionStrip({
   showReplyAll,
   thread,
   span,
+  inWindow,
 }: {
   m: ThreadPaneModel;
+  /**
+   * Over the whole window: Back first, no Reply or Forward (they are on
+   * each message and in the reply tray), the Reader's text size beside the
+   * "…", and the thread's place in the list at the end.
+   */
+  inWindow?: WindowStripParts | null;
   /** First in the row, with a rule after it: the way back to a list. */
   lead?: React.ReactNode;
   showReplyAll: boolean;
@@ -1086,7 +1096,6 @@ function ThreadActionStrip({
     hidden,
     inJunk,
     inTrash,
-    mode,
     moveMenuSignal,
     onArchive,
     onCancelSnooze,
@@ -1108,8 +1117,6 @@ function ThreadActionStrip({
     shortcuts,
     snoozeMenuSignal,
     snoozedUntil,
-    startForward,
-    startReply,
     t,
     threadId,
     tightToolbar,
@@ -1123,59 +1130,36 @@ function ThreadActionStrip({
     // 5px over a 38px row: the buttons stand 2px above the account tabs'
     // middle, and the line under them meets the foot of the tabs' track
     // (measured in the demo: track 52-88px, line now 87-88px).
-    <div className="mail-thread-toolbar mail-chrome-strip relative z-[1] -ml-2 w-[calc(100%+0.5rem)] border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread-chrome)] pt-[5px]">
+    <div
+      className={inWindow ? inWindow.frame.className : PANE_STRIP_CLASS}
+      data-tauri-drag-region={inWindow?.frame.dragRegion}
+      data-thread-full-window-bar={inWindow ? "" : undefined}
+      style={inWindow?.frame.style}
+    >
       <div
         ref={setToolbarRowNode}
         data-tight={tightToolbar ? "" : undefined}
         className={cn(
           // 14px at the right: the last button ends over the outline
           // rail's blue ticks (thread-outline), as the people below do.
-          "group/toolbar flex h-[38px] w-full min-w-0 items-center overflow-hidden pl-7 pr-[14px]",
+          "group/toolbar flex w-full min-w-0 items-center overflow-hidden",
+          inWindow ? "h-12" : "h-[38px] pl-7 pr-[14px]",
           tightToolbar ? "gap-0" : "gap-1"
         )}
       >
       {/* min-w-0 and overflow-hidden keep the row as wide as the pane,
           so a shrink-0 button that would leave it can be measured and
           moved behind the ellipsis. */}
+      {/* Over the whole window Back stands first; the rule after the
+          reply group's place (the next group's own) follows it. */}
+      {inWindow?.back}
       {lead ? (
         <>
           {lead}
           <span aria-hidden className="mx-2 h-6 w-px shrink-0 bg-[var(--mail-thread-chrome-line)]" />
         </>
       ) : null}
-      <ThreadAction
-        label={`${t("actionReply")} (${formatShortcut(
-          shortcuts.reply
-        )})`}
-        icon={Reply}
-        className={cn(ARROW_ICON_CLASS, mode === "reply" && THREAD_ACTION_ACTIVE_CLASS)}
-        onClick={() => startReply(false)}
-      />
-      {/* Only where it reaches somebody Reply does not — the same rule
-          the buttons at the foot of the thread follow, and the same
-          one Gmail follows. A mail from one person to you alone has
-          nobody for it to add, so the strip was offering a second way
-          to do exactly what Reply does. It stays while a reply-all is
-          being written, so the button that opened the composer does
-          not vanish out from under it. */}
-      {showReplyAll || mode === "replyAll" ? (
-        <ThreadAction
-          label={`${t("actionReplyAll")} (${formatShortcut(
-            shortcuts.replyAll
-          )})`}
-          icon={ReplyAll}
-          className={cn(ARROW_ICON_CLASS, mode === "replyAll" && THREAD_ACTION_ACTIVE_CLASS)}
-          onClick={() => startReply(true)}
-        />
-      ) : null}
-      <ThreadAction
-        label={`${t("actionForward")} (${formatShortcut(
-          shortcuts.forward
-        )})`}
-        icon={Forward}
-        className={cn(ARROW_ICON_CLASS, mode === "forward" && THREAD_ACTION_ACTIVE_CLASS)}
-        onClick={startForward}
-      />
+      {inWindow ? null : <ThreadReplyActions m={m} showReplyAll={showReplyAll} />}
       {hidden.has("read") &&
       hidden.has("snooze") &&
       (!onTogglePin || hidden.has("pin")) ? null : (
@@ -1189,10 +1173,8 @@ function ThreadActionStrip({
       {mailHasTeamRecords() ? (
         <TeamThreadControl account={thread.account} threadId={thread.threadId} newestId={thread.messages.at(-1)?.id} />
       ) : null}
-      {/* The team's comments on the thread: the count, and the panel. */}
-      {mailHasTeamRecords() && !m.floating ? (
-        <ThreadDiscussionButton account={thread.account} threadId={thread.threadId} />
-      ) : null}
+      {/* No team discussion button here: it is in the reply tray, right of
+          the emoji button, and one is enough (Ulrik, 2026-12-01). */}
       {/* Each of these leaves on its own, when the row runs out of
           room — not as a group. See `hidden`. */}
       {hidden.has("read") ? null : (
@@ -1336,10 +1318,7 @@ function ThreadActionStrip({
       {/* No Pop out chat button: the row's right-click menu has it, and
           its shortcut still works (2026-10-30). */}
       {/* The text size beside the Reader, which has an Aa of its own. */}
-      {hidden.has("zoom") ? null : (
-        <ZoomTextSize zoom={m.zoom} onAdjust={m.adjustZoomFromControls} className={AA_BUTTON_CLASS} />
-      )}
-      <ThreadReaderAction m={m} />
+      {inWindow ? inWindow.sizeAndMore : <ThreadZoomAndReader m={m} />}
       {mailHasTeamRecords() && assistOn && !hidden.has("records") ? (
         <ThreadAssistMenu
           busy={updatingRecords || diaryBusy}
@@ -1350,20 +1329,15 @@ function ThreadActionStrip({
       {/* No Focus mode button here any more: the list has its own way to
           be put away, on its head, and the edge brings it back. The
           shortcut still does both (use-thread-keys). */}
-      <ThreadStripEnd m={m} thread={thread} span={span} />
+      <ThreadStripEnd m={m} thread={thread} span={inWindow ? inWindow.place : span} inWindow={Boolean(inWindow)} />
       </div>
     </div>
   );
 }
 
-/**
- * Show the whole thread over the whole window (thread-full-window). On
- * every thread. Behind the ellipsis when the row is too narrow.
- */
-function ThreadReaderAction({ m }: { m: ThreadPaneModel }) {
-  if (m.hidden.has("reader") || m.floating) return null;
-  return <ThreadAction label={m.t("readerOpenThread")} icon={Maximize2} onClick={openThreadFullWindow} />;
-}
+/** The strip's box in the pane. Pulled left over the w-2 resize gutter. */
+const PANE_STRIP_CLASS =
+  "mail-thread-toolbar mail-chrome-strip relative z-[1] -ml-2 w-[calc(100%+0.5rem)] border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread-chrome)] pt-[5px]";
 
 /**
  * The right-hand end of the action strip: the ellipsis menu holding the
@@ -1374,10 +1348,13 @@ function ThreadStripEnd({
   m,
   thread,
   span,
+  inWindow,
 }: {
   m: ThreadPaneModel;
   thread: MailThreadDetail;
   span?: React.ReactNode;
+  /** Over the whole window the "…" stands by the text size, not here. */
+  inWindow?: boolean;
 }) {
   const {
     account,
@@ -1411,7 +1388,7 @@ function ThreadStripEnd({
   } = m;
   return (
     <div className="ml-auto flex items-center gap-1.5">
-      {showOverflowMenu ? (
+      {showOverflowMenu && !inWindow ? (
         <ThreadToolbarOverflow
           hidden={hidden}
           zoom={zoom}

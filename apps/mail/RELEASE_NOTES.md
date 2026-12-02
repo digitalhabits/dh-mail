@@ -1,5 +1,19 @@
 ## What is new
 
+**A new reader view (0.13.0)**
+- To read a conversation in the whole window, click the expand button in its toolbar. The bar at the top has the same buttons as the normal view.
+- To go back to the list, click the arrow at the top left or press Esc.
+- "4 of 9" shows where the conversation is in the list. The arrows open the conversation above or below it.
+- The text size button is next to the More button.
+- The messages stay in a column in the middle of the window: yours on the right, the others on the left. Each message is as wide as its words.
+- When you double-click a conversation, its own window now shows the reader view.
+
+**Fixes and polish in 0.13.0**
+- A short reply that was sent as HTML no longer shows with an indent in the reader view.
+- Each message now ends with one row: the dots for the quoted text on the left, and the time on the right. The days are spaced evenly between the messages.
+- When you drag the edge of a message to change the width, the message stays in its place. Only a message that fills the width has an edge that you can drag.
+- When you archive or delete a conversation in its own window, it leaves the list immediately.
+
 **Security hardening (0.12.21)**
 - Every network request now uses HTTPS or TLS. Remote images upgrade from http to https, and Exchange server discovery uses HTTPS only.
 - Google sign-in no longer stores a client secret inside the app.

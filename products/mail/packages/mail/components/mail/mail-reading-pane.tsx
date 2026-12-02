@@ -19,7 +19,8 @@ import { SelectionPane } from "@/components/mail/SelectionPane";
 import { toast } from "@/lib/mail/toast";
 import { openMailReplyWindow } from "@/lib/mail/reader-window";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
-import { threadKey } from "@/lib/mail/thread-copies";
+import { rowStandsFor, threadKey } from "@/lib/mail/thread-copies";
+import type { ReaderPlace } from "@/components/mail/use-thread-pane";
 import { MailRestPanel } from "@/components/mail/MailRestPanel";
 import { findCachedThread } from "@/lib/mail/list-cache";
 import { isMailPersonPinned, personOfOpenThread } from "@/lib/mail/person-pins";
@@ -42,7 +43,7 @@ import {
 } from "@/components/mail/draft-selection";
 import { DraftsSelectionPane } from "@/components/mail/DraftsSelectionPane";
 import { rowAfterSelection, selectedInOrder } from "@/lib/mail/multi-select";
-import type { MailDraftRow } from "@/lib/mail/types";
+import type { MailDraftRow, MailThreadSummary } from "@/lib/mail/types";
 
 /** What the reading pane holds: a composer, a thread, a person, or the rest picture. */
 
@@ -58,6 +59,28 @@ function showsPerson(
   openHeld: unknown
 ): person is PersonRow {
   return viewMode === "people" && Boolean(person) && !openHeld;
+}
+
+/**
+ * Where the open thread is in the list on screen, for the bar over the
+ * whole window: the same rows, in the same order, that Down and Up walk
+ * (use-mail-window-keys).
+ */
+function readerPlaceIn(
+  rows: MailThreadSummary[],
+  selected: { account: string; threadId: string },
+  openThread: (t: MailThreadSummary) => void
+): ReaderPlace | undefined {
+  const index = rows.findIndex((t) => rowStandsFor(t, selected));
+  if (index < 0) return undefined;
+  return {
+    index,
+    count: rows.length,
+    onStep: (direction) => {
+      const target = rows[index + direction];
+      if (target) openThread(target);
+    },
+  };
 }
 
 export function ReadingPaneContent({
@@ -206,6 +229,7 @@ export function ReadingPaneContent({
               oneMailbox={isMailboxScopeOne(mailboxScopeEmails, accountEmails)}
               threadId={selected.threadId}
               focusMessageId={selected.focusMessageId}
+              readerPlace={readerPlaceIn(pageList.screenThreadOrderRef.current, selected, openThread)}
               /* No way back to the person's threads here: an open stack
                  shows them in the list, the open one marked (person-stack). */
               searchTerms={highlightTerms}

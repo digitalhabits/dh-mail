@@ -301,10 +301,12 @@ export async function notifyMailSendHandover(input: {
 export async function notifyMailChanged(input: {
   account: string;
   threadId: string;
+  /** Archived, deleted or moved out: the list drops the row now. */
+  gone?: boolean;
 }): Promise<void> {
   const invoke = tauriInvoke();
   if (!invoke) return;
-  await invoke("notify_mail_changed", input);
+  await invoke("notify_mail_changed", { ...input, gone: Boolean(input.gone) });
 }
 
 /**
