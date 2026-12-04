@@ -13,6 +13,14 @@ import { setMailApiTransport } from "@/lib/mail/api";
 
 const pass = (line) => console.log(`PASS  ${line}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Until `ready()` holds, or 3 seconds. The dialog reads each address's
+ * signature before it draws the list. A fixed 50ms was not long enough on
+ * the CI runner (dh-mail Build run 47317584509).
+ */
+async function until(ready) {
+  for (let waited = 0; waited < 3000 && !ready(); waited += 20) await sleep(20);
+}
 
 const IDA = "ida.holm@aavang.example";
 const IDA_HOME = "ida@home.example";
@@ -49,12 +57,12 @@ const button = (label) =>
 
 async function walk() {
   show(true);
-  await sleep(50);
+  await until(() => button("Edit"));
   assert.ok(text().includes("Signatures"), "the list of signatures shows");
   assert.ok(button("Edit"), "an address has Edit");
 
   button("Edit").click();
-  await sleep(50);
+  await until(() => button("Save"));
   assert.ok(button("Save"), "Edit opens the editor");
   pass("Edit opens the editor");
 
