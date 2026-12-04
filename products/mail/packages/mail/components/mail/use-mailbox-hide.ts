@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Hiding mailboxes for a while, on the page: the state (on this machine, as
- * the pause is), the clock that hides and shows them when a time or a
+ * Hiding mailboxes for a while, on the page: the state (in the mail store,
+ * so every copy of the app agrees: lib/mail/mailbox-hide-shared), the clock that hides and shows them when a time or a
  * schedule window begins and ends, the list of the hidden ones for the tabs,
  * and what the tabs' menus do. The rules are lib/mail/mailbox-hide.
  */
@@ -36,6 +36,7 @@ import {
   type MailboxHideVerdict,
   type ShownEarly,
 } from "@/lib/mail/mailbox-hide";
+import { loadSharedHide, saveSharedHide, sharedHideStep } from "@/lib/mail/mailbox-hide-shared";
 import { listHiddenMailboxes, setMailboxInMailTab } from "@/lib/mail/mailbox-visibility";
 import type { MailQuietWindow } from "@/lib/mail/quiet-hours";
 import { toast } from "@/lib/mail/toast";
@@ -55,10 +56,38 @@ function read(): MailboxHideState {
 }
 
 function write(state: MailboxHideState): void {
+  const json = JSON.stringify(state);
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(state));
+    window.localStorage.setItem(KEY, json);
   } catch {
-    /* private mode: the hiding lasts as long as the window */
+    /* private mode: the store still holds it */
+  }
+  saveSharedHide(json);
+  window.dispatchEvent(new Event(EVENT));
+}
+
+/**
+ * Take the store's state when it differs from this window's: another copy
+ * of the app changed it. The first time, with none in the store yet, this
+ * window's goes there.
+ */
+async function pullShared(): Promise<void> {
+  const shared = await loadSharedHide();
+  let local: string | null = null;
+  try {
+    local = window.localStorage.getItem(KEY);
+  } catch {
+    /* private mode */
+  }
+  const step = sharedHideStep(shared, local);
+  if (step === "seed" && local != null) saveSharedHide(local);
+  if (step !== "take" || shared == null) return;
+  try {
+    // As the store has it, word for word: re-written, it would differ from
+    // the store's at every look, and be taken again each time.
+    window.localStorage.setItem(KEY, shared);
+  } catch {
+    /* not kept here: read from the store again next time */
   }
   window.dispatchEvent(new Event(EVENT));
 }
@@ -177,14 +206,29 @@ export function useMailboxHide({
   const [minute, setMinute] = React.useState(() => Date.now());
   const [hidden, setHidden] = React.useState<string[]>([]);
 
+  /*
+    Nothing is hidden or shown until the store has been read: this window's
+    own copy can be behind another copy of the app, and a mailbox the other
+    copy hid on its schedule looked, from here, hidden by hand.
+  */
+  const [pulled, setPulled] = React.useState(false);
   React.useEffect(() => {
+    let alive = true;
     const onChanged = () => setState(read());
+    const pull = () => void pullShared().finally(() => alive && setPulled(true));
     window.addEventListener(EVENT, onChanged);
     window.addEventListener("storage", onChanged);
-    const tick = window.setInterval(() => setMinute(Date.now()), 30_000);
+    window.addEventListener("focus", pull);
+    pull();
+    const tick = window.setInterval(() => {
+      pull();
+      setMinute(Date.now());
+    }, 30_000);
     return () => {
+      alive = false;
       window.removeEventListener(EVENT, onChanged);
       window.removeEventListener("storage", onChanged);
+      window.removeEventListener("focus", pull);
       window.clearInterval(tick);
     };
   }, []);
@@ -227,6 +271,7 @@ export function useMailboxHide({
   // The clock: hide when a time or a window begins, show when it ends.
   const inFlight = React.useRef(new Set<string>());
   React.useEffect(() => {
+    if (!pulled) return;
     const now = new Date(minute);
     const hiddenSet = new Set(hidden.map(hideKey));
     const shownSet = new Set(visible.map(hideKey));
@@ -266,7 +311,7 @@ export function useMailboxHide({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [state, minute, visible, hidden, flip]);
+  }, [pulled, state, minute, visible, hidden, flip]);
 
   /*
     The page's own list says what is shown, at once; the hidden list is read

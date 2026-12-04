@@ -28,7 +28,8 @@ import { useMailT } from "@/lib/mail/i18n";
 /** The strip's box in the whole window, in place of the pane's. */
 const WINDOW_STRIP_CLASS =
   "mail-thread-toolbar mail-reader-topbar relative z-[1] shrink-0 border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread)]";
-/** In a window of its own, under the system's title bar: no room to keep. */
+/** In a window of its own with the system's title bar over it (Windows, a
+    browser): no room to keep. */
 const OWN_WINDOW_STRIP_CLASS =
   "mail-thread-toolbar relative z-[1] shrink-0 border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread)] px-4";
 
@@ -38,7 +39,13 @@ export type ReaderLook = "whole" | "own";
 /** What the strip shows only in the reader view. */
 export type WindowStripParts = {
   /** The strip's own box: where it stands decides its room and its drag. */
-  frame: { className: string; dragRegion?: string; style?: React.CSSProperties };
+  frame: {
+    className: string;
+    dragRegion?: string;
+    style?: React.CSSProperties;
+    /** The height of the row of buttons, when not 48px. */
+    rowClassName?: string;
+  };
   back: React.ReactNode;
   /** The text size and the "…", side by side. */
   sizeAndMore: React.ReactNode;
@@ -85,17 +92,30 @@ function ReaderPlaceNav({ place }: { place?: ReaderPlace }) {
  *
  * In a window of its own (a double-click on a row) there is no list behind
  * it: no Back and no place in a list. The window's close button is the way
- * out, and the system's title bar is over the strip.
+ * out. In the Mac app the strip is the window's top row: the traffic lights
+ * stand at its left and its empty parts drag the window, as Outlook's
+ * message window does. It stood in a second row under an empty one
+ * (Ulrik, 2026-12-04). Elsewhere the system's title bar is over it.
  */
 export function windowStripParts(
   m: ThreadPaneModel,
   look: ReaderLook | null,
-  place?: ReaderPlace
+  place?: ReaderPlace,
+  ownWindowTop = false
 ): WindowStripParts | null {
   if (!look) return null;
   if (look === "own") {
     return {
-      frame: { className: OWN_WINDOW_STRIP_CLASS },
+      frame: ownWindowTop
+        ? {
+            className: `${WINDOW_STRIP_CLASS} pr-4`,
+            dragRegion: "deep",
+            // 44px, as the main window's title strip: the traffic lights
+            // stand in its middle (popout.rs). At 48px the buttons stood
+            // lower than the lights.
+            rowClassName: "h-11",
+          }
+        : { className: OWN_WINDOW_STRIP_CLASS },
       back: null,
       sizeAndMore: (
         <>

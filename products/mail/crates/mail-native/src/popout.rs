@@ -705,7 +705,7 @@ pub async fn open_mail_reader_window(
     builder = builder
       .title_bar_style(tauri::TitleBarStyle::Overlay)
       .hidden_title(true)
-      .traffic_light_position(tauri::LogicalPosition::new(16.0, 21.0));
+      .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
   }
 
   /*

@@ -23,7 +23,7 @@ import { toast } from "@/lib/mail/toast";
 import { TeamLayerHost } from "@/components/mail/team-layer";
 import { useMailFolders } from "@/components/mail/MailFolders";
 import { ThreadPane } from "@/components/mail/ThreadPane";
-import { ReaderWindowStrip, useOwnWindowTop } from "@/components/mail/reader-window-strip";
+import { useOwnWindowTop } from "@/components/mail/reader-window-strip";
 import { useMailZoom } from "@/components/mail/use-mail-layout";
 import { useZoomKeys } from "@/components/mail/use-zoom-keys";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
@@ -230,10 +230,9 @@ export function ThreadReaderWindow({
       className="mail-shell mail-surface-root fixed inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--mail-thread-bg,#fff)]"
       data-theme={colorMode}
     >
-      {ownTop ? (
-        /* The way back stands after the traffic lights. */
-        <ReaderWindowStrip>{back}</ReaderWindowStrip>
-      ) : onBack ? (
+      {/* In the Mac app the pane's toolbar is the window's top row
+          (thread-full-window-bar), and the way back leads it. */}
+      {ownTop ? null : onBack ? (
         <div className="flex shrink-0 items-center border-b border-stone-200 bg-[var(--mail-thread)] px-3 py-1.5">
           {back}
         </div>
@@ -252,6 +251,7 @@ export function ThreadReaderWindow({
         focusMode={false}
         // Drawn as the reader view: a window opened to read in.
         inOwnWindow
+        toolbarLead={ownTop ? back : undefined}
         onArchive={() =>
           void removeAndClose("/api/mail/archive", "Couldn't archive")
         }

@@ -15,7 +15,8 @@ export type TeamRecordSource =
   | "facilitators"
   | "grants"
   | "team"
-  | "finance";
+  | "finance"
+  | "applicants";
 
 /** A team record that lists a contact. */
 export type TeamRecordRef = {

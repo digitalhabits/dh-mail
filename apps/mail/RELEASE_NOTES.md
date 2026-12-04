@@ -1,5 +1,15 @@
 ## What is new
 
+**Fixes and polish in 0.13.1**
+- On a Mac, the buttons at the top of the window are now level with the red, yellow and green window buttons. This is true in the main window and in a window that you open for one conversation.
+- When you open a conversation in its own window, its buttons are in the top row, next to the window buttons. There is no empty row above them now.
+- When the folders are open, New email is above the folders button.
+- When a rule moves the conversation that you are reading, Mail opens the next conversation.
+- When a message comes to two of your mailboxes, the conversation shows it one time.
+- When you open the reader view or go back to the list, you stay at the same place in the conversation.
+- In the reader view, the heading shows you first, as the mail list does: "me, Name".
+- All copies of Mail on your computer agree about which mailboxes are hidden, and why.
+
 **A new reader view (0.13.0)**
 - To read a conversation in the whole window, click the expand button in its toolbar. The bar at the top has the same buttons as the normal view.
 - To go back to the list, click the arrow at the top left or press Esc.

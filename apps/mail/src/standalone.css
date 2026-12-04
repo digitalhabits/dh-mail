@@ -71,7 +71,8 @@ html[data-theme="dark"] body {
 }
 
 /* The window has an overlay title bar: no system chrome, and the traffic
-   lights float over the page at (16, 21). Nothing is draggable unless the page
+   lights float over the page at (16, 24), which draws their middle in
+   the middle of the 44px strip. Nothing is draggable unless the page
    says so, which is why the window could not be moved.
 
    The strip reserves that height rather than sitting over the content, so it

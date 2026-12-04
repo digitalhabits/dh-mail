@@ -154,6 +154,23 @@ export function headingPeople(
 }
 
 /**
+ * The line with you first, as the mail list writes it: "me, A", "me, A and
+ * B", "me, A, B and 2 more". It said "A and You", the other way round from
+ * the row the thread was opened from (Ulrik, 2026-12-03). With nobody else
+ * on the thread, you alone, as `you`.
+ */
+export function headingPeopleLineMeFirst(
+  names: readonly string[],
+  you: string,
+  meLead: string,
+  words: { and: string; more: (count: number) => string }
+): string {
+  if (!names.includes(you)) return headingPeopleLine(names, words);
+  const others = names.filter((name) => name !== you);
+  return others.length ? `${meLead}${headingPeopleLine(others, words)}` : you;
+}
+
+/**
  * The line itself: one name; "A and B"; then "A, B and 2 more".
  */
 export function headingPeopleLine(

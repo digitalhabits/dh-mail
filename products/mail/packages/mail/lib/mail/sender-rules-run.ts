@@ -33,6 +33,7 @@ import {
   ruleTakes,
   type SenderRule,
 } from "@/lib/mail/sender-rules";
+import { signalMailChanged } from "@/lib/mail/reader-window";
 import { mailStore } from "@/lib/mail/store";
 import type { MailStoredThread } from "@/lib/mail/store/types";
 
@@ -95,6 +96,7 @@ export async function runSenderRules(
   if (!threads.length) return 0;
   const done = await readDone();
   const moved: string[] = [];
+  const movedThreads: string[] = [];
   for (const thread of threads) {
     if (!newestIsIncoming(thread, account)) continue;
     const rule = ruleFor(rules, account, thread.latest.fromEmail);
@@ -107,6 +109,7 @@ export async function runSenderRules(
     try {
       await runner.move(rule, account, thread.threadId);
       moved.push(key);
+      movedThreads.push(thread.threadId);
     } catch (err) {
       // Left in the inbox: the next pass tries again.
       console.warn(`[mail] ${account}: a sender rule could not move a conversation:`, err);
@@ -116,6 +119,13 @@ export async function runSenderRules(
   if (moved.length) {
     invalidateInboxCache();
     notifySyncChanged(account);
+    /*
+      Gone from the list at once, as a move in a thread's own window is
+      (use-gone-from-other-windows). The list dropped the row at its next
+      load, but the reader kept the conversation open (Ulrik, 2026-12-04):
+      this way the page moves on from it, as its own Junk button does.
+    */
+    for (const threadId of movedThreads) signalMailChanged(account, threadId, true);
   }
   return moved.length;
 }

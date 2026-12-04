@@ -259,3 +259,53 @@ assert.deepEqual(
   ]);
   assert.deepEqual(everyCopyOfEach([], rows), []);
 }
+
+/*
+ * One message, two roads, two Message-IDs.
+ *
+ * A reply sent to one of our addresses and copied to another came in to two
+ * mailboxes; a server on one road gave it a new Message-ID, so the thread
+ * drew it twice. The same sender, the same first words (spacing aside) and
+ * the same moment, within two minutes, make it one message.
+ */
+{
+  const words = "Thanks, Ulrik - could you please send me an abstract for the session which is what students would be sent?";
+  const exchange = {
+    id: "exchange-copy",
+    rfcMessageId: "<one-road@exchange.example>",
+    fromEmail: "Tutor@College.example",
+    sentAt: "2026-12-03T09:17:41.000Z",
+    bodyText: words.replace(/ /g, "\r\n  "),
+  };
+  const gmail = {
+    id: "gmail-copy",
+    rfcMessageId: "<other-road@outlook.example>",
+    fromEmail: "tutor@college.example",
+    sentAt: "2026-12-03T09:17:36.000Z",
+    bodyText: words,
+  };
+  assert.deepEqual(
+    dedupeMessagesByRfcId([gmail, exchange]).map((m) => m.id),
+    ["gmail-copy"],
+    "two copies of one message with two Message-IDs are one bubble"
+  );
+
+  // The same words a day apart are two messages: a reminder, sent again.
+  assert.equal(
+    dedupeMessagesByRfcId([gmail, { ...exchange, sentAt: "2026-12-04T09:17:41.000Z" }]).length,
+    2
+  );
+  // Somebody else saying the same thing is somebody else.
+  assert.equal(
+    dedupeMessagesByRfcId([gmail, { ...exchange, fromEmail: "other@college.example" }]).length,
+    2
+  );
+  // A short "Thanks!" from one person twice in a minute is not enough to go on.
+  assert.equal(
+    dedupeMessagesByRfcId([
+      { ...gmail, bodyText: "Thanks!" },
+      { ...exchange, bodyText: "Thanks!" },
+    ]).length,
+    2
+  );
+}

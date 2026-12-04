@@ -18,6 +18,9 @@ import type { MailStoreProvider } from "@/lib/mail/store/types";
 
 import { DEMO_MAILBOXES } from "./demo/data";
 import { isDemoMode } from "./demo/mode";
+import { EMPTY_OWN_IDENTITY, getOwnIdentity, mergeOwnAddresses } from "./own-identity";
+import { storedExchangeOwnAddresses } from "@/lib/mail/exchange-own-addresses";
+import { setOwnMailIdentity } from "@/lib/own-addresses";
 
 const OWNER_ID = "local";
 const PROVIDERS: MailStoreProvider[] = ["gmail", "outlook", "exchange"];
@@ -63,6 +66,24 @@ export function ReaderWindow({
         // Every connected mailbox, the shown ones first: a message can go
         // from a hidden mailbox too (see sendFromAccounts).
         const rows = perProvider.flat();
+        /*
+          Which addresses are yours, as the main window knows them (App.tsx):
+          the mailboxes, the aliases set in Settings, and what an Exchange
+          mailbox sends as. Without them an alias of yours read as somebody
+          else in the heading: "Name, you@alias.example and 1 more" where the
+          main window said "me, Name" (Ulrik, 2026-12-03). Before the thread
+          draws: the heading asks at its first render.
+        */
+        const identity = await getOwnIdentity().catch(() => EMPTY_OWN_IDENTITY);
+        const exchange = PROVIDERS.indexOf("exchange");
+        const aliases = await storedExchangeOwnAddresses(
+          (perProvider[exchange] ?? []).map((row) => row.email.toLowerCase())
+        ).catch(() => [] as string[]);
+        if (cancelled) return;
+        setOwnMailIdentity({
+          addresses: mergeOwnAddresses(rows.map((row) => row.email), [...identity.addresses, ...aliases]),
+          domains: identity.domains,
+        });
         setAccounts([
           ...rows.filter((row) => row.inMailTab),
           ...rows.filter((row) => !row.inMailTab),

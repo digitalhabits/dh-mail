@@ -14,6 +14,7 @@ import { UndoSlotFoot } from "@/components/mail/undo-slot-row";
 import { ownMailIdentity } from "@/lib/own-addresses";
 import { headingWithHeld } from "@/lib/mail/held-thread-header";
 import { createPortal } from "react-dom";
+import type { ReactElement } from "react";
 import { useMailColorMode } from "@/lib/mail/theme";
 import { Loader2, Trash2 } from "lucide-react";
 
@@ -44,10 +45,12 @@ import {
 } from "@/components/mail/reader-composer";
 import { ReaderThreadContext, useReaderThreadInfo } from "@/components/mail/reader-thread";
 import {
+  useCarriedPlace,
   useThreadFullWindow,
   useThreadFullWindowEsc,
 } from "@/components/mail/thread-full-window";
 import { windowStripParts, type ReaderLook } from "@/components/mail/thread-full-window-bar";
+import { ReaderWindowStrip, useOwnWindowTop } from "@/components/mail/reader-window-strip";
 import { READER_TEXT_SIZES, useReaderTextSize } from "@/lib/mail/reader-settings";
 
 
@@ -112,6 +115,18 @@ export function ThreadPane(props: ThreadPaneProps) {
   /* A window of its own (a double-click on a row) is drawn as the reader
      view too: its text size, its column, its strip (thread-full-window-bar). */
   const look: ReaderLook | null = fullWindow ? "whole" : props.inOwnWindow ? "own" : null;
+  /* In the Mac app that window's top row is the toolbar's, with the traffic
+     lights at its left. Before the toolbar is there, a bare strip keeps it. */
+  const ownWindowTop = useOwnWindowTop() && look === "own";
+  const withTopStrip = (body: ReactElement) =>
+    ownWindowTop ? (
+      <>
+        <ReaderWindowStrip />
+        {body}
+      </>
+    ) : (
+      body
+    );
   const [sizeIndex] = useReaderTextSize();
   const m = useThreadPane(
     look
@@ -119,6 +134,8 @@ export function ThreadPane(props: ThreadPaneProps) {
       : props
   );
   useThreadFullWindowEsc(fullWindow, Boolean(m.mode));
+  // The reading place, the same on both sides of the switch.
+  useCarriedPlace(fullWindow);
   const colorMode = useMailColorMode();
   /* The composer can move into a Reader opened from a message here. Not
      in the floating card, which is the composer and nothing else. */
@@ -176,7 +193,7 @@ export function ThreadPane(props: ThreadPaneProps) {
     */
     const problem = fromDrafts ? draftThreadProblem(error) : null;
     if (problem) {
-      return (
+      return withTopStrip(
         <div className="flex flex-col items-start gap-3 px-8 py-8 text-sm text-[var(--mail-chrome-muted)]">
           <p>
             {problem === "mailbox"
@@ -194,10 +211,10 @@ export function ThreadPane(props: ThreadPaneProps) {
         </div>
       );
     }
-    return <p className="px-8 py-8 text-sm text-red-600">{error}</p>;
+    return withTopStrip(<p className="px-8 py-8 text-sm text-red-600">{error}</p>);
   }
   if (!thread) {
-    return (
+    return withTopStrip(
       <div className="mail-thread-surface flex min-h-0 flex-1 flex-col bg-[var(--mail-thread)]">
         <div
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-8 text-sm text-stone-500"
@@ -323,7 +340,7 @@ export function ThreadPane(props: ThreadPaneProps) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Over the whole window the same header, with Back in front and the
           thread's place in the list at the end (thread-full-window-bar). */}
-      <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} showReplyAll={showReplyAll} threadOthers={threadOthers} totalMessageCount={totalMessageCount} inWindow={windowStripParts(m, look, props.readerPlace)} />
+      <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} showReplyAll={showReplyAll} threadOthers={threadOthers} totalMessageCount={totalMessageCount} inWindow={windowStripParts(m, look, props.readerPlace, ownWindowTop)} />
 
       {!floating && !replyFocus && find.open ? (
         <ThreadFindBar

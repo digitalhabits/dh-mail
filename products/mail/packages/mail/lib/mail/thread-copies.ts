@@ -181,21 +181,55 @@ function foldLinked(rows: MailThreadSummary[]): MailThreadSummary[] {
  *
  * A message with no Message-ID stands for itself. Some mailboxes have one,
  * and folding those together by a missing key would hide real messages.
+ *
+ * And one message that reached two of our mailboxes by two roads can come
+ * with two Message-IDs: a server on one road (a forward from another of our
+ * addresses) gave it a new one. Jo's one reply came in to KU's Exchange and
+ * to the Gmail with two, and the thread showed it twice (Ulrik, 2026-12-03).
+ * So a copy is also the same message when the sender, the moment (within
+ * two minutes) and the start of the words are the same (`lookAlikeKey`).
  */
 export function dedupeMessagesByRfcId<
-  T extends { id: string; rfcMessageId?: string },
+  T extends { id: string; rfcMessageId?: string; fromEmail?: string; sentAt?: string | null; bodyText?: string },
 >(messages: T[]): T[] {
   const seen = new Set<string>();
+  /** Words-and-sender key → the send times already kept with it. */
+  const lookAlikes = new Map<string, number[]>();
   const out: T[] = [];
   for (const message of messages) {
     const rfcId = message.rfcMessageId?.trim().toLowerCase();
     if (rfcId) {
       if (seen.has(rfcId)) continue;
-      seen.add(rfcId);
     }
+    const key = lookAlikeKey(message);
+    const at = message.sentAt ? Date.parse(message.sentAt) : NaN;
+    if (key && !Number.isNaN(at)) {
+      const kept = lookAlikes.get(key) ?? [];
+      if (kept.some((t) => Math.abs(t - at) <= LOOK_ALIKE_MS)) continue;
+      kept.push(at);
+      lookAlikes.set(key, kept);
+    }
+    if (rfcId) seen.add(rfcId);
     out.push(message);
   }
   return out;
+}
+
+/** How far apart two copies of one message can be dated: the two roads' clocks. */
+const LOOK_ALIKE_MS = 2 * 60_000;
+/** Shorter than this, the words say too little to call two messages one. */
+const LOOK_ALIKE_MIN_CHARS = 20;
+
+/**
+ * The sender and the first words, spacing and case aside: what two copies
+ * of one message share when their Message-IDs do not. Null when there are
+ * too few words to go on (a body not loaded yet, or "Thanks!").
+ */
+function lookAlikeKey(message: { fromEmail?: string; bodyText?: string }): string | null {
+  const from = message.fromEmail?.trim().toLowerCase();
+  const words = (message.bodyText ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 200);
+  if (!from || words.length < LOOK_ALIKE_MIN_CHARS) return null;
+  return `${from}\n${words}`;
 }
 
 /**

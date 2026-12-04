@@ -1143,7 +1143,7 @@ function ThreadActionStrip({
           // 14px at the right: the last button ends over the outline
           // rail's blue ticks (thread-outline), as the people below do.
           "group/toolbar flex w-full min-w-0 items-center overflow-hidden",
-          inWindow ? "h-12" : "h-[38px] pl-7 pr-[14px]",
+          inWindow ? (inWindow.frame.rowClassName ?? "h-12") : "h-[38px] pl-7 pr-[14px]",
           tightToolbar ? "gap-0" : "gap-1"
         )}
       >
@@ -1160,9 +1160,12 @@ function ThreadActionStrip({
         </>
       ) : null}
       {inWindow ? null : <ThreadReplyActions m={m} showReplyAll={showReplyAll} />}
-      {hidden.has("read") &&
+      {/* Not in the reader: nothing stands before the group there but Back,
+          and a rule after Back divides nothing (Ulrik, 2026-12-03). */}
+      {inWindow ||
+      (hidden.has("read") &&
       hidden.has("snooze") &&
-      (!onTogglePin || hidden.has("pin")) ? null : (
+      (!onTogglePin || hidden.has("pin"))) ? null : (
         <span
           aria-hidden
           className="mx-1.5 h-5 w-px shrink-0 bg-[var(--mail-chrome-border)] group-data-[tight]/toolbar:mx-1"
@@ -1329,7 +1332,7 @@ function ThreadActionStrip({
       {/* No Focus mode button here any more: the list has its own way to
           be put away, on its head, and the edge brings it back. The
           shortcut still does both (use-thread-keys). */}
-      <ThreadStripEnd m={m} thread={thread} span={inWindow ? inWindow.place : span} inWindow={Boolean(inWindow)} />
+      <ThreadStripEnd m={m} thread={thread} span={span} trailing={inWindow?.place} inWindow={Boolean(inWindow)} />
       </div>
     </div>
   );
@@ -1348,11 +1351,14 @@ function ThreadStripEnd({
   m,
   thread,
   span,
+  trailing,
   inWindow,
 }: {
   m: ThreadPaneModel;
   thread: MailThreadDetail;
   span?: React.ReactNode;
+  /** After the files: the reader's place in the list ("4 of 9" and the arrows). */
+  trailing?: React.ReactNode;
   /** Over the whole window the "…" stands by the text size, not here. */
   inWindow?: boolean;
 }) {
@@ -1454,6 +1460,7 @@ function ThreadStripEnd({
       />
       {/* Last in the strip, after the files: the people below end where
           it does. */}
+      {trailing}
       <ThreadOutlineToggle
         overflows={outlineWanted(
           m.threadOverflows,

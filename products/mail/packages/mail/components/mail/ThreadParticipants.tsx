@@ -15,7 +15,7 @@ import { useAccountMarks } from "@/lib/mail/account-mark";
 import { mailProviderFor, useIsOutlookAccount } from "@/lib/mail/use-outlook-accounts";
 
 export { participantsWithAddresses, threadPeople } from "@/lib/mail/thread-heading-people";
-import { headingPeople, headingPeopleLine } from "@/lib/mail/thread-heading-people";
+import { headingPeople, headingPeopleLineMeFirst } from "@/lib/mail/thread-heading-people";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
 
@@ -156,7 +156,7 @@ export function ThreadParticipants({
   */
   const names = headingPeople(people, leadEmail, t("threadYou"));
   if (!names.length) return <span>{meta}</span>;
-  const line = headingPeopleLine(names, {
+  const line = headingPeopleLineMeFirst(names, t("threadYou"), t("meLead"), {
     and: t("threadAnd"),
     more: (count) => (count === 1 ? t("threadMoreOne") : t("threadMoreMany", { count })),
   });

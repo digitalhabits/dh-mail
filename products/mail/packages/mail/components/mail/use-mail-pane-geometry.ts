@@ -455,8 +455,9 @@ export function useMailPaneGeometry(input: {
       : 0) + LIST_COLUMN_PAD;
   /**
    * Where the title bar's row begins: over the list column, so that New
-   * email stands over the mailbox tabs and moves over with them when the
-   * folders come out. The list's own button is not in the row: it stands
+   * email stands over the folders' button, the first thing in the tab row,
+   * and moves over with it when the folders come out. It stood over the
+   * first mailbox tab, past that button (Ulrik, 2026-12-04). The list's own button is not in the row: it stands
    * just after the window's buttons whatever the folders are doing
    * (`titlebarToggleLeft`), and the row keeps clear of it.
    *
@@ -473,9 +474,9 @@ export function useMailPaneGeometry(input: {
   // The lights stay put on the screen while the app is drawn smaller or
   // larger (Settings > Text size): at 80% the button ran into them.
   const lightsFloor = Math.max(0, TRAFFIC_LIGHTS_RIGHT / windowChromeScale(uiScale) - paneLeft) + 4;
-  // Past the folders' button, which stands first in the tab row, so New
-  // email is over the first mailbox tab (28px and its 4px gap).
-  const titlebarLeft = `var(--mail-titlebar-left, max(${listControlsLeft + 32}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
+  // New email's edge on the folders' button's edge: `+ 4` answers the
+  // row's own -4px.
+  const titlebarLeft = `var(--mail-titlebar-left, max(${listControlsLeft + 4}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
   const titlebarToggleLeft = `var(--mail-titlebar-toggle-left, ${lightsFloor}px)`;
   /**
    * The same, while the list put away is out on hover (use-list-peek): it
@@ -483,7 +484,7 @@ export function useMailPaneGeometry(input: {
    * New email moves over with it as it does for the list kept out.
    */
   const peekListControlsLeft = (railShowing && !railOnRight ? railInset + RAIL_GUTTER : 0) + LIST_COLUMN_PAD;
-  const peekTitlebarLeft = `var(--mail-titlebar-left, max(${peekListControlsLeft + 32}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
+  const peekTitlebarLeft = `var(--mail-titlebar-left, max(${peekListControlsLeft + 4}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
   const listBorderClass =
     listPlacement === "left"
       ? "border-r"

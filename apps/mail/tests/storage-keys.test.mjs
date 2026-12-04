@@ -33,6 +33,7 @@ const NOT_BROWSER_STORAGE = [
   { name: "DONE_KEY", value: "planner_state_imported_at", why: "native settings store" },
   { name: "KEY", value: "mail_assist_off", why: "native settings store, per account" },
   { name: "LISTS_KEY", value: "mail_contact_lists", why: "native settings store" },
+  { name: "SHARED_HIDE_KEY", value: "mailbox-hide", why: "native settings store" },
   { name: "SETTINGS_KEY", value: "mail_contact_sources", why: "native settings store" },
   { name: "COPIES_KEY", value: "dh-mail-exchange-draft-copies", why: "native settings store" },
   { name: "KEY_PREFIX", value: "dh-mail-exchange-folders:", why: "native settings store, per account" },
