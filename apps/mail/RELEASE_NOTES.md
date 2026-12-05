@@ -1,5 +1,11 @@
 ## What is new
 
+**Fixes and polish in 0.13.2**
+- The toolbar above a conversation no longer has Reply, Reply all and Forward. Use the buttons at the bottom of the conversation.
+- Snooze is now the first button in the toolbar, and Archive is before the button that moves a conversation to a folder.
+- When a mail server refuses a message for security reasons, such as a blocked attachment, Mail now says that. It no longer shows the server's own text.
+- A message that could not be sent stays in the conversation as a failed message. It no longer goes away when a copy of it comes from the server.
+
 **Fixes and polish in 0.13.1**
 - On a Mac, the buttons at the top of the window are now level with the red, yellow and green window buttons. This is true in the main window and in a window that you open for one conversation.
 - When you open a conversation in its own window, its buttons are in the top row, next to the window buttons. There is no empty row above them now.

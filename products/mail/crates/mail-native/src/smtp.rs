@@ -125,6 +125,9 @@ impl SmtpError {
       SmtpError::Refused { code: code @ (550 | 551 | 553), .. } => {
         format!("The mail server refused the recipient ({code}). Check the recipient address.")
       }
+      SmtpError::Refused { code: 552, text } if is_552_security_block(text) => {
+        "The mail server blocked this message or an attachment for security reasons (552).".into()
+      }
       SmtpError::Refused { code: 552, .. } => {
         "The message is too large for the mail server (552).".into()
       }
@@ -151,6 +154,40 @@ impl From<std::io::Error> for SmtpError {
   fn from(e: std::io::Error) -> Self {
     SmtpError::Io(e)
   }
+}
+
+/// True when a 552 reply indicates a security or content-policy block
+/// (for example RFC 3463 `5.7.x` for blocked attachments) rather than
+/// a message-size limit (`5.2.3` or `5.3.4`).
+fn is_552_security_block(text: &str) -> bool {
+  for raw_token in text.split_whitespace().take(3) {
+    let token = raw_token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+    if let Some(rest) = token.strip_prefix("5.") {
+      let mut parts = rest.split('.');
+      let subject = parts.next();
+      let detail = parts.next();
+      let valid = matches!(
+        (subject, detail, parts.next()),
+        (Some(s), Some(d), None)
+          if !s.is_empty()
+            && !d.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && d.bytes().all(|b| b.is_ascii_digit())
+      );
+      if valid {
+        return subject == Some("7");
+      }
+    }
+  }
+  let lower = text.to_ascii_lowercase();
+  if lower.contains("size") || lower.contains("too large") || lower.contains("too big") {
+    return false;
+  }
+  lower.contains("security")
+    || lower.contains("blocked")
+    || lower.contains("prohibited")
+    || lower.contains("malware")
+    || lower.contains("virus")
 }
 
 /// Refuse a value for one SMTP line or one header line if it holds CR, LF
@@ -598,5 +635,156 @@ mod tests {
     let user = err.user_message();
     assert!(!user.contains("nobody@x.test"), "user message must not echo recipient: {user}");
     assert!(user.contains("550"), "{user}");
+  }
+
+  #[test]
+  fn a_552_security_block_is_distinguished_from_a_size_limit() {
+    let blocked = SmtpError::Refused {
+      code: 552,
+      text: "5.7.0 This message was blocked because its content presents a potential security issue. See https://mail.example/help".into(),
+    };
+    let blocked_msg = blocked.user_message();
+    assert_eq!(
+      blocked_msg,
+      "The mail server blocked this message or an attachment for security reasons (552)."
+    );
+    assert!(!blocked_msg.contains("mail.example"), "must not echo raw server text: {blocked_msg}");
+
+    let rcpt_blocked = SmtpError::Refused {
+      code: 552,
+      text: "sam@example.test: 5.7.1 Policy blocked attachment".into(),
+    };
+    let rcpt_msg = rcpt_blocked.user_message();
+    assert_eq!(
+      rcpt_msg,
+      "The mail server blocked this message or an attachment for security reasons (552)."
+    );
+    assert!(!rcpt_msg.contains("sam@example.test"), "must not echo recipient: {rcpt_msg}");
+
+    for size_text in [
+      "5.2.3 Message exceeded maximum size limits; delivery blocked",
+      "5.3.4 Message size exceeds fixed limit",
+      "Message size exceeds fixed limit",
+    ] {
+      let err = SmtpError::Refused { code: 552, text: size_text.into() };
+      assert_eq!(
+        err.user_message(),
+        "The message is too large for the mail server (552).",
+        "for {size_text:?}"
+      );
+    }
+
+    let plain_blocked = SmtpError::Refused {
+      code: 552,
+      text: "Prohibited attachment type".into(),
+    };
+    assert_eq!(
+      plain_blocked.user_message(),
+      "The mail server blocked this message or an attachment for security reasons (552)."
+    );
+  }
+
+  #[test]
+  fn a_multiline_552_security_refusal_over_smtp_hides_the_phantom_copy_in_the_store() {
+    let stream = fake_smtp(vec![
+      ("EHLO", "250 smtp.test\r\n"),
+      ("MAIL FROM", "250 OK\r\n"),
+      ("RCPT TO:<sam@example.test>", "250 OK\r\n"),
+      ("DATA", "354 Go ahead\r\n"),
+      (
+        "<DATA>",
+        "552-5.7.0 This message was blocked because its content presents a potential\r\n\
+         552-5.7.0 security issue. To review our message content and attachment content\r\n\
+         552-5.7.0 guidelines, go to\r\n\
+         552 5.7.0  https://mail.example/help/BlockedMessage - gsmtp\r\n",
+      ),
+    ]);
+    let mut smtp = Smtp::connect_plain(stream).unwrap();
+    let raw = b"From: vera@example.com\r\nTo: sam@example.test\r\nMessage-ID: <zip-552@example.test>\r\nSubject: Pack\r\n\r\n..hidden\r\n";
+    let err = smtp.send("vera@example.com", &["sam@example.test".into()], raw).unwrap_err();
+    assert!(err.is_permanent(), "{err}");
+    let user_err = err.user_message();
+    assert_eq!(
+      user_err,
+      "The mail server blocked this message or an attachment for security reasons (552)."
+    );
+    assert!(!user_err.contains("mail.example"), "must not echo URL: {user_err}");
+
+    let db = crate::db::MailDb::open_in_memory().unwrap();
+    let mut original = crate::messages::MessageRow {
+      message_id: "m1".into(),
+      thread_id: "t1".into(),
+      folder: "All Mail".into(),
+      uid: Some(1),
+      modseq: Some(1),
+      rfc_message_id: Some("<orig-1@example.test>".into()),
+      in_reply_to: None,
+      references: None,
+      from_name: "Sam".into(),
+      from_email: "sam@example.test".into(),
+      to: vec![crate::messages::Address { name: "Vera".into(), email: "vera@example.com".into() }],
+      cc: vec![],
+      bcc: vec![],
+      subject: "Pack".into(),
+      snippet: "Please send the pack.".into(),
+      sent_at: 1_000,
+      size_estimate: Some(100),
+      has_attachments: false,
+      unread: false,
+      starred: false,
+      is_draft: false,
+      labels: vec!["INBOX".into()],
+    };
+    let mut phantom = original.clone();
+    phantom.message_id = "m-phantom".into();
+    phantom.uid = Some(2);
+    phantom.modseq = Some(2);
+    phantom.rfc_message_id = Some("<zip-552@example.test>".into());
+    phantom.from_email = "vera@example.com".into();
+    phantom.snippet = "Attached is the archive.".into();
+    phantom.sent_at = 2_000;
+    phantom.labels = vec!["SENT".into()];
+    original.labels = vec!["INBOX".into()];
+
+    let outbox_id = db
+      .outbox_enqueue_with(
+        "vera@example.com",
+        Some("t1"),
+        &["sam@example.test".into()],
+        std::str::from_utf8(raw).unwrap(),
+        "Pack",
+        &["sam@example.test".into()],
+        None,
+        None,
+        crate::outbox::OutboxExtra {
+          rfc_message_id: Some("<zip-552@example.test>"),
+          ..Default::default()
+        },
+      )
+      .unwrap();
+    db.outbox_failed(outbox_id, &user_err, err.is_permanent()).unwrap();
+    db.messages_upsert("vera@example.com", &[original, phantom]).unwrap();
+
+    let thread = db
+      .messages_thread(&serde_json::json!({ "account": "vera@example.com", "threadId": "t1" }))
+      .unwrap();
+    let msg_ids: Vec<&str> = thread["messages"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter_map(|m| m["messageId"].as_str())
+      .collect();
+    assert_eq!(msg_ids, vec!["m1"], "phantom synced copy is omitted from thread reads");
+
+    let list = db
+      .messages_list(&serde_json::json!({ "accounts": ["vera@example.com"], "view": "inbox" }))
+      .unwrap();
+    assert_eq!(list["threads"][0]["latest"]["messageId"], "m1");
+    assert_eq!(list["threads"][0]["messageCount"], 1);
+
+    let outbox = db.outbox_list("vera@example.com").unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].status(crate::db::now_ms()), "failed");
+    assert_eq!(outbox[0].last_error.as_deref(), Some(user_err.as_str()));
   }
 }

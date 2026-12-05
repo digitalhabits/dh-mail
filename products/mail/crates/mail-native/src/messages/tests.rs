@@ -1083,3 +1083,72 @@ fn a_drafts_row_is_the_draft_and_not_the_newest_message_of_its_conversation() {
   let inbox = db.messages_list(&json!({ "accounts": ["vera@example.com"], "view": "inbox" })).unwrap();
   assert_eq!(inbox["threads"][0]["latest"]["messageId"], "m3", "the inbox row is still the newest letter");
 }
+
+#[test]
+fn a_refused_outbox_row_hides_a_matching_synced_copy_while_unconfirmed_does_not() {
+  let db = db();
+  let original = msg("m1", "t1", 1, 1_000, &[INBOX]);
+  let mut phantom = msg("m2", "t1", 2, 2_000, &[SENT]);
+  phantom.rfc_message_id = Some("<refused-552@example.test>".into());
+  let mut unconfirmed_copy = msg("m3", "t1", 3, 3_000, &[SENT]);
+  unconfirmed_copy.rfc_message_id = Some("<unconfirmed-ok@example.test>".into());
+  db.messages_upsert("vera@example.com", &[original, phantom, unconfirmed_copy]).unwrap();
+
+  let refused_id = db
+    .outbox_enqueue_with(
+      "vera@example.com",
+      Some("t1"),
+      &["sam@example.test".into()],
+      "Subject: Blocked\r\n\r\nhello",
+      "Blocked",
+      &["sam@example.test".into()],
+      None,
+      None,
+      crate::outbox::OutboxExtra {
+        rfc_message_id: Some("<refused-552@example.test>"),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+  db.outbox_failed(refused_id, "The mail server blocked this message or an attachment for security reasons (552).", true)
+    .unwrap();
+
+  let unconfirmed_id = db
+    .outbox_enqueue_with(
+      "vera@example.com",
+      Some("t1"),
+      &["sam@example.test".into()],
+      "Subject: Uncertain\r\n\r\nhello",
+      "Uncertain",
+      &["sam@example.test".into()],
+      None,
+      None,
+      crate::outbox::OutboxExtra {
+        rfc_message_id: Some("<unconfirmed-ok@example.test>"),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+  db.outbox_mark_unconfirmed("vera@example.com", unconfirmed_id, "The mail server did not confirm the send.")
+    .unwrap();
+
+  let thread = db.messages_thread(&json!({ "account": "vera@example.com", "threadId": "t1" })).unwrap();
+  let ids: Vec<&str> = thread["messages"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|m| m["messageId"].as_str())
+    .collect();
+  assert_eq!(ids, vec!["m1", "m3"], "refused phantom copy is hidden, unconfirmed real copy stays");
+
+  // Once the user retries (clearing failed_at) or deletes the failed row, normal reads resume.
+  db.outbox_send_now("vera@example.com", refused_id).unwrap();
+  let after_retry = db.messages_thread(&json!({ "account": "vera@example.com", "threadId": "t1" })).unwrap();
+  let ids_after: Vec<&str> = after_retry["messages"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|m| m["messageId"].as_str())
+    .collect();
+  assert_eq!(ids_after, vec!["m1", "m2", "m3"]);
+}

@@ -10,7 +10,13 @@
  *   unconfirmed mid-flight drop so a recipient never receives two emails.
  */
 
-import { mergeNewestThreadPage, optimisticCoveredBy } from "@/components/mail/thread-messages";
+import {
+  collectRefusedOutboxRfcIds,
+  filterRefusedPhantomMessages,
+  mergeNewestThreadPage,
+  optimisticCoveredBy,
+  visibleThreadOutboxItems,
+} from "@/components/mail/thread-messages";
 import { rememberOutlookAccessToken } from "@/lib/mail/outlook-token";
 import {
   classifyExchangeSendError,
@@ -322,5 +328,99 @@ suite(async () => {
       fetchedUrls.some((u) => u.includes("DHClientSendId") && u.includes("ol-drop-20")) &&
       calls.some((c) => c.cmd === "mail_outbox_record_sent" && c.args.id === 20),
     JSON.stringify({ olConfirmed, fetchedUrls })
+  );
+
+  // ---- 5. Permanently refused 552 send vs phantom synced server copy ----------
+  const refusedRfc = "<refused-552@uni.example>";
+  const unconfirmedRfc = "<unconfirmed-drop@uni.example>";
+  const phantomCopy = makeMessage({
+    id: "gmail-phantom-1",
+    rfcMessageId: refusedRfc,
+    bodyText: "Sending the test archive.",
+  });
+  const realConfirmedCopy = makeMessage({
+    id: "gmail-real-2",
+    rfcMessageId: unconfirmedRfc,
+    bodyText: "Checking in after the train.",
+  });
+  const refusedRow = {
+    id: "375",
+    sendAt: "2026-12-04T14:13:20.000Z",
+    account: EX,
+    threadId: "t-1",
+    toName: "Alex",
+    subject: "Archive",
+    bodyText: "Sending the test archive.",
+    to: ["alex@student.example"],
+    cc: [],
+    status: "failed",
+    error: "The mail server blocked this message or an attachment for security reasons (552).",
+    rfcMessageId: refusedRfc,
+  };
+  const unconfirmedRow = {
+    ...refusedRow,
+    id: "376",
+    status: "unconfirmed",
+    error: "The mail server did not confirm the send. Check Sent before you send it again.",
+    rfcMessageId: unconfirmedRfc,
+  };
+
+  const refusedIds = collectRefusedOutboxRfcIds({}, [refusedRow, unconfirmedRow]);
+  check(
+    "collectRefusedOutboxRfcIds includes permanently failed rows and excludes unconfirmed rows",
+    refusedIds.has("refused-552@uni.example") && !refusedIds.has("unconfirmed-drop@uni.example"),
+    JSON.stringify([...refusedIds])
+  );
+
+  const filteredMsgs = filterRefusedPhantomMessages([phantomCopy, realConfirmedCopy], refusedIds);
+  check(
+    "filterRefusedPhantomMessages hides the phantom refused copy and keeps the unconfirmed copy",
+    filteredMsgs.length === 1 && filteredMsgs[0].id === "gmail-real-2",
+    JSON.stringify(filteredMsgs.map((m) => m.id))
+  );
+
+  const shownOutbox = visibleThreadOutboxItems(
+    [refusedRow, unconfirmedRow],
+    {},
+    [phantomCopy, realConfirmedCopy]
+  );
+  check(
+    "visibleThreadOutboxItems keeps a permanently failed row even if a phantom copy shares its Message-ID, while unconfirmed yields to a real copy",
+    shownOutbox.length === 1 && shownOutbox[0].id === "375",
+    JSON.stringify(shownOutbox.map((r) => r.id))
+  );
+
+  const failedLocalBubble = makeMessage({
+    id: "local-1796000000000",
+    rfcMessageId: refusedRfc,
+    bodyText: "Sending the test archive.",
+  });
+  const mergedRefused = mergeNewestThreadPage(
+    {
+      account: EX,
+      threadId: "t-1",
+      subject: "Archive",
+      participants: ["Alex"],
+      messages: [failedLocalBubble],
+      hasOlder: false,
+      hasNewer: false,
+      reply: { inReplyTo: "", references: "", to: ["alex@student.example"], cc: [], allTo: [], allCc: [] },
+    },
+    {
+      account: EX,
+      threadId: "t-1",
+      subject: "Archive",
+      participants: ["Alex"],
+      messages: [phantomCopy],
+      hasOlder: false,
+      hasNewer: false,
+      reply: { inReplyTo: "", references: "", to: ["alex@student.example"], cc: [], allTo: [], allCc: [] },
+    },
+    { refusedRfcIds: refusedIds }
+  );
+  check(
+    "mergeNewestThreadPage keeps the failed local bubble and suppresses the phantom server copy",
+    mergedRefused.messages.length === 1 && mergedRefused.messages[0].id === "local-1796000000000",
+    JSON.stringify(mergedRefused.messages.map((m) => m.id))
   );
 });

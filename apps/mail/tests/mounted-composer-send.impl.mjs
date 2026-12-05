@@ -799,8 +799,8 @@ async function main() {
     pass("a draft from the pop-out comes back with its file");
 
     /*
-      A slow store. The reader opens the thread and presses Reply twice,
-      which opens and closes the composer, before the store has answered the
+      A slow store. The reader opens the thread, presses Reply and then
+      Cmd+R, which opens and closes the composer, before the store has answered the
       read of the draft. The answer then puts the stored draft in the
       composer. That draft must be saved from there on, as every other one
       is: the close was about the empty composer, not about this draft.
@@ -811,7 +811,11 @@ async function main() {
     assert.equal(editorWords(), null, "the store has not answered, so no composer");
     clickEl(byTitle(/^reply \(/i));
     await sleep(600);
-    clickEl(byTitle(/^reply \(/i));
+    // The second press is the key: Reply at the foot of the thread goes
+    // away once a reply is open, and the toolbar has no Reply any more.
+    document.body.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true, cancelable: true })
+    );
     await sleep(300);
     assert.equal(editorWords(), null, "the second press of Reply closes the composer");
     releaseReads();
@@ -847,8 +851,8 @@ async function main() {
       await sleep(300);
     }
     const replyButtons = buttons().filter((b) => /^reply \(/i.test(b.getAttribute("title") || ""));
-    assert(replyButtons.length >= 2, "Reply stands in the toolbar and at the foot");
-    clickEl(replyButtons[replyButtons.length - 1]);
+    assert.equal(replyButtons.length, 1, "Reply stands at the foot of the thread, not in the toolbar");
+    clickEl(replyButtons[0]);
     await sleep(1500);
     writeReply("<p>I have attached the paint list.</p>");
     await sleep(300);

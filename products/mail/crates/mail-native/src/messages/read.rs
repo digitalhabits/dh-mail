@@ -751,6 +751,32 @@ fn candidate_threads(
   Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+fn normalize_rfc_id(raw: &str) -> String {
+  raw.trim().trim_start_matches('<').trim_end_matches('>').trim().to_ascii_lowercase()
+}
+
+/// Normalized RFC Message-IDs of outbox rows that the server permanently refused.
+/// Gmail can insert a copy in All Mail with the same Message-ID even after
+/// rejecting the SMTP send with 552. Hiding that copy while the failed outbox
+/// row remains keeps the thread showing the failed bubble instead of Sent.
+fn refused_outbox_rfc_ids(conn: &Connection, account: &str) -> DbResult<std::collections::HashSet<String>> {
+  let mut stmt = conn.prepare_cached(
+    "SELECT rfc_message_id FROM outbox
+      WHERE LOWER(account_email) = LOWER(?1)
+        AND failed_at IS NOT NULL
+        AND rfc_message_id IS NOT NULL",
+  )?;
+  let rows = stmt.query_map(params![account], |r| r.get::<_, String>(0))?;
+  let mut ids = std::collections::HashSet::new();
+  for row in rows {
+    let norm = normalize_rfc_id(&row?);
+    if !norm.is_empty() {
+      ids.insert(norm);
+    }
+  }
+  Ok(ids)
+}
+
 fn messages_of_threads(
   conn: &Connection,
   account: &str,
@@ -806,7 +832,20 @@ fn messages_of_threads(
       },
     })
   })?;
-  Ok(rows.collect::<Result<Vec<_>, _>>()?)
+  let mut out = rows.collect::<Result<Vec<_>, _>>()?;
+  let refused = refused_outbox_rfc_ids(conn, account)?;
+  if !refused.is_empty() {
+    out.retain(|m| {
+      if m.row.is_draft {
+        return true;
+      }
+      let Some(rfc) = m.row.rfc_message_id.as_deref() else {
+        return true;
+      };
+      !refused.contains(&normalize_rfc_id(rfc))
+    });
+  }
+  Ok(out)
 }
 
 /// The rows the list draws for these threads, in no particular order.

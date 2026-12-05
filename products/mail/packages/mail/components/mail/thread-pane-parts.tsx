@@ -39,6 +39,7 @@ import { EmailHtmlView } from "@/components/mail/EmailHtmlView";
 import { ThreadAttachmentsRollup } from "@/components/mail/MailAttachments";
 import { MailBubble, messageSnippet } from "@/components/mail/MailBubble";
 import { ThreadOutboxBubbles } from "@/components/mail/ThreadOutboxBubbles";
+import { collectRefusedOutboxRfcIds, filterRefusedPhantomMessages } from "@/components/mail/thread-messages";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
@@ -58,7 +59,7 @@ import { cn } from "@/lib/utils";
 import { ThreadParticipants, participantsWithAddresses } from "@/components/mail/ThreadParticipants";
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
 import type { WindowStripParts } from "@/components/mail/thread-full-window-bar";
-import { ThreadReplyActions, ThreadZoomAndReader } from "@/components/mail/thread-strip-groups";
+import { ThreadZoomAndReader } from "@/components/mail/thread-strip-groups";
 import { ThreadAction } from "@/components/mail/ThreadAction";
 import { DayHeading, PartSeam } from "@/components/mail/ThreadStreamMarks";
 import { circleActionClass, threadActionClass, threadActionIconClass, threadActionSecondaryClass } from "@/components/mail/thread-pane-classes";
@@ -379,12 +380,16 @@ export function ThreadMessages({
     threadOutbox,
     zoom,
   } = m;
+  const visibleMessages = React.useMemo(
+    () => filterRefusedPhantomMessages(thread.messages, collectRefusedOutboxRfcIds(outbox, threadOutbox)),
+    [thread.messages, outbox, threadOutbox]
+  );
   // The outline rail, for a thread that does not fit (thread-outline.tsx).
   // It shows the whole thread: when more exists than is loaded, its list
   // comes from a light request of its own, merged with what is loaded.
   const loadedMessages = React.useMemo(
-    () => [...olderParts.flatMap((part) => part.messages), ...thread.messages],
-    [olderParts, thread.messages]
+    () => [...olderParts.flatMap((part) => part.messages), ...visibleMessages],
+    [olderParts, visibleMessages]
   );
   const moreThanLoaded =
     thread.hasOlder ||
@@ -533,7 +538,7 @@ export function ThreadMessages({
             {!thread.hasOlder ? (
               <AnswerLinkLines account={thread.account} links={answerLinks.filter((l) => l.direction === "answers")} t={t} />
             ) : null}
-            {thread.messages.map((m) => {
+            {visibleMessages.map((m) => {
               const outboxEntry = outbox[m.id];
               const outboxStatus = outboxEntry?.status;
               const actionableOutbox =
@@ -590,7 +595,7 @@ export function ThreadMessages({
             <ThreadOutboxBubbles
               threadOutbox={threadOutbox}
               outbox={outbox}
-              threadMessages={thread.messages}
+              threadMessages={visibleMessages}
               threadSubject={thread.subject}
               inPeople={inPeople}
               zoom={zoom}
@@ -704,7 +709,6 @@ export function ThreadHeader({
   dateRange,
   headerTitle,
   jumpToPart,
-  showReplyAll,
   threadOthers,
   totalMessageCount,
   thread,
@@ -720,7 +724,6 @@ export function ThreadHeader({
   dateRange: string;
   headerTitle: string;
   jumpToPart: (p: MailChatPartSummary) => void;
-  showReplyAll: boolean;
   threadOthers: { email: string; name?: string; }[];
   totalMessageCount: number;
   /** The thread, which the pane has made sure is there. */
@@ -745,7 +748,6 @@ export function ThreadHeader({
         <ThreadActionStrip
           m={m}
           lead={toolbarLead}
-          showReplyAll={showReplyAll}
           thread={thread}
           span={<ThreadSpan m={m} dateRange={dateRange} totalMessageCount={totalMessageCount} />}
           inWindow={inWindow}
@@ -1061,28 +1063,25 @@ function ThreadTitleBlock({
 }
 
 /**
- * The strip of actions above an open thread: Reply, Reply all, Forward,
- * Archive, Delete and the rest, with the ones that do not fit behind the
+ * The strip of actions above an open thread: Read, Snooze, Archive,
+ * Delete and the rest, with the ones that do not fit behind the
  * ellipsis.
  */
 function ThreadActionStrip({
   m,
   lead,
-  showReplyAll,
   thread,
   span,
   inWindow,
 }: {
   m: ThreadPaneModel;
   /**
-   * Over the whole window: Back first, no Reply or Forward (they are on
-   * each message and in the reply tray), the Reader's text size beside the
+   * Over the whole window: Back first, the Reader's text size beside the
    * "…", and the thread's place in the list at the end.
    */
   inWindow?: WindowStripParts | null;
   /** First in the row, with a rule after it: the way back to a list. */
   lead?: React.ReactNode;
-  showReplyAll: boolean;
   thread: MailThreadDetail;
   /** How many messages and when, beside the thread's files. */
   span?: React.ReactNode;
@@ -1159,19 +1158,24 @@ function ThreadActionStrip({
           <span aria-hidden className="mx-2 h-6 w-px shrink-0 bg-[var(--mail-thread-chrome-line)]" />
         </>
       ) : null}
-      {inWindow ? null : <ThreadReplyActions m={m} showReplyAll={showReplyAll} />}
-      {/* Not in the reader: nothing stands before the group there but Back,
-          and a rule after Back divides nothing (Ulrik, 2026-12-03). */}
-      {inWindow ||
-      (hidden.has("read") &&
-      hidden.has("snooze") &&
-      (!onTogglePin || hidden.has("pin"))) ? null : (
-        <span
-          aria-hidden
-          className="mx-1.5 h-5 w-px shrink-0 bg-[var(--mail-chrome-border)] group-data-[tight]/toolbar:mx-1"
+      {/* No Reply, Reply all or Forward here: they are in the reply tray
+          at the foot of the thread, and one place is enough (Ulrik,
+          2026-12-05). */}
+      {/* Snooze first, leftmost on the strip (Ulrik, 2026-12-05). Like
+          the buttons after it, it leaves on its own when the row runs out
+          of room. See `hidden`. */}
+      {hidden.has("snooze") ? null : (
+        <SnoozeMenu
+          onSnooze={onSnooze}
+          onCancelSnooze={onCancelSnooze}
+          currentUntil={snoozedUntil}
+          openSignal={snoozeMenuSignal}
+          title={`${t("actionSnooze")} (${formatShortcut(
+            shortcuts.snooze
+          )})`}
         />
       )}
-      {/* First in the group: who answers, on a thread of a mailbox the
+      {/* Next: who answers, on a thread of a mailbox the
           team reads together. The assignee's initials once there is one. */}
       {mailHasTeamRecords() ? (
         <TeamThreadControl account={thread.account} threadId={thread.threadId} newestId={thread.messages.at(-1)?.id} />
@@ -1189,18 +1193,7 @@ function ThreadActionStrip({
           onClick={onToggleUnread}
         />
       )}
-      {hidden.has("snooze") ? null : (
-        <SnoozeMenu
-          onSnooze={onSnooze}
-          onCancelSnooze={onCancelSnooze}
-          currentUntil={snoozedUntil}
-          openSignal={snoozeMenuSignal}
-          title={`${t("actionSnooze")} (${formatShortcut(
-            shortcuts.snooze
-          )})`}
-        />
-      )}
-      {/* Beside snooze, because the two are the same question asked
+      {/* Near snooze, because the two are the same question asked
           the other way round: one puts a conversation out of the way
           until later, the other keeps it in the way until it is done.
           A filled teal pin is the only thing here that says it is
@@ -1226,6 +1219,18 @@ function ThreadActionStrip({
         aria-hidden
         className="mx-1.5 h-5 w-px shrink-0 bg-[var(--mail-chrome-border)] group-data-[tight]/toolbar:mx-1"
       />
+      {/* Not in Trash: the mail is deleted, and the list rows there do
+          not offer Archive either. Restore is the way out of Trash. Before
+          the move menu (Ulrik, 2026-12-05). */}
+      {inTrash ? null : (
+        <ThreadAction
+          label={`${t("actionArchive")} (${formatShortcut(
+            shortcuts.archive
+          )})`}
+          icon={Archive}
+          onClick={onArchive}
+        />
+      )}
       {hidden.has("move") ? null : (
         <MoveToFolderMenu
           folders={folders}
@@ -1244,17 +1249,6 @@ function ThreadActionStrip({
           title={`${t("moveToFolder")} (${formatShortcut(
             shortcuts.moveToFolder
           )})`}
-        />
-      )}
-      {/* Not in Trash: the mail is deleted, and the list rows there do
-          not offer Archive either. Restore is the way out of Trash. */}
-      {inTrash ? null : (
-        <ThreadAction
-          label={`${t("actionArchive")} (${formatShortcut(
-            shortcuts.archive
-          )})`}
-          icon={Archive}
-          onClick={onArchive}
         />
       )}
       {/* Already in the bin: the useful action is getting it out again.

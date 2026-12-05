@@ -340,7 +340,7 @@ export function ThreadPane(props: ThreadPaneProps) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Over the whole window the same header, with Back in front and the
           thread's place in the list at the end (thread-full-window-bar). */}
-      <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} showReplyAll={showReplyAll} threadOthers={threadOthers} totalMessageCount={totalMessageCount} inWindow={windowStripParts(m, look, props.readerPlace, ownWindowTop)} />
+      <ThreadHeader m={m} oneMailbox={props.oneMailbox} toolbarLead={props.toolbarLead} thread={thread} chat={chat} dateRange={dateRange} headerTitle={headerTitle} jumpToPart={jumpToPart} threadOthers={threadOthers} totalMessageCount={totalMessageCount} inWindow={windowStripParts(m, look, props.readerPlace, ownWindowTop)} />
 
       {!floating && !replyFocus && find.open ? (
         <ThreadFindBar

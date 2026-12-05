@@ -1,8 +1,7 @@
 "use client";
 
 import { MailBubble, type OutboxStatus } from "@/components/mail/MailBubble";
-import type { OutboxEntry } from "@/components/mail/thread-messages";
-import { normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
+import { visibleThreadOutboxItems, type OutboxEntry } from "@/components/mail/thread-messages";
 import type { MailMessage, MailScheduledMessage } from "@/lib/mail/types";
 
 /**
@@ -28,23 +27,7 @@ export function ThreadOutboxBubbles({
   actOnThreadOutbox: (id: string, action: "retry" | "cancel") => Promise<unknown> | void;
   editThreadOutbox: (item: MailScheduledMessage) => Promise<unknown> | void;
 }) {
-  const visible = threadOutbox.filter((item) => {
-    const numId = Number(item.id);
-    const itemRfc = normalizeRfcMessageId(item.rfcMessageId);
-    for (const entry of Object.values(outbox)) {
-      if (Number.isFinite(numId) && entry.outboxId === numId) return false;
-      if (itemRfc && normalizeRfcMessageId(entry.request.rfcMessageId) === itemRfc) {
-        return false;
-      }
-    }
-    if (
-      itemRfc &&
-      threadMessages.some((msg) => normalizeRfcMessageId(msg.rfcMessageId) === itemRfc)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const visible = visibleThreadOutboxItems(threadOutbox, outbox, threadMessages);
   if (!visible.length) return null;
 
   return (

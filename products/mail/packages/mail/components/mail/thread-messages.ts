@@ -7,7 +7,7 @@ import { normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { type MailRecipient } from "@/lib/mail/contact-list-types";
 import { signalPopoutSend } from "@/lib/mail/popout";
-import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
+import type { MailMessage, MailScheduledMessage, MailThreadDetail } from "@/lib/mail/types";
 import type { DraftAttachmentSnapshot } from "@/lib/mail/local-drafts";
 import { sanitizeEmailHtml, stripQuotedHtml } from "@/lib/mail/email-html";
 import { replyHistoryEntry } from "@/lib/mail/reply-history";
@@ -197,18 +197,104 @@ export function scheduleThreadRefetchAfterSend(
 }
 
 
+/**
+ * Normalized RFC Message-IDs of outbox sends that the server permanently refused.
+ * Unconfirmed mid-flight drops and retriable sends are excluded so IMAP or Sent
+ * verification can still settle them as sent.
+ */
+export function collectRefusedOutboxRfcIds(
+  outbox: Record<string, Pick<OutboxEntry, "status"> & { request: { rfcMessageId?: string } }>,
+  threadOutbox: Pick<MailScheduledMessage, "status" | "missed" | "rfcMessageId">[]
+): Set<string> {
+  const refused = new Set<string>();
+  for (const entry of Object.values(outbox)) {
+    if (entry.status !== "failed") continue;
+    const rfc = normalizeRfcMessageId(entry.request.rfcMessageId);
+    if (rfc) refused.add(rfc);
+  }
+  for (const item of threadOutbox) {
+    if (item.status !== "failed" || item.missed) continue;
+    const rfc = normalizeRfcMessageId(item.rfcMessageId);
+    if (rfc) refused.add(rfc);
+  }
+  return refused;
+}
+
+/**
+ * Hide synced server copies whose RFC Message-ID matches a permanently refused
+ * outbox row, so a provider copy saved alongside an SMTP 5xx refusal does not
+ * replace the failed bubble with a solid Sent bubble.
+ */
+export function filterRefusedPhantomMessages(
+  messages: MailMessage[],
+  refusedRfcIds: ReadonlySet<string>
+): MailMessage[] {
+  if (!refusedRfcIds.size) return messages;
+  return messages.filter((m) => {
+    if (isPendingLocalMessage(m.id)) return true;
+    const rfc = normalizeRfcMessageId(m.rfcMessageId);
+    return !rfc || !refusedRfcIds.has(rfc);
+  });
+}
+
+/**
+ * Persistent outbox rows to render in the thread pane.
+ *
+ * A row is hidden when an active in-memory bubble in `threadMessages` already
+ * represents it, or (for non-refused rows) when a synced server copy with the
+ * same RFC Message-ID is present. Permanently refused (`failed`) rows never
+ * yield to a synced server copy with the same RFC Message-ID.
+ */
+export function visibleThreadOutboxItems(
+  threadOutbox: MailScheduledMessage[],
+  outbox: Record<string, OutboxEntry>,
+  threadMessages: MailMessage[]
+): MailScheduledMessage[] {
+  const renderedIds = new Set(threadMessages.map((m) => m.id));
+  return threadOutbox.filter((item) => {
+    const numId = Number(item.id);
+    const itemRfc = normalizeRfcMessageId(item.rfcMessageId);
+    for (const [localId, entry] of Object.entries(outbox)) {
+      if (!renderedIds.has(localId)) continue;
+      if (Number.isFinite(numId) && entry.outboxId === numId) return false;
+      if (itemRfc && normalizeRfcMessageId(entry.request.rfcMessageId) === itemRfc) {
+        return false;
+      }
+    }
+    const isRefused = item.status === "failed" && !item.missed;
+    if (
+      !isRefused &&
+      itemRfc &&
+      threadMessages.some(
+        (msg) =>
+          !isPendingLocalMessage(msg.id) &&
+          normalizeRfcMessageId(msg.rfcMessageId) === itemRfc
+      )
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
 /** Merge a newest-page fetch into a thread that may already have older pages. */
 export function mergeNewestThreadPage(
   current: MailThreadDetail,
-  newest: MailThreadDetail
+  newest: MailThreadDetail,
+  options?: { refusedRfcIds?: ReadonlySet<string> }
 ): MailThreadDetail {
-  const pageIds = new Set(newest.messages.map((m) => m.id));
-  const pageOldestAt = Date.parse(newest.messages[0]?.sentAt ?? "");
+  const newestMessages = options?.refusedRfcIds?.size
+    ? filterRefusedPhantomMessages(newest.messages, options.refusedRfcIds)
+    : newest.messages;
+  const pageIds = new Set(newestMessages.map((m) => m.id));
+  const pageOldestAt = Date.parse(newestMessages[0]?.sentAt ?? "");
   const older = current.messages.filter((m) => {
     if (pageIds.has(m.id)) return false;
     // Keep optimistic local-* bubbles until the provider returns a match.
     if (isPendingLocalMessage(m.id)) {
-      return !optimisticCoveredBy(m, newest.messages);
+      const localRfc = normalizeRfcMessageId(m.rfcMessageId);
+      if (localRfc && options?.refusedRfcIds?.has(localRfc)) return true;
+      return !optimisticCoveredBy(m, newestMessages);
     }
     const at = Date.parse(m.sentAt ?? "");
     return Number.isFinite(pageOldestAt) && Number.isFinite(at)
@@ -220,7 +306,7 @@ export function mergeNewestThreadPage(
   const olderHistory = older.filter((m) => !isPendingLocalMessage(m.id));
   return {
     ...newest,
-    messages: [...olderHistory, ...newest.messages, ...pendingLocal],
+    messages: [...olderHistory, ...newestMessages, ...pendingLocal],
     hasOlder: olderHistory.length ? current.hasOlder : newest.hasOlder,
   };
 }
