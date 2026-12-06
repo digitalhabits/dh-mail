@@ -1,6 +1,6 @@
 ## What is new
 
-**Fixes and polish in 0.13.3**
+**Auto-reply and fixes in 0.14.0**
 - The out-of-office auto-reply now has Cancel and Save buttons. Your changes go to the mailbox only when you click Save. If you close the dialog with changes that are not saved, Mail asks if you want to discard them.
 - On the All tab of the auto-reply, "Use for" shows a chip for each mailbox. Untick a mailbox to leave it out, for example to set the auto-reply on your work mailboxes only. Mail keeps your choice for next time.
 - In Settings > Accounts, "Name on your mail" now shows for each Gmail mailbox, also for a mailbox that the schedule hides. Its link opens Gmail's settings for that mailbox.
