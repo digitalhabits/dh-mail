@@ -262,8 +262,10 @@ export function ComposeView(props: ComposeViewProps) {
         {/* Hidden (not unmounted) during preview so the draft is kept. */}
         <div
           className={cn(
-            showPreview ? "hidden" : undefined,
-            floating && "flex min-h-0 flex-1 flex-col"
+            floating && "flex min-h-0 flex-1 flex-col",
+            // Last: cn() keeps the last display class, so "hidden" must
+            // come after "flex" or the floating card stays on show.
+            showPreview && "hidden"
           )}
         >
           <div

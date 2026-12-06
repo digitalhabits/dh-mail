@@ -361,9 +361,11 @@ export function ThreadComposerBand({
           <div
             ref={composerColumnRef}
             className={cn(
-              showPreview ? "hidden" : undefined,
               "mail-composer-column flex min-h-0 flex-1 flex-col",
-              !bandFills && "overflow-y-auto"
+              !bandFills && "overflow-y-auto",
+              // Last: cn() keeps the last display class, so "hidden" before
+              // "flex" was dropped and the card showed above the preview.
+              showPreview && "hidden"
             )}
           >
           <ComposerHead m={m} chatStyle={chatStyle} />

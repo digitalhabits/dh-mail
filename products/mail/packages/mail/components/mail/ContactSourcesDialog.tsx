@@ -49,6 +49,8 @@ type SourceStatus = {
   syncedAt: string | null;
   lastError: string | null;
   enabled: boolean;
+  /** A Gmail on an app password: its Google contacts are not read. */
+  appPassword?: boolean;
   /** Wanted, but the operating system has not allowed it yet. */
   needsAccess?: "ask" | "settings" | null;
 };
@@ -391,17 +393,27 @@ function sourceStatus(
   readingNow: boolean
 ): { text: string; tone: "muted" | "warn" } | null {
   if (readingNow) return { text: t("syncingSource"), tone: "muted" };
+  if (source.appPassword) return { text: t("statusNotRead"), tone: "muted" };
   if (needsReconnect) return { text: t("reconnect").toLowerCase(), tone: "warn" };
   if (source.needsAccess) return { text: t("needsPermission"), tone: "warn" };
   if (source.kind === "history") return null;
-  if (source.syncedAt == null) return { text: t("statusNotSynced"), tone: "muted" };
-  if (source.count === 0) return { text: t("statusEmpty"), tone: "muted" };
+  // The team records are read live, each time, so they never get a sync
+  // time. Only a copied book can be "not synced yet"; this one said so
+  // for ever.
+  if (source.syncedAt == null && source.kind !== TEAM_RECORDS_SOURCE) {
+    return { text: t("statusNotSynced"), tone: "muted" };
+  }
+  // A book whose last read failed keeps the count from the read before.
+  // In grey, that looked like all was well; the reason is behind the
+  // chevron.
+  const tone = source.lastError ? "warn" : "muted";
+  if (source.count === 0) return { text: t("statusEmpty"), tone };
   return {
     text:
       source.count === 1
         ? t("contactsCountOne")
         : t("contactsCountMany", { count: formatCount(source.count) }),
-    tone: "muted",
+    tone,
   };
 }
 
@@ -481,6 +493,8 @@ function ContactSourcesList({
                 ? t("macContactsWaiting")
                 : t("macContactsAsk")
               : t("macContactsBlocked");
+        } else if (source.appPassword) {
+          explanation = t("contactsAppPassword");
         } else if (source.syncedAt == null) {
           explanation = sentence(t("contactsNotSyncedYet"));
         } else if (source.count === 0) {

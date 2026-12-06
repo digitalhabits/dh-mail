@@ -808,6 +808,12 @@ async function autoReplyLineAndManage() {
   pass("a click on the pill opens the auto-reply dialog");
 
   toggle.click();
+  await sleep(300);
+  // Nothing is written until Save.
+  assert.equal(server.posts.filter((x) => x.path === "/api/mail/autoreply").length, 0, "nothing saved before Save");
+  const saveButton = [...document.querySelectorAll("[role=dialog] button")].find((x) => (x.textContent || "").trim() === "Save");
+  assert(saveButton, "the dialog has a Save button");
+  saveButton.click();
   await sleep(900);
   const saved = server.posts.filter((x) => x.path === "/api/mail/autoreply");
   assert.equal(saved.length, 1, "the dialog saved once");

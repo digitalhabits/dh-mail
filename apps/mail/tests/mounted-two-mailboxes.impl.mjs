@@ -102,7 +102,15 @@ async function main() {
     pass("with two mailboxes, each is asked on its own, and the rows of both are listed");
 
     // The tabs' menu: hiding and pausing in one (account-hours-menu.tsx).
-    const buttonWith = (re) => [...document.querySelectorAll("button")].find((b) => re.test((b.textContent || "").trim()));
+    // What a button shows: a mailbox tab also holds its whole address for a
+    // screen reader, which the eye does not see.
+    const shown = (b) =>
+      [...b.childNodes]
+        .filter((n) => !(n.nodeType === 1 && n.classList.contains("sr-only")))
+        .map((n) => n.textContent || "")
+        .join("")
+        .trim();
+    const buttonWith = (re) => [...document.querySelectorAll("button")].find((b) => re.test(shown(b)));
     const stored = (key) => JSON.parse(window.localStorage.getItem(key) ?? "null");
     const menuItem = (re) => [...document.querySelectorAll('[role="menuitem"]')].find((b) => re.test((b.textContent || "").trim()));
     clickEl(buttonWith(/^All$/));

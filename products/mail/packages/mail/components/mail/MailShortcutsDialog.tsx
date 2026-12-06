@@ -177,6 +177,7 @@ export function MailShortcutsPanel() {
                   DEFAULT_MAIL_SHORTCUTS[action]
                 );
                 const Icon = SHORTCUT_ICONS[action];
+                const actionName = t(MAIL_SHORTCUT_LABELS[action]);
                 return (
                   <SettingsRow
                     key={action}
@@ -188,7 +189,7 @@ export function MailShortcutsPanel() {
                             aria-hidden
                           />
                         ) : null}
-                        {t(MAIL_SHORTCUT_LABELS[action])}
+                        {actionName}
                       </span>
                     }
                     control={
@@ -198,12 +199,17 @@ export function MailShortcutsPanel() {
                             type="button"
                             className="text-xs text-stone-500 underline underline-offset-2 hover:text-stone-800"
                             onClick={() => setMailShortcut(action, null)}
+                            aria-label={`${t("reset")}: ${actionName}`}
                           >
                             {t("reset")}
                           </button>
                         ) : null}
                         <button
                           type="button"
+                          // The keys alone ("⌘R") do not say what they do.
+                          aria-label={`${actionName}: ${
+                            capturing === action ? t("pressKeys") : formatShortcut(shortcut)
+                          }`}
                           onClick={() => {
                             setRefused(null);
                             setCapturing(action);

@@ -1,5 +1,15 @@
 ## What is new
 
+**Fixes and polish in 0.13.3**
+- The out-of-office auto-reply now has Cancel and Save buttons. Your changes go to the mailbox only when you click Save. If you close the dialog with changes that are not saved, Mail asks if you want to discard them.
+- On the All tab of the auto-reply, "Use for" shows a chip for each mailbox. Untick a mailbox to leave it out, for example to set the auto-reply on your work mailboxes only. Mail keeps your choice for next time.
+- In Settings > Accounts, "Name on your mail" now shows for each Gmail mailbox, also for a mailbox that the schedule hides. Its link opens Gmail's settings for that mailbox.
+- A greyed Auto-reply or Connect button again tells you why when you hold the pointer on it.
+- The list of contact sources says when a source is not read, and why. A Gmail mailbox that is connected with an app password says that Google gives its contacts only to a Google sign-in.
+- Esc in a menu of the composer closes only the menu. It no longer closes the message.
+- When you close the reply box at the end of a conversation, the last message stays in view.
+- Screen readers now hear the full address of each mailbox tab, which filter tab is on, which rows are unread, and the name of each button in more places.
+
 **Fixes and polish in 0.13.2**
 - The toolbar above a conversation no longer has Reply, Reply all and Forward. Use the buttons at the bottom of the conversation.
 - Snooze is now the first button in the toolbar, and Archive is before the button that moves a conversation to a folder.

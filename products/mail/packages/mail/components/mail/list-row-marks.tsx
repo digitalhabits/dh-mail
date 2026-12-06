@@ -9,6 +9,7 @@
  * the bar meant new mail (Mikkel, 2026-10-21).
  */
 
+import { useMailT } from "@/lib/mail/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -72,6 +73,15 @@ export const FACE_DOT_TOP = 24;
 export const WIDE_FACE_DOT_TOP = 22;
 
 /**
+ * The dot is drawn for the eye only. The word is for a screen reader,
+ * which otherwise read an unread row the same as a read one.
+ */
+function UnreadWord() {
+  const t = useMailT();
+  return <span className="sr-only">{t("unread")}</span>;
+}
+
+/**
  * The unread dot, in the gutter. `top` puts it level with the face of a
  * row whose contents start at the top; without it the dot is centred, for
  * a compact row, where the face is centred too.
@@ -79,6 +89,8 @@ export const WIDE_FACE_DOT_TOP = 22;
 export function UnreadGutterDot({ unread, top }: { unread: boolean | undefined; top?: number }) {
   if (!unread) return null;
   return (
+    <>
+    <UnreadWord />
     <span
       aria-hidden
       className={cn(
@@ -89,6 +101,7 @@ export function UnreadGutterDot({ unread, top }: { unread: boolean | undefined; 
       )}
       style={top == null ? undefined : { top }}
     />
+    </>
   );
 }
 
@@ -111,7 +124,8 @@ export function RowUnreadDot({
   compact: boolean;
   wide: boolean | undefined;
 }) {
-  if (dotOnFace(narrow, inCard)) return null;
+  // The dot is on the face here, but the word still goes in the row.
+  if (dotOnFace(narrow, inCard)) return unread ? <UnreadWord /> : null;
   const top = compact ? undefined : wide ? WIDE_FACE_DOT_TOP : FACE_DOT_TOP;
   return <UnreadGutterDot unread={unread} top={top} />;
 }

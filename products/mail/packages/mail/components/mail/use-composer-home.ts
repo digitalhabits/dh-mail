@@ -366,7 +366,9 @@ export function useComposerHome(input: {
         discardComposer();
         return;
       }
-      if (event.key !== "Escape") return;
+      // A menu or popover in the composer (Text style, Send options) took
+      // this Escape to close itself: it is not for the message.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       if (confirmDiscard) {
         event.preventDefault();
         setConfirmDiscard(false);

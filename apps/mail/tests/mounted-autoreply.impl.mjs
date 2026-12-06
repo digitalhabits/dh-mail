@@ -65,6 +65,11 @@ const toggle = () =>
   [...document.querySelectorAll("[role=switch],input[type=checkbox]")][0];
 const tabFor = (re) =>
   [...document.querySelectorAll("button")].find((b) => re.test(b.title || ""));
+const buttonNamed = (name) =>
+  [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === name);
+const escape = () =>
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+let closed = 0;
 
 async function main() {
   try {
@@ -73,7 +78,7 @@ async function main() {
     root.render(
       React.createElement(AutoReplyDialog, {
         open: true,
-        onClose: () => {},
+        onClose: () => closed++,
         onSaved: () => {},
       })
     );
@@ -81,73 +86,133 @@ async function main() {
 
     // With two mailboxes the dialog opens on All, as the list does, and
     // says that the two replies differ now.
-    const allTab = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "All");
+    const allTab = buttonNamed("All");
     assert(allTab && allTab.getAttribute("aria-pressed") === "true", "the dialog opens on All");
     assert(/different replies/.test(document.body.textContent || ""), "the note says the replies differ");
     assert(/Auto-reply on all accounts/.test(document.body.textContent || ""));
+    assert(!/save by themselves/.test(document.body.textContent || ""), "no autosave line");
+    assert(buttonNamed("Save").disabled, "Save waits for a change");
     pass("with several mailboxes, the dialog opens on All, and says the replies differ");
 
     tabFor(new RegExp(WRITTEN.account)).click();
     await sleep(300);
     toggle().click();
     await sleep(800);
+    assert.equal(posts.length, 0, "a change waits for Save");
+    assert(!buttonNamed("Save").disabled, "and Save is ready");
+    buttonNamed("Save").click();
+    await sleep(300);
     assert.equal(posts.length, 1);
     assert.equal(posts[0].enabled, true);
     assert.equal(posts[0].account, WRITTEN.account);
-    assert(/Saved|Gemt/.test(document.body.textContent || ""));
-    pass("the switch saves itself, and the footer says so");
+    assert.equal(closed, 1, "Save closes the dialog");
+    pass("a change waits for Save, and Save writes it and closes");
 
-    toggle().click();
-    await sleep(800);
-    assert.equal(posts.length, 2);
-    assert.equal(posts[1].enabled, false);
-    pass("and saves the way back off");
-
-    // The same switch again, twice within the pause: lands where it began,
-    // which is where the provider already stands — nothing to post.
+    // Back where it started: nothing to save.
     toggle().click();
     await sleep(50);
     toggle().click();
-    await sleep(800);
-    assert.equal(posts.length, 2);
-    pass("a change that changes nothing posts nothing");
+    await sleep(100);
+    assert(buttonNamed("Save").disabled, "a change that changes nothing leaves Save off");
+    escape();
+    await sleep(100);
+    assert.equal(closed, 2, "and Escape leaves without a question");
+    pass("with nothing changed, Save is off and Escape just closes");
 
-    // A slow server: a change made while a save is on its way waits for it
-    // (KU refused two saves at once), and then the latest state goes.
-    postDelay = 1000;
+    // A change not saved: leaving asks first.
     toggle().click();
-    await sleep(500);
+    await sleep(100);
+    escape();
+    await sleep(100);
+    assert(/Discard your changes\?/.test(document.body.textContent || ""), "leaving asks");
+    assert.equal(closed, 2, "and does not close yet");
+    buttonNamed("Keep editing").click();
+    await sleep(100);
+    assert(!/Discard your changes\?/.test(document.body.textContent || ""));
+    assert.equal(closed, 2);
+    [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Close").click();
+    await sleep(100);
+    assert(/Discard your changes\?/.test(document.body.textContent || ""), "the cross asks too");
+    escape();
+    await sleep(100);
+    assert(!/Discard your changes\?/.test(document.body.textContent || ""), "Escape answers the question, not the dialog");
+    assert.equal(closed, 2);
+    buttonNamed("Cancel").click();
+    await sleep(100);
+    buttonNamed("Discard changes").click();
+    await sleep(100);
+    assert.equal(closed, 3, "Discard closes");
+    assert.equal(posts.length, 1, "and saves nothing");
+    pass("leaving with a change not saved asks: keep editing, or discard");
+
+    // The change is still in the form (the parent never closed it): undo it.
     toggle().click();
-    await sleep(2800);
-    postDelay = 0;
-    assert.equal(mostInFlight, 1, "never two saves at once");
-    assert.equal(posts.length, 4);
-    assert.equal(posts[3].enabled, false, "the latest state is saved last");
-    pass("one save at a time, and the last change is the one that stands");
+    await sleep(100);
+    assert(buttonNamed("Save").disabled);
 
     tabFor(new RegExp(BLANK.account)).click();
     await sleep(300);
     toggle().click();
-    await sleep(800);
-    assert.equal(posts.length, 4, "no post for an empty responder");
-    assert(
-      /write|skriv/i.test(document.body.textContent || ""),
-      "the wait is named"
-    );
-    pass("switched on with nothing written, it waits and says why");
+    await sleep(100);
+    buttonNamed("Save").click();
+    await sleep(300);
+    assert.equal(posts.length, 1, "no post for an empty responder");
+    assert(/write|skriv/i.test(document.body.textContent || ""), "the wait is named");
+    assert.equal(closed, 3, "and the dialog stays open");
+    pass("switched on with nothing written, Save says why and saves nothing");
+    toggle().click();
+    await sleep(100);
 
     // All: one change sets the same whole reply on both mailboxes.
-    [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "All").click();
+    buttonNamed("All").click();
     await sleep(300);
     const before = posts.length;
     const contactsBox = [...document.querySelectorAll("input[type=checkbox]")].find((i) => /Contacts/.test(i.parentElement?.textContent || ""));
     contactsBox.click();
-    await sleep(900);
+    await sleep(100);
+    buttonNamed("Save").click();
+    await sleep(400);
     const fresh = posts.slice(before);
     assert.deepEqual(fresh.map((p) => p.account).sort(), [BLANK.account, WRITTEN.account].sort(), JSON.stringify(fresh));
     assert(fresh.every((p) => p.bodyHtml === fresh[0].bodyHtml && p.restrictToContacts === true), "the same reply on both");
     assert(!/different replies/.test(document.body.textContent || ""), "and the note is gone");
     pass("a change on All sets the same reply on every mailbox, and the note goes");
+
+    // Use for: the All tab can set some mailboxes and leave others out.
+    const useFor = (account) =>
+      [...document.querySelectorAll("button[aria-pressed]")].find((b) => b.getAttribute("aria-label") === account);
+    assert.equal(useFor(WRITTEN.account)?.getAttribute("aria-pressed"), "true", "every mailbox starts ticked");
+    assert.equal(useFor(BLANK.account)?.getAttribute("aria-pressed"), "true");
+    useFor(BLANK.account).click();
+    await sleep(100);
+    assert.equal(useFor(BLANK.account).getAttribute("aria-pressed"), "false");
+    assert(new RegExp(`Auto-reply on ${WRITTEN.account}`).test(document.body.textContent || ""), "the switch names the one mailbox");
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("redd-plan-mail-autoreply-left-out")), [BLANK.account], "the choice is kept");
+    useFor(WRITTEN.account).click();
+    await sleep(100);
+    assert.equal(useFor(WRITTEN.account).getAttribute("aria-pressed"), "true", "the last mailbox stays ticked");
+    const leftOutBefore = posts.length;
+    [...document.querySelectorAll("input[type=checkbox]")].find((i) => /Contacts/.test(i.parentElement?.textContent || "")).click();
+    await sleep(100);
+    assert(/Saves to ulla/.test(document.body.textContent || ""), "the footer says where Save writes");
+    buttonNamed("Save").click();
+    await sleep(400);
+    const onlyOne = posts.slice(leftOutBefore);
+    assert.deepEqual(onlyOne.map((p) => p.account), [WRITTEN.account], JSON.stringify(onlyOne));
+    assert.equal(onlyOne[0].restrictToContacts, false);
+    assert.equal(saved.get(BLANK.account).restrictToContacts, true, "the mailbox left out keeps its reply");
+    pass("Use for on the All tab: an unticked mailbox is left out of Save, and the choice is kept");
+
+    // Ticked again, it takes the All reply: a change for Save.
+    useFor(BLANK.account).click();
+    await sleep(100);
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("redd-plan-mail-autoreply-left-out")), []);
+    assert(!buttonNamed("Save").disabled, "a mailbox ticked again takes the All reply");
+    buttonNamed("Save").click();
+    await sleep(400);
+    assert.equal(posts.at(-1).account, BLANK.account);
+    assert.equal(posts.at(-1).restrictToContacts, false);
+    pass("a mailbox ticked again takes the All reply on Save");
 
     // Changed somewhere else while the dialog is open: the tab shows the new
     // reply at once, and the dialog does not post it back.
@@ -172,7 +237,7 @@ async function main() {
     root.render(
       React.createElement(AutoReplyDialog, {
         open: true,
-        onClose: () => {},
+        onClose: () => closed++,
         onBack: () => wentBack++,
         onSaved: () => {},
       })
@@ -180,6 +245,7 @@ async function main() {
     await sleep(200);
     assert(/Settings/.test(backButton()?.textContent || ""), "the way back says Settings");
     backButton().click();
+    await sleep(50);
     assert.equal(wentBack, 1, "and goes back");
     pass("opened from Settings, the dialog goes back to Settings");
 

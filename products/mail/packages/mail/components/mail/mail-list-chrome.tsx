@@ -460,6 +460,13 @@ export const FilterChips = React.memo(function FilterChips() {
               <button
                 type="button"
                 data-list-tab="all"
+                aria-pressed={tab === "all"}
+                // Without it the name and the count run together ("All2").
+                aria-label={
+                  searchHits
+                    ? `${t("tabAll")}, ${t("listTabHits", { count: searchHits.length })}`
+                    : undefined
+                }
                 onClick={() => setTab("all")}
                 className={viewTabClass(tab === "all")}
               >

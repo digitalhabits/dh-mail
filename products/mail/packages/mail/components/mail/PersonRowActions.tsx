@@ -78,7 +78,7 @@ export function PersonRowActions({
           title={count === 1 ? say("actionDelete") : say("deleteAllCount", { count })}
           aria-label={
             count === 1
-              ? say("actionDelete")
+              ? say("deleteConversationWith", { name: row.name })
               : say("deleteAllWith", { count, name: row.name })
           }
           className={plain}
@@ -110,7 +110,13 @@ export function PersonRowActions({
         <button
           type="button"
           title={count === 1 ? say("snooze") : say("snoozeAllCount", { count })}
-          aria-label={count === 1 ? say("snooze") : say("snoozeAllCount", { count })}
+          // Named for the person, as Archive and Read are: a list of
+          // rows that each say only "Snooze" does not say whose.
+          aria-label={
+            count === 1
+              ? say("snoozeConversationWith", { name: row.name })
+              : say("snoozeAllWith", { count, name: row.name })
+          }
           className={plain}
           onClick={(e) => {
             const box = e.currentTarget.getBoundingClientRect();

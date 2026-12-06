@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, Mail } from "lucide-react";
+import { Check, Loader2, Mail } from "lucide-react";
 import { toast } from "@/lib/mail/toast";
 
 import {
@@ -10,11 +10,14 @@ import {
   SettingsHeading,
   SettingsRow,
   SettingsToggle,
+  settingsPrimaryButton,
+  settingsSecondaryButton,
 } from "@/components/mail/settings-ui";
 import { AccountMark } from "@/components/mail/AccountMark";
 import { AutoReplyAssist } from "@/components/mail/team-layer";
 import { ComposerToolbar } from "@/components/mail/ComposerToolbar";
 import { DateField } from "@/components/ui/calendar";
+import { formatDateKey } from "@/components/ui/calendar-dates";
 import { accountChipLabels } from "@/lib/mail/account-labels";
 import { useAccountMarks } from "@/lib/mail/account-mark";
 import { readAccountOrder, sortAccountsByOrder } from "@/lib/mail/account-order";
@@ -29,6 +32,7 @@ import { mailHasTeamAssist } from "@/lib/mail/product-flavor";
 import { mailApiFetch } from "@/lib/mail/api";
 import { onAutoReplyChanged } from "@/lib/mail/autoreply-changed";
 import type { MailProvider } from "@/lib/mail/types";
+import { AUTO_REPLY_LEFT_OUT_KEY } from "@/lib/mail/storage-keys";
 
 
 /** Mirror of the server's MailAutoReply (lib/mail/inbox.ts). */
@@ -53,6 +57,27 @@ export type AutoReplyDto = {
  * the same reply on each; a mailbox's own tab can still override it.
  */
 const ALL = "__all__";
+
+/** The mailboxes the All tab leaves out, as the reader last chose. */
+function readLeftOut(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(AUTO_REPLY_LEFT_OUT_KEY) ?? "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((e): e is string => typeof e === "string").map((e) => e.toLowerCase())
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLeftOut(leftOut: string[]): void {
+  try {
+    localStorage.setItem(AUTO_REPLY_LEFT_OUT_KEY, JSON.stringify(leftOut));
+  } catch {
+    /* private mode */
+  }
+}
 
 /** Whether two mailboxes' replies say and do the same thing. */
 function sameReply(a: FormState, b: FormState, withSubject: boolean): boolean {
@@ -126,6 +151,11 @@ function toFormState(a: AutoReplyDto): FormState {
   };
 }
 
+/** Whether a form says exactly what the mailbox holds. */
+function sameForm(a: FormState, b: FormState): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /**
  * The same small capitals every other settings surface uses.
  *
@@ -156,37 +186,36 @@ export function AutoReplyDialog({
   onBack,
   onSaved,
 }: AutoReplyDialogProps) {
-  const { active, editable, editorHandle, flushPendingSaves, forms, items, loadError, loadStamp, marks, repliesDiffer, saveStatus, setActive, setLoadStamp, showAll, t, tabLabels, tabs, updateForm } = useAutoReplyDialogState({ initialAccount, onSaved, open });
+  const { active, chosen, dirty, editable, editorHandle, forms, items, loadError, loadStamp, marks, repliesDiffer, saveAll, saveStatus, setActive, setLoadStamp, showAll, t, tabLabels, tabs, toggleUseFor, updateForm } = useAutoReplyDialogState({ initialAccount, onSaved, open });
+  /*
+    Leaving with changes not saved asks first. Escape, the cross, the
+    backdrop, Back and Cancel all come here.
+  */
+  const [confirmLeave, setConfirmLeave] = React.useState<null | (() => void)>(null);
+  React.useEffect(() => {
+    if (!open) setConfirmLeave(null);
+  }, [open]);
 
   if (!open) return null;
 
   const activeItem = items?.find((a) => a.account === active) ?? null;
   const form = active ? forms[active] : undefined;
   const onAll = active === ALL;
-  /** Where the writing stands: on All, the worst of every mailbox's. */
-  const statusOf = (account: string) => {
-    if (account !== ALL) return saveStatus[account] ?? "idle";
-    const all = editable.map((a) => saveStatus[a.account] ?? "idle");
-    for (const s of ["error", "held", "saving", "pending"] as const) if (all.includes(s)) return s;
-    return all.every((s) => s === "saved") ? "saved" : "idle";
+  const leave = (go: () => void) => {
+    // The question is open: its own Escape answers it, not this one.
+    if (confirmLeave) return;
+    if (dirty.length > 0 && saveStatus !== "saving") setConfirmLeave(() => go);
+    else go();
   };
+  const showFooter = active && (onAll || (activeItem && !activeItem.needsReconnect && !activeItem.unavailable));
 
   return (
+    <>
     <SettingsDialog
       title={t("autoReplyTitle")}
       width="w-[640px]"
-      onClose={() => {
-        flushPendingSaves();
-        onClose();
-      }}
-      onBack={
-        onBack
-          ? () => {
-              flushPendingSaves();
-              onBack();
-            }
-          : undefined
-      }
+      onClose={() => leave(onClose)}
+      onBack={onBack ? () => leave(onBack) : undefined}
       nav={
         tabs.length > 1 ? (
           /*
@@ -258,50 +287,77 @@ export function AutoReplyDialog({
         ) : null
       }
       footer={
-        active && (onAll || (activeItem && !activeItem.needsReconnect)) ? (
-          /*
-            Where the writing stands, instead of buttons. There is nothing
-            to press: changes go to the mailbox on their own, and this line
-            says so — or says what a switched-on responder with no message
-            is waiting for.
-          */
-          (() => {
-            const status = statusOf(active);
-            if (status === "held") {
-              return (
-                <span className="text-xs text-amber-600">
-                  {t("writeAutoReplyFirst")}
-                </span>
-              );
-            }
-            if (status === "pending" || status === "saving") {
-              return (
-                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  {t("autoReplySaving")}
-                </span>
-              );
-            }
-            if (status === "error") {
-              return (
-                <span className="text-xs text-red-600">
-                  {t("couldNotSaveAutoReply")}
-                </span>
-              );
-            }
-            return (
-              <span className="text-xs text-muted-foreground">
-                {status === "saved"
-                  ? t("autoReplySaved")
-                  : t("autoReplyAutosaves")}
+        showFooter ? (
+          <>
+            {saveStatus === "held" ? (
+              <span className="mr-auto text-xs text-amber-600">{t("writeAutoReplyFirst")}</span>
+            ) : saveStatus === "error" ? (
+              <span className="mr-auto text-xs text-red-600">{t("couldNotSaveAutoReply")}</span>
+            ) : onAll && chosen.length < editable.length ? (
+              <span className="mr-auto text-xs text-muted-foreground">
+                {t("autoReplySavesTo", {
+                  names: chosen.map((a) => tabLabels.get(a.account)?.primary ?? a.account).join(", "),
+                })}
               </span>
-            );
-          })()
+            ) : null}
+            <button type="button" className={settingsSecondaryButton} onClick={() => leave(onClose)}>
+              {t("cancel")}
+            </button>
+            <button
+              type="button"
+              className={settingsPrimaryButton}
+              disabled={dirty.length === 0 || saveStatus === "saving"}
+              onClick={() =>
+                void saveAll().then((ok) => {
+                  if (ok) onClose();
+                })
+              }
+            >
+              {saveStatus === "saving" ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t("saving")}
+                </span>
+              ) : (
+                t("save")
+              )}
+            </button>
+          </>
         ) : null
       }
     >
-        <AutoReplyBody active={active} activeItem={activeItem} editable={editable} editorHandle={editorHandle} form={form} forms={forms} items={items} loadError={loadError} loadStamp={loadStamp} onAll={onAll} repliesDiffer={repliesDiffer} setLoadStamp={setLoadStamp} t={t} updateForm={updateForm} />
+        <AutoReplyBody active={active} activeItem={activeItem} chosen={chosen} editable={editable} marks={marks} tabLabels={tabLabels} toggleUseFor={toggleUseFor} editorHandle={editorHandle} form={form} forms={forms} items={items} loadError={loadError} loadStamp={loadStamp} onAll={onAll} repliesDiffer={repliesDiffer} setLoadStamp={setLoadStamp} t={t} updateForm={updateForm} />
     </SettingsDialog>
+    {confirmLeave ? (
+      <SettingsDialog
+        title={t("autoReplyDiscardAsk")}
+        width="w-[400px]"
+        bare
+        onClose={() => setConfirmLeave(null)}
+        footer={
+          <>
+            <button type="button" className={settingsSecondaryButton} onClick={() => setConfirmLeave(null)}>
+              {t("keepEditing")}
+            </button>
+            <button
+              type="button"
+              autoFocus
+              className="rounded-control bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+              onClick={() => {
+                const go = confirmLeave;
+                setConfirmLeave(null);
+                go();
+              }}
+            >
+              {t("discardChanges")}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-stone-600">{t("autoReplyDiscardBody")}</p>
+      </SettingsDialog>
+    ) : null}
+    </>
   );
 }
 
@@ -309,7 +365,11 @@ export function AutoReplyDialog({
 function AutoReplyBody({
   active,
   activeItem,
+  chosen,
   editable,
+  marks,
+  tabLabels,
+  toggleUseFor,
   editorHandle,
   form,
   forms,
@@ -324,7 +384,11 @@ function AutoReplyBody({
 }: {
   active: ReturnType<typeof useAutoReplyDialogState>["active"];
   activeItem: AutoReplyDto | null;
+  chosen: ReturnType<typeof useAutoReplyDialogState>["chosen"];
   editable: ReturnType<typeof useAutoReplyDialogState>["editable"];
+  marks: ReturnType<typeof useAutoReplyDialogState>["marks"];
+  tabLabels: ReturnType<typeof useAutoReplyDialogState>["tabLabels"];
+  toggleUseFor: ReturnType<typeof useAutoReplyDialogState>["toggleUseFor"];
   editorHandle: ReturnType<typeof useAutoReplyDialogState>["editorHandle"];
   form: FormState | undefined;
   forms: ReturnType<typeof useAutoReplyDialogState>["forms"];
@@ -361,14 +425,69 @@ function AutoReplyBody({
               </div>
             ) : form && active ? (
               <div className="space-y-4">
+                {onAll ? (
+                  /*
+                    Which mailboxes the All tab sets. Work only, say: untick
+                    the rest. The choice is kept, so it stays set for the
+                    next time away. Each mailbox's own tab still sets that
+                    mailbox alone.
+                  */
+                  <div className="space-y-2">
+                    <SectionLabel>{t("autoReplyUseFor")}</SectionLabel>
+                    <div className="flex flex-wrap gap-1.5" title={t("autoReplyUseForHint")}>
+                      {editable.map((a) => {
+                        const on = chosen.some((c) => c.account === a.account);
+                        const last = on && chosen.length === 1;
+                        const label = tabLabels.get(a.account);
+                        return (
+                          <button
+                            key={a.account}
+                            type="button"
+                            aria-pressed={on}
+                            aria-label={a.account}
+                            title={last ? t("autoReplyKeepOne") : a.account}
+                            onClick={() => toggleUseFor(a.account)}
+                            className={cn(
+                              "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] transition-colors",
+                              on
+                                ? "border-teal-700/30 bg-teal-50 text-teal-900"
+                                : "border-stone-200 text-stone-500 hover:border-stone-300 hover:text-stone-800",
+                              last && "cursor-default"
+                            )}
+                          >
+                            {on ? (
+                              <Check className="h-3.5 w-3.5" aria-hidden />
+                            ) : (
+                              <AccountMark mark={marks[a.account.trim().toLowerCase()]} provider={a.provider} />
+                            )}
+                            <span className="max-w-[10rem] truncate" aria-hidden>
+                              {label?.primary ?? a.account}
+                            </span>
+                            {label?.suffix ? (
+                              <span className="text-stone-400" aria-hidden>· {label.suffix}</span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 {onAll && repliesDiffer ? (
                   <p className="rounded-control bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-                    {t("autoRepliesDiffer", { count: editable.length })}
+                    {t("autoRepliesDiffer", { count: chosen.length })}
                   </p>
                 ) : null}
                 <SettingsGroup>
                   <SettingsRow
-                    label={onAll ? t("autoReplyAllAccounts") : t("autoReply")}
+                    label={
+                      !onAll
+                        ? t("autoReply")
+                        : chosen.length === editable.length
+                          ? t("autoReplyAllAccounts")
+                          : chosen.length === 1
+                            ? t("autoReplyOneAccount", { name: chosen[0].account })
+                            : t("autoReplySomeAccounts", { count: chosen.length })
+                    }
                     control={
                       <SettingsToggle
                         checked={form.enabled}
@@ -386,7 +505,13 @@ function AutoReplyBody({
                   <div className="flex items-start gap-3">
                     <div className="flex flex-col items-start gap-1">
                       <DateField
-                        ariaLabel={t("firstDay")}
+                        // The name replaces the date the button shows, so
+                        // the date goes in the name too.
+                        ariaLabel={
+                          form.firstDay
+                            ? `${t("firstDay")}: ${formatDateKey(form.firstDay)}`
+                            : t("firstDay")
+                        }
                         value={form.firstDay}
                         onChange={(key) =>
                           updateForm(active, { firstDay: key })
@@ -402,7 +527,9 @@ function AutoReplyBody({
                     <span className="py-1.5 text-stone-400">→</span>
                     <div className="flex flex-col items-start gap-1">
                       <DateField
-                        ariaLabel={t("lastDayOptional")}
+                        ariaLabel={`${t("lastDayOptional")}: ${
+                          form.lastDay ? formatDateKey(form.lastDay) : t("noEndDate")
+                        }`}
                         placeholder={t("noEndDate")}
                         value={form.lastDay}
                         // The calendar cannot offer a day before the first one.
@@ -444,7 +571,7 @@ function AutoReplyBody({
                     {/* A reply that cannot carry its own subject gets no
                         box for one. A box that changes nothing is worse
                         than no box. */}
-                    {(onAll ? editable.every((a) => a.subjectSupported === false) : activeItem?.subjectSupported === false) ? null : (
+                    {(onAll ? chosen.every((a) => a.subjectSupported === false) : activeItem?.subjectSupported === false) ? null : (
                     <label className="flex items-center gap-2 border-b border-stone-200 bg-stone-50 px-4 py-2.5">
                       <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
                         {t("subject")}
@@ -505,13 +632,13 @@ function AutoReplyBody({
 
 /**
  * A reply changed outside the dialog while it is open: show it in that
- * mailbox's tab. Not while the reader has a change of their own waiting or
- * on its way for that mailbox; theirs is saved after and wins.
+ * mailbox's tab. Not while the reader has a change of their own not yet
+ * saved, or on its way, for that mailbox; theirs is kept and wins on Save.
  */
 function useReplyChangedElsewhere({
   open,
   itemsRef,
-  saveTimersRef,
+  formsRef,
   savingRef,
   setItems,
   setForms,
@@ -519,7 +646,7 @@ function useReplyChangedElsewhere({
 }: {
   open: boolean;
   itemsRef: React.MutableRefObject<AutoReplyDto[] | null>;
-  saveTimersRef: React.MutableRefObject<Map<string, number>>;
+  formsRef: React.MutableRefObject<Record<string, FormState>>;
   savingRef: React.MutableRefObject<Set<string>>;
   setItems: React.Dispatch<React.SetStateAction<AutoReplyDto[] | null>>;
   setForms: React.Dispatch<React.SetStateAction<Record<string, FormState>>>;
@@ -529,7 +656,10 @@ function useReplyChangedElsewhere({
     if (!open) return;
     return onAutoReplyChanged<AutoReplyDto>((reply) => {
       const { account } = reply;
-      if (saveTimersRef.current.has(account) || savingRef.current.has(account)) return;
+      if (savingRef.current.has(account)) return;
+      const held = itemsRef.current?.find((a) => a.account === account);
+      const form = formsRef.current[account];
+      if (held && form && !sameForm(form, toFormState(held))) return;
       const next = itemsRef.current?.map((a) => (a.account === account ? reply : a)) ?? null;
       if (!next) return;
       itemsRef.current = next;
@@ -538,7 +668,7 @@ function useReplyChangedElsewhere({
       // The editors are uncontrolled: remount them on the new words.
       setLoadStamp((n) => n + 1);
     });
-  }, [open, itemsRef, saveTimersRef, savingRef, setItems, setForms, setLoadStamp]);
+  }, [open, itemsRef, formsRef, savingRef, setItems, setForms, setLoadStamp]);
 }
 
 /** The dialog's state: the mailboxes and their replies, the forms, the tabs, and saving. */
@@ -553,33 +683,23 @@ export function useAutoReplyDialogState({
   const [active, setActive] = React.useState<string | null>(null);
   const [forms, setForms] = React.useState<Record<string, FormState>>({});
   /*
-    The dialog saves itself — there is no Save button to press.
-
-    A switch that takes effect only on Save looks ignored: the dots keep
-    reporting the responder still on, because it still is. So every
-    change is written on its own — the switch, the dates and the contacts
-    checkbox almost at once, the words after a moment's pause in the
-    typing — and the footer says where the writing stands. One guard
-    holds: a responder switched on with nothing written waits, and says
-    what it is waiting for, rather than answering people with an empty
-    message.
+    Changes wait for Save, as in every other settings dialog. An earlier
+    version saved each change on its own, with a footer line to say so;
+    readers found that confusing. Leaving with changes not saved asks first.
+    One guard holds: a responder switched on with nothing written is not
+    saved, and the footer says why, rather than answering people with an
+    empty message.
   */
-  const [saveStatus, setSaveStatus] = React.useState<
-    Record<string, "pending" | "saving" | "saved" | "held" | "error">
-  >({});
+  const [saveStatus, setSaveStatus] = React.useState<"idle" | "saving" | "held" | "error">("idle");
   const formsRef = React.useRef(forms);
   formsRef.current = forms;
   const itemsRef = React.useRef(items);
   itemsRef.current = items;
-  const saveTimersRef = React.useRef(new Map<string, number>());
   /*
     One save for each mailbox at a time. KU's Exchange refuses a save that
-    starts while the one before is still on its way: for example the
-    switch, then the dates 3 seconds later. A change made during a save
-    waits for it, and then the latest state is saved once.
+    starts while the one before is still on its way.
   */
   const savingRef = React.useRef(new Set<string>());
-  const saveAgainRef = React.useRef(new Set<string>());
   // Remounts the rich text editors (uncontrolled) when fresh content arrives.
   const [loadStamp, setLoadStamp] = React.useState(0);
   /* The tabs name each mailbox the way the mail list does: the reader's own
@@ -614,22 +734,30 @@ export function useAutoReplyDialogState({
     [tabs]
   );
   const showAll = editable.length > 1;
+  /** The mailboxes the All tab leaves out. Kept between visits. */
+  const [leftOut, setLeftOut] = React.useState<string[]>(() => readLeftOut());
+  /** The mailboxes the All tab writes to. Never none. */
+  const chosen = React.useMemo(() => {
+    const picked = editable.filter((a) => !leftOut.includes(a.account.toLowerCase()));
+    return picked.length > 0 ? picked : editable;
+  }, [editable, leftOut]);
+  /** Set once the reader changes the All tab's reply in this visit. */
+  const allTouchedRef = React.useRef(false);
   /** The mailboxes' replies differ now: the All tab says so. */
   const repliesDiffer = React.useMemo(() => {
-    const withSubject = editable.every((a) => a.subjectSupported !== false);
-    const saved = editable.map((a) => forms[a.account]).filter(Boolean);
+    const withSubject = chosen.every((a) => a.subjectSupported !== false);
+    const saved = chosen.map((a) => forms[a.account]).filter(Boolean);
     return saved.some((f) => !sameReply(f, saved[0], withSubject));
-  }, [editable, forms]);
+  }, [chosen, forms]);
   React.useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setItems(null);
     setLoadError(null);
-    setSaveStatus({});
-    for (const timer of saveTimersRef.current.values()) {
-      window.clearTimeout(timer);
-    }
-    saveTimersRef.current.clear();
+    setSaveStatus("idle");
+    allTouchedRef.current = false;
+    const stillLeftOut = readLeftOut();
+    setLeftOut(stillLeftOut);
     setActive(initialAccount ?? null);
     (async () => {
       try {
@@ -655,8 +783,9 @@ export function useAutoReplyDialogState({
           return a && !a.unavailable && !a.needsReconnect;
         });
         const perAccount = Object.fromEntries(json.autoReplies.map((a) => [a.account, toFormState(a)]));
-        // All starts from the leading mailbox's reply.
-        const allForm = writable[0] ? perAccount[writable[0]] : undefined;
+        // All starts from the reply of the leading mailbox it sets.
+        const lead = writable.find((e) => !stillLeftOut.includes(e.toLowerCase())) ?? writable[0];
+        const allForm = lead ? perAccount[lead] : undefined;
         setForms(allForm ? { ...perAccount, [ALL]: { ...allForm } } : perAccount);
         // With several mailboxes, the leading tab is All, as over the list.
         const first = writable.length > 1 ? ALL : ordered[0];
@@ -680,7 +809,19 @@ export function useAutoReplyDialogState({
     // text of an error.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialAccount]);
-  useReplyChangedElsewhere({ open, itemsRef, saveTimersRef, savingRef, setItems, setForms, setLoadStamp });
+  useReplyChangedElsewhere({ open, itemsRef, formsRef, savingRef, setItems, setForms, setLoadStamp });
+  /** The mailboxes whose form differs from what the mailbox holds. */
+  const dirty = React.useMemo(
+    () =>
+      editable
+        .map((a) => a.account)
+        .filter((account) => {
+          const form = forms[account];
+          const held = items?.find((a) => a.account === account);
+          return Boolean(form && held && !sameForm(form, toFormState(held)));
+        }),
+    [editable, forms, items]
+  );
   const updateForm = (account: string, patch: Partial<FormState>) => {
     if (account === ALL) {
       updateAll(patch);
@@ -697,16 +838,7 @@ export function useAutoReplyDialogState({
       }
       return { ...prev, [account]: next };
     });
-    /*
-      Writing follows the change on its own, at two paces. The switch, the
-      dates and the contacts checkbox are single decisions — they go almost
-      at once. The words go after a pause in the typing, long enough that a
-      sentence being written is not posted clause by clause: these writes
-      land on the provider's own settings, and a polite client coalesces
-      them. Closing the dialog sends whatever is still waiting.
-    */
-    const textual = "subject" in patch || "bodyHtml" in patch;
-    scheduleSave(account, textual ? 2_500 : 300);
+    if (saveStatus !== "saving") setSaveStatus("idle");
   };
   /** All: the same reply, whole, on every mailbox, each saved on its own. */
   const updateAll = (patch: Partial<FormState>) => {
@@ -716,72 +848,70 @@ export function useAutoReplyDialogState({
     if (next.firstDay && next.lastDay && next.lastDay < next.firstDay) {
       next.lastDay = next.firstDay;
     }
-    const accounts = editable.map((a) => a.account);
+    allTouchedRef.current = true;
+    const accounts = chosen.map((a) => a.account);
     const written: Record<string, FormState> = { ...formsRef.current, [ALL]: next };
     for (const account of accounts) written[account] = { ...next };
-    // At once, so a save wound below reads what stands now.
     formsRef.current = written;
     setForms(written);
-    const textual = "subject" in patch || "bodyHtml" in patch;
-    for (const account of accounts) scheduleSave(account, textual ? 2_500 : 300);
+    if (saveStatus !== "saving") setSaveStatus("idle");
   };
-  const scheduleSave = (account: string, delayMs: number) => {
-    const timers = saveTimersRef.current;
-    const standing = timers.get(account);
-    if (standing != null) window.clearTimeout(standing);
-    setSaveStatus((prev) => ({ ...prev, [account]: "pending" }));
-    timers.set(
-      account,
-      window.setTimeout(() => {
-        timers.delete(account);
-        void save(account);
-      }, delayMs)
-    );
-  };
-  /** Send whatever is still waiting — the dialog closing, a tab left. */
-  const flushPendingSaves = () => {
-    const timers = saveTimersRef.current;
-    for (const [account, timer] of timers) {
-      window.clearTimeout(timer);
-      void save(account);
-    }
-    timers.clear();
-  };
-  const save = async (account: string) => {
-    if (savingRef.current.has(account)) {
-      saveAgainRef.current.add(account);
-      return;
-    }
-    savingRef.current.add(account);
-    try {
-      await saveNow(account);
-    } finally {
-      savingRef.current.delete(account);
-      if (saveAgainRef.current.delete(account)) void save(account);
-    }
-  };
-  const saveNow = async (account: string) => {
-    // Read through the refs: a debounced call must send what stands now,
-    // not what stood when the timer was wound.
-    const form = formsRef.current[account];
+  /**
+   * Ticks or unticks a mailbox on the All tab. Once the All reply has been
+   * changed, a mailbox ticked takes it, and one unticked goes back to what
+   * it holds, so Save writes the All reply to the ticked mailboxes only.
+   */
+  const toggleUseFor = (account: string) => {
+    const key = account.toLowerCase();
+    const on = chosen.some((a) => a.account === account);
+    if (on && chosen.length === 1) return;
+    const next = on ? [...leftOut, key] : leftOut.filter((e) => e !== key);
+    setLeftOut(next);
+    writeLeftOut(next);
+    if (!allTouchedRef.current) return;
+    const held = itemsRef.current?.find((a) => a.account === account);
+    const allForm = formsRef.current[ALL];
+    const form = on ? (held ? toFormState(held) : undefined) : allForm ? { ...allForm } : undefined;
     if (!form) return;
+    const written = { ...formsRef.current, [account]: form };
+    formsRef.current = written;
+    setForms(written);
+  };
+  /**
+   * Save: every mailbox with a change, each on its own. True when all of
+   * them are saved.
+   */
+  const saveAll = async (): Promise<boolean> => {
+    const accounts = dirty.filter((account) => !savingRef.current.has(account));
+    // Switched on with nothing written: save nothing, and say why.
+    const empty = accounts.some((account) => {
+      const form = formsRef.current[account];
+      return form?.enabled && !form.bodyHtml.replace(/<[^>]*>/g, "").trim();
+    });
+    if (empty) {
+      setSaveStatus("held");
+      return false;
+    }
+    setSaveStatus("saving");
+    const results = await Promise.all(
+      accounts.map(async (account) => {
+        savingRef.current.add(account);
+        try {
+          return await saveNow(account);
+        } finally {
+          savingRef.current.delete(account);
+        }
+      })
+    );
+    const ok = results.every(Boolean);
+    setSaveStatus(ok ? "idle" : "error");
+    return ok;
+  };
+  /** Writes one mailbox's reply. True when the mailbox took it. */
+  const saveNow = async (account: string): Promise<boolean> => {
+    const form = formsRef.current[account];
+    if (!form) return true;
     const saved = itemsRef.current?.find((a) => a.account === account);
-    // Nothing actually differs from what the provider holds — post nothing.
-    if (
-      saved &&
-      JSON.stringify(toFormState(saved)) === JSON.stringify(form)
-    ) {
-      setSaveStatus((prev) => ({ ...prev, [account]: "saved" }));
-      return;
-    }
-    const plainBody = form.bodyHtml.replace(/<[^>]*>/g, "").trim();
-    if (form.enabled && !plainBody) {
-      // Switched on with nothing written: wait, and say what for, rather
-      // than answering people with an empty message.
-      setSaveStatus((prev) => ({ ...prev, [account]: "held" }));
-      return;
-    }
-    setSaveStatus((prev) => ({ ...prev, [account]: "saving" }));
     try {
       const res = await mailApiFetch("/api/mail/autoreply", {
         method: "POST",
@@ -801,18 +931,13 @@ export function useAutoReplyDialogState({
       if (!res.ok || !json.autoReply) {
         throw new Error(json.error || t("couldNotSaveAutoReply"));
       }
-      // Announced only when the responder itself turned on or off — the
-      // decision worth a word. Text finding its way to the server is the
-      // footer's quiet business.
+      // Announced only when the responder itself turned on or off.
       const wasEnabled = saved?.enabled ?? false;
       const withSaved = (prev: AutoReplyDto[] | null) =>
         prev?.map((a) => (a.account === account ? json.autoReply! : a)) ?? prev;
-      // At once, not at the next render: a save waiting behind this one
-      // compares with what the server holds now.
       itemsRef.current = withSaved(itemsRef.current);
       setItems(withSaved);
       onSaved(json.autoReply);
-      setSaveStatus((prev) => ({ ...prev, [account]: "saved" }));
       if (json.autoReply.enabled !== wasEnabled) {
         toast.success(
           json.autoReply.enabled
@@ -820,12 +945,13 @@ export function useAutoReplyDialogState({
             : `Auto-reply off for ${account}`
         );
       }
+      return true;
     } catch (err) {
-      setSaveStatus((prev) => ({ ...prev, [account]: "error" }));
       toast.error(
         err instanceof Error ? err.message : t("couldNotSaveAutoReply")
       );
+      return false;
     }
   };
-  return { active, editable, editorHandle, flushPendingSaves, forms, items, loadError, loadStamp, marks, repliesDiffer, saveStatus, setActive, setLoadStamp, showAll, t, tabLabels, tabs, updateForm };
+  return { active, chosen, dirty, editable, editorHandle, forms, items, loadError, loadStamp, marks, repliesDiffer, saveAll, saveStatus, setActive, setLoadStamp, showAll, t, tabLabels, tabs, toggleUseFor, updateForm };
 }

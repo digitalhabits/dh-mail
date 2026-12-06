@@ -98,11 +98,19 @@ async function mailboxTabsSelect() {
 }
 
 /** The mailbox tabs in the row, left to right: All, then each mailbox. */
+/** What a tab shows, without the address it gives a screen reader. */
+const shownText = (b) =>
+  [...b.childNodes]
+    .filter((n) => !(n.nodeType === 1 && n.classList.contains("sr-only")))
+    .map((n) => n.textContent || "")
+    .join("")
+    .trim();
+/** The mailbox tabs. The filter tabs over the list carry a name of their own. */
 const mailboxTabs = () =>
-  buttons().filter((b) => b.hasAttribute("aria-pressed") && /^(All|runa|odd)/.test((b.textContent || "").trim()));
+  buttons().filter((b) => b.hasAttribute("aria-pressed") && b.hasAttribute("title") && !b.hasAttribute("aria-label") && /^(All|runa|odd)/.test(shownText(b)));
 
 async function mailboxTabDrag() {
-  const names = () => mailboxTabs().map((b) => (b.textContent || "").trim().split(/[@ ]/)[0]);
+  const names = () => mailboxTabs().map((b) => shownText(b).split(/[@ ]/)[0]);
   assert.deepEqual(names(), ["All", "runa", "odd"]);
   // happy-dom lays nothing out, so each tab is given its box by hand.
   mailboxTabs().forEach((b, i) => {

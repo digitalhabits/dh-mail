@@ -92,11 +92,15 @@ export function SortableMailListTab({
           ? t("listTabHintOwn", { name: label })
           : t("listTabHint", { name: label })
       }
+      // The name replaces what the tab shows, so the hits it shows
+      // during a search are said here too.
       aria-label={
-        onEdit
+        (onEdit
           ? t("listTabHintOwnAria", { name: label })
-          : t("listTabHint", { name: label })
+          : t("listTabHint", { name: label })) +
+        (hits != null ? `, ${t("listTabHits", { count: hits })}` : "")
       }
+      aria-pressed={active}
       className={cn(
         // An underlined tab, as in To-Do. Not chips: chips that can be
         // switched on together read as confusing.

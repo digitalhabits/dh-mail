@@ -92,6 +92,38 @@ function demoInviteIcs(): string {
   ].join("\r\n");
 }
 
+/**
+ * One demo message as its source, for Show original.
+ *
+ * Built from the invented message itself, so it says what the reader shows.
+ * Without it the sheet showed the catch-all answer, `{"success":true}`.
+ */
+function demoMessageSource(messageId: string): Response {
+  const all = [...demoThreads(), ...demoSideThreads("trash"), ...demoSideThreads("junk")];
+  for (const thread of all) {
+    const m = thread.messages.find((x) => x.id === messageId);
+    if (!m) continue;
+    const lines = [
+      `From: ${m.fromName} <${m.fromEmail}>`,
+      `To: ${m.toEmails.join(", ")}`,
+      ...(m.ccEmails.length ? [`Cc: ${m.ccEmails.join(", ")}`] : []),
+      `Subject: ${thread.summary.subject}`,
+      ...(m.sentAt ? [`Date: ${new Date(m.sentAt).toUTCString()}`] : []),
+      `Message-ID: ${m.rfcMessageId ?? `<${m.id}@demo.invalid>`}`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      m.bodyText,
+      "",
+    ];
+    return new Response(lines.join("\r\n"), {
+      status: 200,
+      headers: { "content-type": "message/rfc822; charset=utf-8" },
+    });
+  }
+  return new Response("No such message", { status: 404 });
+}
+
 /** The bytes behind an attachment: drawn or written here, never shipped. */
 function attachmentBody(filename: string, mimeType: string): Response {
   if (mimeType.includes("calendar") || /\.ics$/i.test(filename)) {
@@ -160,6 +192,64 @@ function demoOutline(threadId: string | null) {
 /** What the reader sent to Trash in this session: out of the inbox, into Trash. */
 const trashed = new Set<string>();
 
+type DemoFolder = { account: string; name: string; count: number; role?: string };
+
+function startingFolders(): DemoFolder[] {
+  return [
+    /*
+      The ones the provider manages, as a real mailbox reports them.
+      Without them, the rail in this mode shows an account with three
+      folders and none of the places mail actually is. That is not
+      what the app looks like for anybody.
+
+      `role` is what sorts them above the rest and draws each as
+      itself; the rail puts them in its own order, so the order here
+      does not matter.
+    */
+    { account: DEMO_ACCOUNT, name: "Inbox", count: 0, role: "inbox" },
+    { account: DEMO_ACCOUNT, name: "Archive", count: 0, role: "archive" },
+    { account: DEMO_ACCOUNT, name: "Drafts", count: 3, role: "drafts" },
+    { account: DEMO_ACCOUNT, name: "Sent", count: 0, role: "sent" },
+    { account: DEMO_ACCOUNT, name: "Junk", count: 2, role: "junk" },
+    { account: DEMO_ACCOUNT, name: "Trash", count: 0, role: "trash" },
+    { account: DEMO_ACCOUNT, name: "Exhibitions", count: 12 },
+    { account: DEMO_ACCOUNT, name: "Suppliers", count: 5 },
+    { account: DEMO_ACCOUNT, name: "Receipts", count: 31 },
+  ];
+}
+
+/** The folders as this visit left them. The demo has no server to keep them. */
+let demoFolders: DemoFolder[] | null = null;
+
+/** The same answers as the app's own route (standalone-api.ts). */
+function changeDemoFolders(method: string, input: unknown) {
+  const sent = (input ?? {}) as { name?: string; newName?: string; account?: string };
+  const name = sent.name?.trim() ?? "";
+  const account = sent.account ?? DEMO_ACCOUNT;
+  const list = (demoFolders ??= startingFolders());
+  const isIt = (f: DemoFolder) =>
+    f.account === account && f.name.toLowerCase() === name.toLowerCase();
+  if (!name) return { success: false, error: "A folder name is required" };
+  if (method === "POST") {
+    const folder = { account, name, count: 0 };
+    demoFolders = [...list, folder];
+    return { success: true, folder };
+  }
+  if (method === "PATCH") {
+    const newName = sent.newName?.trim() ?? "";
+    if (!newName) return { success: false, error: "Both the old and the new name are required" };
+    const old = list.find(isIt);
+    const folder = { account, name: newName, count: old?.count ?? 0 };
+    demoFolders = list.map((f) => (isIt(f) ? { ...f, name: newName } : f));
+    return { success: true, folder };
+  }
+  if (method === "DELETE") {
+    demoFolders = list.filter((f) => !isIt(f));
+    return { success: true };
+  }
+  return { success: false, error: `${method} on folders is not built yet` };
+}
+
 export async function handleDemoMailApi(
   path: string,
   init?: RequestInit
@@ -224,6 +314,9 @@ export async function handleDemoMailApi(
     }
 
     // The outline of a demo thread: its own messages, all of them loaded.
+    case "/api/mail/message/source":
+      return demoMessageSource(q.get("messageId") ?? "");
+
     case "/api/mail/thread-outline":
       return json({ success: true, items: demoOutline(q.get("id")) });
 
@@ -248,42 +341,28 @@ export async function handleDemoMailApi(
         configError: null,
       });
 
-    case "/api/mail/folders":
-      return json({
-        success: true,
-        folders: [
-          /*
-            The ones the provider manages, as a real mailbox reports them.
-            Without them, the rail in this mode shows an account with three
-            folders and none of the places mail actually is. That is not
-            what the app looks like for anybody.
-
-            `role` is what sorts them above the rest and draws each as
-            itself; the rail puts them in its own order, so the order here
-            does not matter.
-          */
-          { account: DEMO_ACCOUNT, name: "Inbox", count: 0, role: "inbox" },
-          { account: DEMO_ACCOUNT, name: "Archive", count: 0, role: "archive" },
-          { account: DEMO_ACCOUNT, name: "Drafts", count: 3, role: "drafts" },
-          { account: DEMO_ACCOUNT, name: "Sent", count: 0, role: "sent" },
-          { account: DEMO_ACCOUNT, name: "Junk", count: 2, role: "junk" },
-          { account: DEMO_ACCOUNT, name: "Trash", count: 0, role: "trash" },
-          { account: DEMO_ACCOUNT, name: "Exhibitions", count: 12 },
-          { account: DEMO_ACCOUNT, name: "Suppliers", count: 5 },
-          { account: DEMO_ACCOUNT, name: "Receipts", count: 31 },
-        ],
-      });
+    // Kept for the visit, so New folder, Rename and Delete have something
+    // to change. It used to answer every method with the list, so a new
+    // folder came back without `folder` and the app said "Cannot read
+    // properties of undefined (reading 'name')".
+    case "/api/mail/folders": {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method !== "GET") return json(changeDemoFolders(method, sentJson(init)));
+      return json({ success: true, folders: (demoFolders ??= startingFolders()) });
+    }
 
     case "/api/mail/contacts":
       return json({ success: true, contacts: demoContacts() });
 
+    // The same shape as the app's own route (standalone-api.ts): the
+    // settings at the top level, not under a key. The old `{ settings }`
+    // left the signature undefined, and Add signature blanked the window.
     case "/api/mail/signature":
       return json({
         success: true,
-        settings: {
-          signature: `${DEMO_NAME}<br>Vinter Værksted`,
-          includeByDefault: true,
-        },
+        signature: `${DEMO_NAME}<br>Vinter Værksted`,
+        includeOnNew: true,
+        onReplies: "first",
       });
 
     // The out-of-office reply, so the row under the account in Settings and

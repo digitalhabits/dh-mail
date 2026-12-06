@@ -162,6 +162,11 @@ export const MAIL_PERSON_PINS_KEY = "redd-plan-mail-person-pins-v1";
 export const MAIL_ACCOUNT_MARK_KEY = "redd-plan-mail-account-marks";
 /** The order of the mailboxes. Local. */
 export const MAIL_ACCOUNT_ORDER_KEY = "redd-plan-mail-account-order";
+/**
+ * The mailboxes the auto-reply's All tab leaves out, so "work only" stays
+ * set. A list of addresses, lowercased; a mailbox added later is in. Local.
+ */
+export const AUTO_REPLY_LEFT_OUT_KEY = "redd-plan-mail-autoreply-left-out";
 /** The mailbox that new mail is sent from. Local. */
 export const COMPOSE_FROM_KEY = "redd-plan-mail-compose-from";
 /** The mailbox that gets an Outlook draft. Local. */

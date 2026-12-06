@@ -45,7 +45,11 @@ export class GmailAppPasswordError extends Error {
   readonly accountEmail: string;
 
   constructor(accountEmail: string) {
-    super(`${accountEmail} is connected with an app password, which Google's Gmail API does not take`);
+    // Said to the reader as it stands, so it says what it means: the part
+    // of Gmail asked for is not there for this mailbox, and why.
+    super(
+      `${accountEmail} is connected with an app password. Only a Google sign-in opens this part of Gmail, so it is not available for this mailbox.`
+    );
     this.name = "GmailAppPasswordError";
     this.accountEmail = accountEmail;
   }

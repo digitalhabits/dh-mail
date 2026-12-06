@@ -336,9 +336,12 @@ export function MailAccountTabs({
           mark={marks[email.trim().toLowerCase()]}
           provider={mailProviderFor(email, isOutlookAccount)}
         />
-        <span className="max-w-[10rem] truncate">
+        {/* The short name is for the eye. Two mailboxes can share it
+            ("vera" at two domains), so a screen reader gets the address. */}
+        <span className="max-w-[10rem] truncate" aria-hidden>
           {label?.primary ?? email}
         </span>
+        <span className="sr-only">{email}</span>
         {early && pause ? (
           <span data-tab-early-left="" className="shrink-0 tabular-nums opacity-70">
             · {t("hoursTabMinutesLeft", { count: minutesLeft(early.endsAt, pause.now) })}

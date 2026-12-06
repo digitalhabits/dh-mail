@@ -33,18 +33,21 @@ export function AutoReplyPill({ onDark = false }: { onDark?: boolean }) {
     on.length === 1
       ? formatAccountChipLabel(on[0].account, accountLabels)
       : t("autoReplyAccounts", { count: on.length });
-  const detail = on
-    .map(
-      (a) =>
-        formatAccountChipLabel(a.account, accountLabels) +
-        (a.endTime !== null ? ` ${t("outOfOfficeUntil", { date: day(a.endTime) })}` : "")
-    )
-    .join(", ");
+  const until = (a: (typeof on)[number]) =>
+    a.endTime !== null ? t("outOfOfficeUntil", { date: day(a.endTime) }) : "";
+  // One account is already named in "who": the hover gives only its end
+  // date, so the account does not show twice.
+  const detail =
+    on.length === 1
+      ? until(on[0]) && ` ${until(on[0])}`
+      : `: ${on
+          .map((a) => [formatAccountChipLabel(a.account, accountLabels), until(a)].filter(Boolean).join(" "))
+          .join(", ")}`;
   return (
     <button
       type="button"
       data-auto-reply-pill
-      title={`${t("autoReplyOnFor", { who })}: ${detail} — ${t("manage")}`}
+      title={`${t("autoReplyOnFor", { who })}${detail} — ${t("manage")}`}
       // Several on: the All tab, where they are managed together.
       onClick={() => openAutoReply(on.length > 1 ? null : on[0].account)}
       className={cn(

@@ -845,6 +845,14 @@ export function useStreamLatest({
     the scroller itself.
   */
   const streamHeightRef = React.useRef(-1);
+  /*
+    At the very end, the end is what stays. Opening the box at the end
+    moves the scroll further than it can go, so the scroller cuts the move
+    short; closing it then moved back the full amount, and the newest
+    message was left half under the fold. Read on every scroll, before the
+    height changes, because after it the scroller has already clamped.
+  */
+  const atStreamEndRef = React.useRef(false);
   const keepStreamBottom = React.useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -853,8 +861,22 @@ export function useStreamLatest({
     if (now === previous) return;
     streamHeightRef.current = now;
     if (previous < 0) return;
+    if (atStreamEndRef.current) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
     el.scrollTop = Math.max(0, el.scrollTop + (previous - now));
   }, [scrollRef]);
+  React.useEffect(() => {
+    const el = streamNode;
+    if (!el) return;
+    const note = () => {
+      atStreamEndRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    };
+    note();
+    el.addEventListener("scroll", note, { passive: true });
+    return () => el.removeEventListener("scroll", note);
+  }, [streamNode]);
   /*
     Two listeners, one ledger. The layout effect answers the app's own
     changes — the composer mounting, leaving, being dragged taller — in

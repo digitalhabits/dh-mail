@@ -328,6 +328,9 @@ function conversation(input: {
   const { lines, startedMinutesAgo: from, endedMinutesAgo: to } = input;
   const step = lines.length > 1 ? (from - to) / (lines.length - 1) : 0;
   const out: MailMessage[] = [];
+  // Whom we write to when nobody has written yet: the first other person in
+  // the thread. Not lines[0]: in a thread we start, that is us.
+  const firstOther = lines.find(([who]) => who.email !== ME.email)?.[0] ?? ME;
   for (let i = 0; i < lines.length; i += 1) {
     const [who, said] = lines[i];
     const paragraphs = Array.isArray(said) ? said : [said];
@@ -342,7 +345,7 @@ function conversation(input: {
         who.email === ME.email
           ? previousWho && previousWho.email !== ME.email
             ? previousWho
-            : lines[0][0]
+            : firstOther
           : ME,
       paragraphs,
       fromPhone: input.fromPhone?.includes(i),
@@ -361,7 +364,7 @@ function conversation(input: {
       message({
         id: `${input.id}-${i + 1}`,
         from: who,
-        to: [who.email === ME.email ? lines[0][0] : ME],
+        to: [who.email === ME.email ? firstOther : ME],
         at,
         text,
         ...(i === lines.length - 1 && input.attachmentsOnLast

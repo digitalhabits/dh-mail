@@ -715,6 +715,12 @@ export type ContactSourceStatus = {
    * is nothing in the way — which is every source but the Mac address book.
    */
   needsAccess?: "ask" | "settings" | null;
+  /**
+   * A Gmail on an app password. Its Google contacts are never read: only a
+   * Google sign-in opens them. Whatever an older build read, and the error
+   * it kept, is old news, so neither is shown.
+   */
+  appPassword?: boolean;
 };
 
 /**
@@ -768,14 +774,16 @@ export async function listContactSourceStatuses(
     if (account.provider === "exchange") continue;
     const kind = account.provider === "gmail" ? "google" : "outlook";
     const state = stateFor(kind, account.email);
+    const appPassword = kind === "google" && (await isAppPasswordGmail(account.email));
     statuses.push({
       key: sourceKey(kind, account.email),
       kind,
       account: account.email,
-      count: state?.itemCount ?? 0,
-      syncedAt: state?.syncedAt ?? null,
-      lastError: state?.lastError ?? null,
+      count: appPassword ? 0 : (state?.itemCount ?? 0),
+      syncedAt: appPassword ? null : (state?.syncedAt ?? null),
+      lastError: appPassword ? null : (state?.lastError ?? null),
       enabled: !disabled.has(sourceKey(kind, account.email)),
+      ...(appPassword ? { appPassword: true } : {}),
     });
   }
 

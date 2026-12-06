@@ -684,6 +684,8 @@ function PersonListRow({
               <button
                 type="button"
                 data-person-key={row.key}
+                // A stack unfolds under this row: say whether it is open.
+                aria-expanded={stack ? stackOpen : undefined}
                 title={listNarrow ? personTitle : undefined}
                 aria-label={listNarrow ? personTitle : undefined}
                 onClick={(e) => clickStack(row, e)}

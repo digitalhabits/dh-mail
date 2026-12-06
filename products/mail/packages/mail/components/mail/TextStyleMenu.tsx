@@ -122,9 +122,12 @@ function Row({
   label: string;
   children: React.ReactNode;
 }) {
+  // A group named by its row label: the Highlight and Text color rows
+  // have swatches of the same names, and a screen reader must say which.
+  const labelId = React.useId();
   return (
-    <div className="flex items-start gap-3 px-1.5 py-1.5">
-      <span className="w-14 shrink-0 pt-1.5 text-xs text-stone-500">
+    <div role="group" aria-labelledby={labelId} className="flex items-start gap-3 px-1.5 py-1.5">
+      <span id={labelId} className="w-14 shrink-0 pt-1.5 text-xs text-stone-500">
         {label}
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -331,6 +334,7 @@ export function TextStyleMenu({
       </PopoverTrigger>
       <MailPopoverContent
         align="start"
+        aria-label={t("textStyle")}
         collisionPadding={8}
         // Wide enough for the ten cells of a colour row on one line. The
         // height is capped because the composer can sit in a short window,

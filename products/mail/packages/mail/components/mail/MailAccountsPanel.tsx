@@ -129,7 +129,9 @@ function SenderNameRow({ account }: { account: string }) {
         {settings.provider}
       </span>
       <a
-        href="https://mail.google.com/mail/u/0/#settings/accounts"
+        // That account's settings. /u/0 is whichever Google account the
+        // browser signed in to first, which is often another one.
+        href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#settings/accounts`}
         target="_blank"
         rel="noreferrer"
         className="shrink-0 font-medium text-teal-700 hover:underline"
@@ -263,20 +265,24 @@ function SortableAccountRow({
             hover, where the account cannot set one (a personal Microsoft
             account). */}
         {autoReply !== undefined && !away ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            // A button, as the mockup has it, not a word in grey: dashed
-            // where the account cannot set one.
-            className="h-8 px-3 text-sm font-medium text-stone-800 disabled:border-dashed"
-            title={autoReply.unavailable ?? t("outOfOfficeReply")}
-            disabled={Boolean(autoReply.unavailable)}
-            onPointerDown={stopDrag}
-            onClick={onEditAutoReply}
-          >
-            {t("autoReplyButton")}
-          </Button>
+          // The reason is on this wrapper, not the button: a disabled
+          // Button takes no pointer events, so its own title never showed.
+          <span className="inline-flex" title={autoReply.unavailable ?? undefined}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              // A button, as the mockup has it, not a word in grey: dashed
+              // where the account cannot set one.
+              className="h-8 px-3 text-sm font-medium text-stone-800 disabled:border-dashed"
+              title={autoReply.unavailable ? undefined : t("outOfOfficeReply")}
+              disabled={Boolean(autoReply.unavailable)}
+              onPointerDown={stopDrag}
+              onClick={onEditAutoReply}
+            >
+              {t("autoReplyButton")}
+            </Button>
+          </span>
         ) : null}
         {/* Nothing while all is well: "Connected" on every row says
             nothing a row does not. Reconnect only when the sign-in has
@@ -329,7 +335,10 @@ function SortableAccountRow({
       </div>
       </div>
 
-      {account.inMailTab ? <SenderNameRow account={account.email} /> : null}
+      {/* Every mailbox, hidden or not. `inMailTab` once meant "not a mail
+          account"; it now also means "hidden by its schedule for now", and
+          the name went missing from Settings whenever that was so. */}
+      <SenderNameRow account={account.email} />
 
       {autoReply !== undefined && away ? (
         <div className="flex items-center justify-between gap-2 border-t border-dashed border-stone-200 px-3 py-1.5 text-xs">
@@ -356,6 +365,8 @@ function SortableAccountRow({
                   className="font-medium text-teal-700 hover:underline"
                   onPointerDown={stopDrag}
           onClick={onEditAutoReply}
+                  // Each account has its own Edit and End: say whose.
+                  aria-label={`${t("edit")}: ${t("autoReplyOnFor", { who: account.email })}`}
                 >
                   {t("edit")}
                 </button>
@@ -364,6 +375,7 @@ function SortableAccountRow({
                   className="font-medium text-teal-700 hover:underline"
                   onPointerDown={stopDrag}
           onClick={onEndAutoReply}
+                  aria-label={`${t("end")}: ${t("autoReplyOnFor", { who: account.email })}`}
                 >
                   {t("end")}
                 </button>
@@ -449,28 +461,31 @@ function ConnectButton({
 }) {
   const t = useMailT();
   const label = mailProviderLabel(provider);
+  // The reason goes on a wrapper: a disabled Button takes no pointer
+  // events, so a title on the button itself never shows.
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="w-full gap-1.5"
-      disabled={busy || Boolean(disabledReason)}
-      title={disabledReason ?? undefined}
-      onClick={onClick}
-    >
-      {busy ? (
-        <>
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {t("openingProvider", { provider: label })}
-        </>
-      ) : (
-        <>
-          <AccountMark provider={provider} />
-          <span className="min-w-0 truncate">{t("connectProvider", { provider: label })}</span>
-        </>
-      )}
-    </Button>
+    <span className="block w-full" title={disabledReason ?? undefined}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="w-full gap-1.5"
+        disabled={busy || Boolean(disabledReason)}
+        onClick={onClick}
+      >
+        {busy ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("openingProvider", { provider: label })}
+          </>
+        ) : (
+          <>
+            <AccountMark provider={provider} />
+            <span className="min-w-0 truncate">{t("connectProvider", { provider: label })}</span>
+          </>
+        )}
+      </Button>
+    </span>
   );
 }
 
