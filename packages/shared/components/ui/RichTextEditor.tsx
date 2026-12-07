@@ -2,6 +2,7 @@
 
 import { urlFromSelection } from "@/lib/link-from-selection";
 import { placeBubbleBar } from "@/lib/bubble-bar-place";
+import { deleteLineEndOps, type DeleteLineEndOp } from "@/lib/delete-line-end";
 import { LIST_SHORTCUT_PREFIX } from "@/lib/list-shortcut";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +18,14 @@ import {
   ImageCropDialog,
 } from "./ImageActions";
 
+/** The slice of a Quill line blot that keyboard handlers inspect. */
+type QuillLineBlot = {
+  length: () => number;
+  formats?: () => Record<string, unknown>;
+  statics?: { blotName?: string };
+  children?: unknown;
+};
+
 /** The slice of Quill's API the editor handle needs. */
 type QuillEditor = {
   getSelection: (focus?: boolean) => { index: number; length: number } | null;
@@ -30,8 +39,13 @@ type QuillEditor = {
   ) => void;
   setSelection: (index: number, length?: number, source?: string) => void;
   getLength: () => number;
+  getLine: (index: number) => [QuillLineBlot | null, number];
   getLeaf: (index: number) => [{ parent?: unknown } | null, number];
   getIndex: (blot: { parent?: unknown }) => number;
+  updateContents: (
+    delta: { ops: DeleteLineEndOp[] },
+    source?: string
+  ) => void;
   focus: () => void;
   format: (name: string, value: unknown, source?: string) => void;
   formatText: (
@@ -193,6 +207,37 @@ function shiftEnterSoftBreak(
   return false;
 }
 
+/**
+ * Keep the current line's block format when forward-deleting a line break.
+ *
+ * Quill 2's built-in `handleDelete` drops list (and other block) formats when
+ * pressing Delete at the end of a line above a blank line or plain paragraph.
+ * See `delete-line-end.ts`.
+ */
+function deleteLineEnd(
+  this: { quill: QuillEditor },
+  range: QuillRange,
+  context: { line: QuillLineBlot | null; offset: number }
+) {
+  const quill = this.quill;
+  const line = context.line;
+  if (!line || context.offset < line.length() - 1) return true;
+  if (range.index >= quill.getLength() - 1) return false;
+  const [next] = quill.getLine(range.index + 1);
+  if (!next || next.children == null) return true;
+  const ops = deleteLineEndOps({
+    index: range.index,
+    currentFormats: line.formats?.() ?? {},
+    currentIsEmptyPlainBlock:
+      line.statics?.blotName === "block" && line.length() <= 1,
+    nextFormats: next.formats?.() ?? {},
+    nextLength: next.length(),
+  });
+  quill.updateContents({ ops }, "user");
+  quill.focus();
+  return false;
+}
+
 /** `this` inside a Quill toolbar handler. */
 type ToolbarHandlerContext = {
   quill: QuillEditor & {
@@ -328,13 +373,13 @@ type ReactQuillInstance = { getEditor: () => QuillEditor };
 /**
  * What a paste is not allowed to bring with it.
  *
- * A mail pasted out of Outlook carries its own type size, its own text
- * colour and whatever it was highlighted with — none of which is about
- * what the words say, and all of which lands in a message written in a
+ * A mail pasted out of Outlook carries its own font, its own type size, its
+ * own text colour and whatever it was highlighted with — none of which is
+ * about what the words say, and all of which lands in a message written in a
  * different face at a different size. Bold, italic, links and lists are
  * the author's meaning and stay.
  */
-const PASTE_DROPPED_FORMATS = ["size", "color", "background"] as const;
+const PASTE_DROPPED_FORMATS = ["font", "size", "color", "background"] as const;
 
 /**
  * True for the length of one paste event.
@@ -1546,6 +1591,15 @@ export function RichTextEditor({
           // given; Quill merges it into its binding and keeps the handler.
           "list autofill": {
             prefix: LIST_SHORTCUT_PREFIX,
+          },
+          // Keep the current line's block format when pressing Delete at the
+          // end of a line (Quill 2's built-in handleDelete drops list bullets).
+          deleteLineEnd: {
+            key: "Delete",
+            collapsed: true,
+            format: { table: false },
+            suffix: /^$/,
+            handler: deleteLineEnd,
           },
           softBreak: {
             key: "Enter",

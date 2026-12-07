@@ -6,7 +6,9 @@
  * The bytes never leave the machine.
  */
 
+import { followMailLink } from "@/components/mail/email-frame";
 import { mailApiFetch } from "@/lib/mail/api";
+import { bindPdfExternalLinks } from "@/lib/mail/pdf-links";
 import type { PdfViewerHandle } from "@/lib/mail/pdf-viewer-types";
 
 export const canReadAttachmentText = true;
@@ -256,13 +258,18 @@ export async function mountPdfViewer(
   container.replaceChildren(inner);
 
   const eventBus = new web.EventBus();
-  const linkService = new web.PDFLinkService({ eventBus });
+  const linkService = new web.PDFLinkService({
+    eventBus,
+    externalLinkTarget: web.LinkTarget.BLANK,
+    externalLinkRel: "noopener noreferrer",
+  });
   const viewer = new web.PDFViewer({
     container: container as HTMLDivElement,
     eventBus,
     linkService,
   });
   linkService.setViewer(viewer);
+  const unbindLinks = bindPdfExternalLinks(container, followMailLink);
   const doc = await lib.getDocument({ data: bytes }).promise;
   viewer.setDocument(doc);
   linkService.setDocument(doc, null);
@@ -292,6 +299,7 @@ export async function mountPdfViewer(
       if (viewer.pagesCount) apply();
     },
     destroy() {
+      unbindLinks();
       observer.disconnect();
       viewer.cleanup();
       void doc.loadingTask.destroy();

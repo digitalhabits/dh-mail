@@ -1,5 +1,11 @@
 ## What is new
 
+**Sender address and fixes in 0.14.1**
+- The first message from each sender in a conversation now shows the address that it came from, on a line above the message. A sender can write any name, so the address is the part to check. Later messages from the same address do not repeat it.
+- A link in a PDF that you preview now opens in your browser. It no longer replaces the Mail window with the website.
+- When you open a draft, a scheduled message or a sent message to edit it again, the text keeps one font and one size. Text that you paste from another mail no longer brings its own font.
+- In a list, Delete at the end of an item no longer removes the list format.
+
 **Auto-reply and fixes in 0.14.0**
 - The out-of-office auto-reply now has Cancel and Save buttons. Your changes go to the mailbox only when you click Save. If you close the dialog with changes that are not saved, Mail asks if you want to discard them.
 - On the All tab of the auto-reply, "Use for" shows a chip for each mailbox. Untick a mailbox to leave it out, for example to set the auto-reply on your work mailboxes only. Mail keeps your choice for next time.

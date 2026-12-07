@@ -117,13 +117,11 @@ export async function fetchSignatureSettings(
 export function SignatureDialog({
   open,
   accounts,
-  initialAccount,
   onClose,
   onSaved,
 }: {
   open: boolean;
   accounts: string[];
-  initialAccount?: string;
   onClose: () => void;
   onSaved: (account: string, settings: SignatureSettings) => void;
 }) {

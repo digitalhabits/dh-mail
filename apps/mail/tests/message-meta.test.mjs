@@ -9,6 +9,7 @@
 
 import {
   audienceOf,
+  firstFromEachSender,
   messageMeta,
   messageMetaSaysNothing,
   threadAuthorship,
@@ -191,4 +192,52 @@ suite(async () => {
     messageMetaSaysNothing(messageMeta(stillSending, theirs, known)) === true
   );
   check("and an address that only receives is not a second writer of ours", known.manyOwn === false);
+
+  // --- The address a sender writes from -------------------------------------
+  //
+  // A display name is whatever the sender typed. The address is the part a
+  // reader can check, so each one is shown once: over the first message it
+  // sent in the thread.
+
+  const sent = (id, sender) => ({ id, ...from(sender, [me]) });
+  const ids = (messages) => [...firstFromEachSender(messages)].join();
+
+  check(
+    "a single message from somebody else shows its address",
+    ids([sent("a", him)]) === "a"
+  );
+  check(
+    "their later messages do not show it again",
+    ids([sent("a", him), sent("b", me), sent("c", him)]) === "a"
+  );
+  check(
+    "each sender shows it once, at their first message",
+    ids([sent("a", him), sent("b", her), sent("c", him), sent("d", her)]) === "a,b"
+  );
+  check(
+    "our own messages never show it",
+    ids([sent("a", me), sent("b", myOther)]) === ""
+  );
+  check(
+    "the same address in capitals is not a new sender",
+    ids([sent("a", him), sent("b", ` ${him.toUpperCase()} `)]) === "a"
+  );
+  // A message that takes a name the thread already has, from another
+  // address, is a new sender. Only the address is compared.
+  const lookalike = "mikkel@other.example";
+  check(
+    "another address is a new sender, whatever name it carries",
+    ids([
+      { ...sent("a", him), fromName: "Mikkel" },
+      { ...sent("b", lookalike), fromName: "Mikkel" },
+    ]) === "a,b"
+  );
+  check(
+    "a message with no address has none to show",
+    ids([sent("a", "")]) === ""
+  );
+  check(
+    "a message that shows its address is not one that says nothing",
+    messageMetaSaysNothing({ sender: false, address: true, added: [], removed: [] }) === false
+  );
 });

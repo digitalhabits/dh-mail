@@ -266,7 +266,14 @@ export function sanitizeEmailHtml(
   // points, the 1.6 lines and the #222 ink. The font is left as it is.
   for (const el of doc.querySelectorAll('div[style*="pt;line-height:1.6;color:#222"]')) {
     const style = el.getAttribute("style") ?? "";
+    const match = /font-size:\s*([\d.]+)pt/i.exec(style);
     el.setAttribute("style", style.replace(/font-size:[\d.]+pt/, "font-size:14px"));
+    if (match) {
+      const basePx = Number(match[1]) * (4 / 3);
+      if (Number.isFinite(basePx) && basePx > 0) {
+        normalizeMatchingInlineFontSizes(el, basePx);
+      }
+    }
   }
   for (const el of doc.querySelectorAll('pre[style*="font-size:12pt"]')) {
     const style = el.getAttribute("style") ?? "";
@@ -599,5 +606,32 @@ function showSafeLinkTargets(doc: Document): void {
     const href = el.getAttribute(MAIL_HREF_ATTR) ?? el.getAttribute("href") ?? "";
     const target = safeLinkTarget(href);
     if (target) el.setAttribute("title", target);
+  }
+}
+
+/**
+ * Normalize inline font sizes inside our own body wrapper when they match the
+ * wrapper's own base size.
+ *
+ * Our bubbles shrink the outer wrapper from e.g. `12pt` (16px) down to `14px`.
+ * Any inner span that carried the same `12pt` / `16px` size looked identical
+ * to surrounding unstyled text in the composer, and would otherwise pop out
+ * larger than the rest of the message in the bubble. Intentional larger or
+ * smaller spans, signatures, and quoted replies are left alone.
+ */
+function normalizeMatchingInlineFontSizes(root: Element, basePx: number): void {
+  for (const child of root.querySelectorAll('[style*="font-size"]')) {
+    if (child.closest("blockquote, .gmail_quote")) continue;
+    const style = child.getAttribute("style") ?? "";
+    const rewritten = style.replace(
+      /font-size\s*:\s*([\d.]+)\s*(pt|px)\b/gi,
+      (whole, rawNum: string, unit: string) => {
+        const n = Number(rawNum);
+        if (!Number.isFinite(n) || n <= 0) return whole;
+        const px = unit.toLowerCase() === "pt" ? n * (4 / 3) : n;
+        return Math.abs(px - basePx) <= 0.5 ? "font-size:14px" : whole;
+      }
+    );
+    if (rewritten !== style) child.setAttribute("style", rewritten);
   }
 }

@@ -19,6 +19,7 @@ import { useThreadStream } from "@/components/mail/use-thread-stream";
 import { sameDay } from "@/lib/mail/date-format";
 import { mainAddresses, subscribeMainAddresses } from "@/lib/mail/exchange-own-addresses";
 import {
+  firstFromEachSender,
   messageMeta,
   threadAuthorship,
   type MessageMeta,
@@ -320,13 +321,16 @@ export function useThreadSending({
     ];
     const everything = segments.flat();
     const authorship = threadAuthorship(everything, account, [...Object.keys(mains), ...Object.values(mains)]);
+    // Counted over everything held, not per part: a sender whose address
+    // showed in an earlier part does not show it again after the seam.
+    const newSenders = firstFromEachSender(everything);
     const metaById = new Map<string, MessageMeta>();
     for (const segment of segments) {
       segment.forEach((message, i) => {
-        metaById.set(
-          message.id,
-          messageMeta(message, segment[i - 1] ?? null, authorship)
-        );
+        metaById.set(message.id, {
+          ...messageMeta(message, segment[i - 1] ?? null, authorship),
+          address: newSenders.has(message.id),
+        });
       });
     }
     const newDayIds = new Set<string>();

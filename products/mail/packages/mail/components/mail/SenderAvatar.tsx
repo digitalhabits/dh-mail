@@ -3,7 +3,7 @@
 import * as React from "react";
 import { avatarStyle, senderInitials } from "@/components/mail/avatar";
 import { pictureAddress } from "@/lib/mail/image-proxy";
-import { teamAvatarSrc } from "@/lib/mail/team-avatars";
+import { subscribeMailAvatars, teamAvatarSrc } from "@/lib/mail/team-avatars";
 import { cn } from "@/lib/utils";
 
 /**
@@ -40,9 +40,19 @@ export function SenderAvatar({
     setLogoFailed(false);
     setLogoLoaded(false);
   }, [logoUrl]);
-  const [photoFailed, setPhotoFailed] = React.useState(false);
+  const teamPhoto = React.useSyncExternalStore(
+    subscribeMailAvatars,
+    () => teamAvatarSrc(email),
+    () => teamAvatarSrc(email)
+  );
+  const [photoState, setPhotoState] = React.useState<{
+    src?: string;
+    loaded: boolean;
+    failed: boolean;
+  }>({ loaded: false, failed: false });
+  const photoLoaded = photoState.src === teamPhoto && photoState.loaded;
+  const photoFailed = photoState.src === teamPhoto && photoState.failed;
 
-  const teamPhoto = teamAvatarSrc(email);
   const showLogo = Boolean(logoUrl) && !logoFailed;
   const seed = email || name;
   const initials = (
@@ -73,12 +83,24 @@ export function SenderAvatar({
       style={size ? { width: size, height: size } : undefined}
     >
       {teamPhoto && !photoFailed ? (
-        <img
-          src={teamPhoto}
-          alt=""
-          className="h-full w-full rounded-full object-cover"
-          onError={() => setPhotoFailed(true)}
-        />
+        <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full">
+          {photoLoaded ? null : initials}
+          <img
+            src={pictureAddress(teamPhoto)}
+            alt=""
+            referrerPolicy="no-referrer"
+            className={cn(
+              "h-full w-full rounded-full object-cover",
+              photoLoaded ? undefined : "absolute inset-0 opacity-0"
+            )}
+            onLoad={() =>
+              setPhotoState({ src: teamPhoto, loaded: true, failed: false })
+            }
+            onError={() =>
+              setPhotoState({ src: teamPhoto, loaded: false, failed: true })
+            }
+          />
+        </span>
       ) : showLogo ? (
         <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full">
           {logoLoaded ? null : initials}

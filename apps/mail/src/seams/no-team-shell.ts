@@ -43,3 +43,9 @@ export function installTeamDebug(
 export function useTeamSessionBar(_isPane: boolean): ReactNode {
   return null;
 }
+
+export function useTeamAvatars(
+  _enabled?: boolean
+): { byAddress: Record<string, string> } | undefined {
+  return undefined;
+}

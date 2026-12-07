@@ -258,6 +258,8 @@ export function RecipientField({
   onTabOut,
   directoryAccount,
 }: RecipientFieldProps) {
+  // Names the suggestion list for the field's aria-controls.
+  const menuId = React.useId();
   const { contacts, directory, draft, highlight, keyMovedRef, lists, menuRef, setContacts, setDraft, setHighlight, setSourceSummaries, sourceSummaries, t } = useRecipientSources({ directoryAccount });
   const { blurTimerRef, chipNavRef, fieldElRef, hideHistory, inputElRef, menu, selected, setAnchor, setFocusIndex, setInputRef, setMenuOpen, setSelected, setUnfolded, setWriting, showMenu, unfolded, writing } = useRecipientMenu({ contacts, directory, draft, inputRef, lists, ownAccounts, setContacts, setHighlight, setSourceSummaries, t, values });
   const { cancelBlurTimer, clearChipSelection, focusDraftInput, handleChipArrowKey, handleChipSelect, removeSelectedChips, selectAllChips, selectOnly } = useChipSelection({ blurTimerRef, chipNavRef, draft, inputElRef, onChange, setAnchor, setFocusIndex, setMenuOpen, setSelected, values });
@@ -348,7 +350,7 @@ export function RecipientField({
         ) : null}
         {/* One line for the box and the lists button: see TypingLine. */}
         <TypingLine inline={variant === "inline"}>
-        <RecipientInput blurTimerRef={blurTimerRef} cancelBlurTimer={cancelBlurTimer} chipNavRef={chipNavRef} clearChipSelection={clearChipSelection} commitDraft={commitDraft} draft={draft} fieldElRef={fieldElRef} folding={folding} handleChipArrowKey={handleChipArrowKey} highlight={highlight} keyMovedRef={keyMovedRef} layout={layout} menu={menu} onChange={onChange} onTabOut={onTabOut} pickItem={pickItem} placeholder={placeholder} removeSelectedChips={removeSelectedChips} selectAllChips={selectAllChips} selectOnly={selectOnly} setDraft={setDraft} setHighlight={setHighlight} setInputRef={setInputRef} setMenuOpen={setMenuOpen} setUnfolded={setUnfolded} setWriting={setWriting} showMenu={showMenu} values={values} variant={variant} />
+        <RecipientInput blurTimerRef={blurTimerRef} cancelBlurTimer={cancelBlurTimer} chipNavRef={chipNavRef} clearChipSelection={clearChipSelection} commitDraft={commitDraft} draft={draft} editingList={editingList} fieldElRef={fieldElRef} folding={folding} handleChipArrowKey={handleChipArrowKey} highlight={highlight} keyMovedRef={keyMovedRef} layout={layout} menu={menu} menuId={menuId} onChange={onChange} onTabOut={onTabOut} pickItem={pickItem} placeholder={placeholder} removeSelectedChips={removeSelectedChips} selectAllChips={selectAllChips} selectOnly={selectOnly} setDraft={setDraft} setHighlight={setHighlight} setInputRef={setInputRef} setMenuOpen={setMenuOpen} setUnfolded={setUnfolded} setWriting={setWriting} showMenu={showMenu} values={values} variant={variant} />
         {lists.length ? (
           <ListsMenu
             lists={lists}
@@ -393,7 +395,7 @@ export function RecipientField({
             }}
           />
         ) : null}
-        <RecipientSuggestions contactItems={contactItems} editingList={editingList} hideHistory={hideHistory} highlight={highlight} listItems={listItems} menu={menu} menuBox={menuBox} menuRef={menuRef} openListEditor={openListEditor} pickItem={pickItem} setHighlight={setHighlight} setMenuOpen={setMenuOpen} showMenu={showMenu} sourceSummaries={sourceSummaries} t={t} variant={variant} />
+        <RecipientSuggestions contactItems={contactItems} editingList={editingList} hideHistory={hideHistory} highlight={highlight} listItems={listItems} menu={menu} menuBox={menuBox} menuId={menuId} menuRef={menuRef} openListEditor={openListEditor} pickItem={pickItem} setHighlight={setHighlight} setMenuOpen={setMenuOpen} showMenu={showMenu} sourceSummaries={sourceSummaries} t={t} variant={variant} />
       </div>
       {(showSaveList && variant !== "boxed") || actions ? (
         /* A column, not a row: "Save as list…" is a thing you do to the
@@ -512,6 +514,7 @@ function RecipientInput({
   clearChipSelection,
   commitDraft,
   draft,
+  editingList,
   fieldElRef,
   folding,
   handleChipArrowKey,
@@ -519,6 +522,7 @@ function RecipientInput({
   keyMovedRef,
   layout,
   menu,
+  menuId,
   onChange,
   onTabOut,
   pickItem,
@@ -542,6 +546,7 @@ function RecipientInput({
   clearChipSelection: ReturnType<typeof useChipSelection>["clearChipSelection"];
   commitDraft: ReturnType<typeof useRecipientCommit>["commitDraft"];
   draft: ReturnType<typeof useRecipientSources>["draft"];
+  editingList: ReturnType<typeof useRecipientCommit>["editingList"];
   fieldElRef: ReturnType<typeof useRecipientMenu>["fieldElRef"];
   folding: ReturnType<typeof useRecipientLayout>["folding"];
   handleChipArrowKey: ReturnType<typeof useChipSelection>["handleChipArrowKey"];
@@ -563,6 +568,7 @@ function RecipientInput({
   setUnfolded: ReturnType<typeof useRecipientMenu>["setUnfolded"];
   setWriting: ReturnType<typeof useRecipientMenu>["setWriting"];
   showMenu: ReturnType<typeof useRecipientMenu>["showMenu"];
+  menuId: string;
   values: RecipientFieldProps["values"];
   variant: Exclude<RecipientFieldProps["variant"], undefined>;
 }) {
@@ -759,7 +765,8 @@ function RecipientInput({
           autoCapitalize="off"
           spellCheck={false}
           role="combobox"
-          aria-expanded={showMenu}
+          aria-controls={menuId}
+          aria-expanded={showMenu && !editingList}
           aria-autocomplete="list"
         />
   );
@@ -774,6 +781,7 @@ function RecipientSuggestions({
   listItems,
   menu,
   menuBox,
+  menuId,
   menuRef,
   openListEditor,
   pickItem,
@@ -791,6 +799,7 @@ function RecipientSuggestions({
   listItems: ReturnType<typeof useRecipientCommit>["listItems"];
   menu: ReturnType<typeof useRecipientMenu>["menu"];
   menuBox: ReturnType<typeof useRecipientCommit>["menuBox"];
+  menuId: string;
   menuRef: ReturnType<typeof useRecipientSources>["menuRef"];
   openListEditor: ReturnType<typeof useRecipientCommit>["openListEditor"];
   pickItem: ReturnType<typeof useRecipientCommit>["pickItem"];
@@ -805,6 +814,7 @@ function RecipientSuggestions({
     <>{showMenu && !editingList ? (
           <ul
             ref={menuRef}
+            id={menuId}
             role="listbox"
             // The reply band clips what hangs out of it; see mail.css.
             data-recipient-menu=""

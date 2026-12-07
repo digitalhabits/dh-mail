@@ -19,8 +19,9 @@ import {
   senderInitials,
 } from "@/components/mail/avatar";
 import { chatDayLabel, sameDay, timeOfDay } from "@/lib/mail/date-format";
+import { pictureAddress } from "@/lib/mail/image-proxy";
 import { reactionQuoteText } from "@/lib/mail/reaction-message";
-import { teamAvatarSrc } from "@/lib/mail/team-avatars";
+import { subscribeMailAvatars, teamAvatarSrc } from "@/lib/mail/team-avatars";
 import { cn } from "@/lib/utils";
 import type { ChatPopoutProps, useChatHistory, useChatSend, useChatState, useChatWindow } from "@/components/mail/ChatPopout";
 
@@ -44,6 +45,32 @@ export function ChatHeader({
   t: ReturnType<typeof useChatState>["t"];
   unseenCount: ReturnType<typeof useChatHistory>["unseenCount"];
 }) {
+  const teamPhoto = React.useSyncExternalStore(
+    subscribeMailAvatars,
+    () => teamAvatarSrc(personEmail),
+    () => teamAvatarSrc(personEmail)
+  );
+  const [photoState, setPhotoState] = React.useState<{
+    src?: string;
+    loaded: boolean;
+    failed: boolean;
+  }>({ loaded: false, failed: false });
+  const photoLoaded = photoState.src === teamPhoto && photoState.loaded;
+  const photoFailed = photoState.src === teamPhoto && photoState.failed;
+  const avatarInitials = (
+    <span
+      aria-hidden
+      data-tauri-drag-region
+      className={cn(
+        "flex h-full w-full items-center justify-center rounded-full text-xs font-semibold",
+        avatarStyle((personEmail || personName).toLowerCase())
+      )}
+    >
+      <span data-tauri-drag-region className="pointer-events-none">
+        {senderInitials(personName, personEmail)}
+      </span>
+    </span>
+  );
   return (
     <div
       data-tauri-drag-region
@@ -64,32 +91,39 @@ export function ChatHeader({
         !collapsed && "border-b border-[var(--mail-chrome-border)]"
       )}
     >
-      {teamAvatarSrc(personEmail) ? (
-        <img
-          aria-hidden
-          data-tauri-drag-region
-          src={teamAvatarSrc(personEmail)}
-          alt=""
-          className={cn(
-            "shrink-0 rounded-full object-cover",
-            collapsed ? "h-8 w-8" : "h-10 w-10"
-          )}
-        />
-      ) : (
-        <span
-          aria-hidden
-          data-tauri-drag-region
-          className={cn(
-            "flex shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-            collapsed ? "h-8 w-8" : "h-10 w-10",
-            avatarStyle((personEmail || personName).toLowerCase())
-          )}
-        >
-          <span data-tauri-drag-region className="pointer-events-none">
-            {senderInitials(personName, personEmail)}
-          </span>
-        </span>
-      )}
+      <span
+        aria-hidden
+        data-tauri-drag-region
+        className={cn(
+          "relative shrink-0 overflow-hidden rounded-full",
+          collapsed ? "h-8 w-8" : "h-10 w-10"
+        )}
+      >
+        {teamPhoto && !photoFailed ? (
+          <>
+            {photoLoaded ? null : avatarInitials}
+            <img
+              aria-hidden
+              data-tauri-drag-region
+              src={pictureAddress(teamPhoto)}
+              alt=""
+              referrerPolicy="no-referrer"
+              className={cn(
+                "h-full w-full rounded-full object-cover",
+                photoLoaded ? undefined : "absolute inset-0 opacity-0"
+              )}
+              onLoad={() =>
+                setPhotoState({ src: teamPhoto, loaded: true, failed: false })
+              }
+              onError={() =>
+                setPhotoState({ src: teamPhoto, loaded: false, failed: true })
+              }
+            />
+          </>
+        ) : (
+          avatarInitials
+        )}
+      </span>
       <div data-tauri-drag-region className="min-w-0 flex-1">
         <p
           data-tauri-drag-region

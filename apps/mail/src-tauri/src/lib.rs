@@ -451,11 +451,60 @@ const EXTERNAL_LINKS_JS: &str = r#"(() => {
   });
 })();"#;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavDecision {
+  /// The app's own document or a local frame (tauri://, localhost, about:, blob:, data:, dhmail://, dhprint://).
+  Allow,
+  /// An external http(s) URL: open in the user's default browser and stop webview navigation.
+  OpenExternal,
+  /// Any other scheme: block navigation inside Mail's webview.
+  Block,
+}
+
+fn classify_webview_navigation(url: &tauri::Url) -> NavDecision {
+  match url.scheme() {
+    "tauri" | "dhmail" | "dhprint" | "ipc" | "about" | "blob" | "data" => NavDecision::Allow,
+    "http" | "https" => {
+      let host = url.host_str().unwrap_or("");
+      if matches!(
+        host,
+        "tauri.localhost" | "dhmail.localhost" | "ipc.localhost" | "localhost" | "127.0.0.1" | "[::1]"
+      ) {
+        NavDecision::Allow
+      } else {
+        NavDecision::OpenExternal
+      }
+    }
+    _ => NavDecision::Block,
+  }
+}
+
+/// Native navigation guard for every Mail webview.
+///
+/// Catches any external http(s) navigation that bypasses JS click hooks (for
+/// example, a link clicked inside a fallback native PDF iframe or a keyboard
+/// navigation) and opens it in the user's default browser instead of replacing
+/// Mail's window.
+fn external_nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+  tauri::plugin::Builder::new("mail-external-nav")
+    .on_navigation(|webview, url| match classify_webview_navigation(url) {
+      NavDecision::Allow => true,
+      NavDecision::OpenExternal => {
+        let _ = tauri_plugin_opener::OpenerExt::opener(webview.app_handle())
+          .open_url(url.as_str(), None::<&str>);
+        false
+      }
+      NavDecision::Block => false,
+    })
+    .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let builder = tauri::Builder::default()
     .plugin(tauri_plugin_opener::init())
-    .plugin(tauri_plugin_dialog::init());
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(external_nav_guard());
   // The chat popout is a non-activating panel, so clicking it does not take
   // the front from a slideshow behind it. mail-native reclasses the window;
   // this is the plugin that lets it.
@@ -701,6 +750,44 @@ pub fn run() {
         }
       }
     });
+}
+
+#[cfg(test)]
+mod external_nav_tests {
+  use super::{classify_webview_navigation, NavDecision};
+
+  fn check(raw: &str) -> NavDecision {
+    let url = tauri::Url::parse(raw).expect("valid test url");
+    classify_webview_navigation(&url)
+  }
+
+  #[test]
+  fn allows_app_and_local_frames() {
+    assert_eq!(check("tauri://localhost/index.html"), NavDecision::Allow);
+    assert_eq!(check("http://tauri.localhost/index.html"), NavDecision::Allow);
+    assert_eq!(check("https://tauri.localhost/index.html"), NavDecision::Allow);
+    assert_eq!(check("http://localhost:3473/"), NavDecision::Allow);
+    assert_eq!(check("http://127.0.0.1:3473/"), NavDecision::Allow);
+    assert_eq!(check("http://[::1]:3473/"), NavDecision::Allow);
+    assert_eq!(check("dhmail://localhost/img"), NavDecision::Allow);
+    assert_eq!(check("dhprint://localhost/doc"), NavDecision::Allow);
+    assert_eq!(check("about:blank"), NavDecision::Allow);
+    assert_eq!(check("about:srcdoc"), NavDecision::Allow);
+    assert_eq!(check("blob:tauri://localhost/1234"), NavDecision::Allow);
+    assert_eq!(check("data:application/pdf;base64,JVBERi0="), NavDecision::Allow);
+  }
+
+  #[test]
+  fn opens_external_web_links_outside() {
+    assert_eq!(check("https://events.example.org/register"), NavDecision::OpenExternal);
+    assert_eq!(check("http://notes.example.com/agenda"), NavDecision::OpenExternal);
+  }
+
+  #[test]
+  fn blocks_other_schemes_inside_webview() {
+    assert_eq!(check("file:///etc/hosts"), NavDecision::Block);
+    assert_eq!(check("javascript:alert(1)"), NavDecision::Block);
+  }
 }
 
 

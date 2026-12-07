@@ -58,6 +58,7 @@ import { cn } from "@/lib/utils";
 import { FloatingCardChrome } from "@/components/mail/floating-card";
 import { useComposeView, type ComposeViewProps } from "@/components/mail/use-compose-view";
 import { useMailT } from "@/lib/mail/i18n";
+import { useNow } from "@/lib/mail/use-now";
 
 export function ComposeView(props: ComposeViewProps) {
   const {
@@ -452,7 +453,6 @@ export function ComposeView(props: ComposeViewProps) {
         <SignatureDialog
           open={sigDialogOpen}
           accounts={accounts}
-          initialAccount={from}
           onClose={() => setSigDialogOpen(false)}
           onSaved={(savedAccount, settings) => {
             if (savedAccount === from) setSigSettings(settings);
@@ -583,9 +583,10 @@ function EditingScheduledHeading({
   armed: string | null;
   t: ReturnType<typeof useComposeView>["t"];
 }) {
+  const now = useNow();
   const button = sendButtonWord(t, { sending: false, armed });
   const when = formatSnoozeWakeLabel(original.sendAt);
-  const missed = Date.parse(original.sendAt) <= Date.now();
+  const missed = Date.parse(original.sendAt) <= now;
   return (
     <div className="rounded-t-[inherit] border-b border-stone-200 bg-[var(--mail-bubble-own)] px-6 py-3">
       <p className="text-[15px] font-semibold text-stone-900">{t("editingScheduledTitle")}</p>

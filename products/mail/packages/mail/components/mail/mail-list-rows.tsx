@@ -59,6 +59,7 @@ import { rowInSelection, SelectionRowMenu, type SelectionMenuAt } from "@/compon
 import { PersonCount, PersonWideBody, STACK_NAME_LEFT, StackThreads } from "@/components/mail/person-stack";
 import type { PersonRow } from "@/lib/mail/person-participants";
 import { previewText } from "@/lib/mail/preview-text";
+import { useNow } from "@/lib/mail/use-now";
 
 /** The thread view's rows: the pinned band, then the list by day. */
 export function ThreadRows() {
@@ -869,6 +870,7 @@ function PersonListRow({
 /** What stands above the rows: the search still running, first reads, stopped syncs, mailboxes the list is missing, the delete-forever question, and search notes. */
 export function ListNotices() {
   const t = useMailT();
+  const now = useNow();
   const { cancelPurge, purgeAsk, runPurge } = usePageActions();
   const { debouncedSearch, loadingList, pinnedThreads, searchingMailboxCount, threads, unreadable } = usePageList();
   const { firstReads, loadThreads, refreshing, syncPaused } = usePageSync();
@@ -993,7 +995,7 @@ export function ListNotices() {
                     })}
                   >
                     <p>{t("syncServerFaultHelp")}</p>
-                    {longFaultSince(s.lastOkAt, Date.now()) != null ? (
+                    {longFaultSince(s.lastOkAt, now) != null ? (
                       <p className="mt-0.5">
                         {t("syncServerFaultSince", { time: formatSnoozeWakeLabel(new Date(s.lastOkAt ?? 0).toISOString()) })}
                       </p>

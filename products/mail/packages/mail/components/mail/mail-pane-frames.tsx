@@ -190,13 +190,11 @@ const PANE_CORNER = "rounded-tl-surface border-l border-[var(--mail-pane-divider
 /** The thread list's frame: its size, its slide, and the controls over it. */
 export function ListPaneFrame({
   peek,
-  foldersButton,
   foldersMenu,
   listTabsOrFolder,
   threadListColumn,
 }: {
   peek: ListPeek;
-  foldersButton: React.ReactNode;
   foldersMenu: (iconOnly: boolean) => React.ReactNode;
   listTabsOrFolder: React.ReactNode;
   threadListColumn: React.ReactNode;

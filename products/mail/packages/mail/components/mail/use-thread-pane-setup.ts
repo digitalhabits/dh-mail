@@ -22,7 +22,7 @@ import {
 } from "@/components/mail/use-thread-toolbar-fold";
 import { useMailShortcuts } from "@/lib/mail/use-mail-shortcuts";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
-import { dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
+import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
 import {
   canReadAttachmentText,
   isReadableAttachment,
@@ -250,7 +250,7 @@ export function useThreadPaneLate({
       openComposer({
         mode: "reply",
         reply: message.bodyHtml
-          ? dropRemoteImagesForEditing(message.bodyHtml)
+          ? dropOwnInkForEditing(dropRemoteImagesForEditing(message.bodyHtml))
           : message.bodyText,
       });
       // A copy to work on: the original stays until this one is sent.
@@ -266,7 +266,7 @@ export function useThreadPaneLate({
       const text = content?.text ?? message.bodyText;
       openComposer({
         mode: "reply",
-        reply: html ? dropRemoteImagesForEditing(html) : text,
+        reply: html ? dropOwnInkForEditing(dropRemoteImagesForEditing(html)) : text,
       });
       if (content?.attachments?.length) {
         replaceAttachments(

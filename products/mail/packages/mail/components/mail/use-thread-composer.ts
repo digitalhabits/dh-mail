@@ -45,7 +45,7 @@ import {
   draftBodyForComposer,
   shouldImportProviderDraft,
 } from "@/lib/mail/import-provider-draft";
-import { dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
+import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
 import {
   deleteDraft,
   getDraft,
@@ -491,7 +491,7 @@ export function useThreadComposer(
         // that is really flat text with ">" markers has no block to find, and
         // taking it whole is what put the entire conversation in the box.
         htmlSplit?.hadQuote
-          ? dropRemoteImagesForEditing(htmlSplit.html)
+          ? dropOwnInkForEditing(dropRemoteImagesForEditing(htmlSplit.html))
           : draftBodyForComposer(providerDraft),
       toList: recipientsFromEmails(providerDraft.to),
       ccList: recipientsFromEmails(providerDraft.cc),

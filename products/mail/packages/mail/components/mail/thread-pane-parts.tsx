@@ -189,7 +189,6 @@ export function ThreadPaneDialogs({
       <SignatureDialog
         open={sigDialogOpen}
         accounts={accounts}
-        initialAccount={fromAccount}
         onClose={() => setSigDialogOpen(false)}
         onSaved={(savedAccount, settings) => {
           if (savedAccount === fromAccount) setSigSettings(settings);

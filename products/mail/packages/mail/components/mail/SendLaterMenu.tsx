@@ -22,6 +22,7 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
 import { snoozeOptions } from "@/components/mail/SnoozeMenu";
 import { useMailT } from "@/lib/mail/i18n";
+import { useNow } from "@/lib/mail/use-now";
 import { cn } from "@/lib/utils";
 
 
@@ -135,7 +136,8 @@ export function SendLaterMenu({
     else onPick?.(iso);
   };
   /** The calendar opens on today, an hour from now: the first time offered. */
-  const inAnHour = () => new Date(Date.now() + 60 * 60 * 1000);
+  const now = useNow();
+  const inAnHour = () => new Date(now + 60 * 60 * 1000);
 
   return (
     <Popover open={open} onOpenChange={setMenuOpen}>

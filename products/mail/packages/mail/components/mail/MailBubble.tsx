@@ -168,7 +168,23 @@ function bubbleMetaLines({
   const senderLabel = message.own
     ? message.fromEmail || account
     : displayName;
-  const metaHeadline = [metaNeeds.sender ? senderLabel : "", ...changeNotes]
+  /**
+   * A sender's first message in the thread shows the address it came from.
+   *
+   * The address alone when nobody has to be named: the header and the list
+   * already say the name, and the name is the part a sender can make up.
+   * With the name when the line names the sender anyway, so the reader can
+   * tie the two together for the later messages that give the name only.
+   */
+  const senderNote =
+    metaNeeds.address && !message.own
+      ? metaNeeds.sender
+        ? fromLabel
+        : message.fromEmail
+      : metaNeeds.sender
+        ? senderLabel
+        : "";
+  const metaHeadline = [senderNote, ...changeNotes]
     .filter(Boolean)
     .join(" · ");
   const metaDetails = [
@@ -517,7 +533,6 @@ function BubbleWords({
         ) : null}
         <BubbleBody
           showHtml={showHtml}
-          sendingOut={sendingOut}
           timeCorner={timeCorner}
           toggleDetailsFromBody={toggleDetailsFromBody}
           onFrameContextMenu={(x, y, selectedText) => setContextMenu({ x, y, selectedText })}
@@ -689,7 +704,6 @@ function QuoteDots({ open, t, onClick }: { open: boolean; t: MailT; onClick: () 
  */
 function BubbleBody({
   showHtml,
-  sendingOut,
   timeCorner,
   toggleDetailsFromBody,
   onFrameContextMenu,
@@ -713,7 +727,6 @@ function BubbleBody({
   /** The body's box, which the Reader button measures in lines. */
   boxRef: React.RefObject<HTMLDivElement | null>;
   showHtml: boolean;
-  sendingOut: boolean;
   timeCorner: React.JSX.Element | null;
   toggleDetailsFromBody: () => void;
   /** A right-click in an HTML message's frame, at a point in the page. */

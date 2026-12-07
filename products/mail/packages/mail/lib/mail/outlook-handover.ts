@@ -1,7 +1,5 @@
 import { OUTLOOK_DRAFT_ACCOUNT_KEY } from "@/lib/mail/storage-keys";
 
-"use client";
-
 /**
  * Which Outlook mailbox a draft is handed to.
  *

@@ -75,6 +75,19 @@ async function main() {
     assert(!/\bYou\b/.test(text().replace("Can we move", "")), "not as You");
     pass("our own message is named by its address, not You");
 
+    // A sender's first message in a thread shows the address it came from:
+    // the address alone, and with the name where the line names the sender.
+    const line = () => document.querySelector("p[title]")?.textContent ?? "";
+    await draw({ key: "a1", message: FROM_MERLE, meta: { sender: false, address: true, added: [], removed: [] } });
+    assert(line() === "merle@sangkor.example", `the line is the address alone: ${line()}`);
+    await draw({ key: "a2", message: FROM_MERLE, meta: { sender: true, address: true, added: [], removed: [] } });
+    assert(line() === "Merle Mikkelsen <merle@sangkor.example>", `the name and the address: ${line()}`);
+    await draw({ key: "a3", message: FROM_MERLE, meta: { sender: false, address: false, added: [], removed: [] } });
+    assert(!text().includes("merle@sangkor.example"), "a later message from the same sender has no line");
+    await draw({ key: "a4", message: { ...FROM_MERLE, own: true, fromEmail: ACCOUNT }, meta: { sender: false, address: true, added: [], removed: [] } });
+    assert(!text().includes(ACCOUNT), "our own message does not show our address");
+    pass("a sender's first message shows the address it came from");
+
     // Bcc is on our own copy only. It shows with the other fields when the
     // details open, and never on a message from somebody else.
     const openDetails = () => {

@@ -521,7 +521,7 @@ export function MailPage(props: MailPageProps) {
         // Before the rail when the rail is on the right; after it otherwise.
         style={{ order: railOnRight ? 1 : 3 }}
       >
-      <ListPaneFrame peek={listPeek} foldersButton={foldersButton} foldersMenu={foldersMenu} listTabsOrFolder={listTabsOrFolder} threadListColumn={threadListColumn} />
+      <ListPaneFrame peek={listPeek} foldersMenu={foldersMenu} listTabsOrFolder={listTabsOrFolder} threadListColumn={threadListColumn} />
 
       <ListResizeHandle />
 

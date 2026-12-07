@@ -13,6 +13,36 @@ import { isOwnPersonalAddress, normalizeEmail } from "@/lib/own-addresses";
 
 let byAddress = new Map<string, string>();
 let ownAvatar: string | undefined;
+const listeners = new Set<() => void>();
+let notifyQueued = false;
+
+function scheduleNotify(): void {
+  if (notifyQueued || listeners.size === 0) return;
+  notifyQueued = true;
+  queueMicrotask(() => {
+    notifyQueued = false;
+    for (const listener of listeners) listener();
+  });
+}
+
+function mapsEqual(a: Map<string, string>, b: Map<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (b.get(k) !== v) return false;
+  }
+  return true;
+}
+
+/**
+ * Subscribe to avatar registry updates (for `React.useSyncExternalStore`).
+ * Returns an unsubscribe function.
+ */
+export function subscribeMailAvatars(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 /**
  * Tell mail whose face to show.
@@ -24,15 +54,24 @@ export function setMailAvatars(input: {
   byAddress?: Record<string, string>;
   own?: string;
 }): void {
+  let changed = false;
   if (input.byAddress) {
-    byAddress = new Map(
+    const next = new Map(
       Object.entries(input.byAddress).map(([email, src]) => [
         normalizeEmail(email),
         src,
       ])
     );
+    if (!mapsEqual(byAddress, next)) {
+      byAddress = next;
+      changed = true;
+    }
   }
-  if ("own" in input) ownAvatar = input.own;
+  if ("own" in input && ownAvatar !== input.own) {
+    ownAvatar = input.own;
+    changed = true;
+  }
+  if (changed) scheduleNotify();
 }
 
 /** Photo for a sender email, or undefined to fall back to initials/logo. */

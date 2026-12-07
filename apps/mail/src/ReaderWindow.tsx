@@ -20,7 +20,9 @@ import { DEMO_MAILBOXES } from "./demo/data";
 import { isDemoMode } from "./demo/mode";
 import { EMPTY_OWN_IDENTITY, getOwnIdentity, mergeOwnAddresses } from "./own-identity";
 import { storedExchangeOwnAddresses } from "@/lib/mail/exchange-own-addresses";
+import { setMailAvatars } from "@/lib/mail/team-avatars";
 import { setOwnMailIdentity } from "@/lib/own-addresses";
+import { useTeamAvatars } from "@/team-shell";
 
 const OWNER_ID = "local";
 const PROVIDERS: MailStoreProvider[] = ["gmail", "outlook", "exchange"];
@@ -48,6 +50,10 @@ export function ReaderWindow({
   reply?: boolean;
 }) {
   const [accounts, setAccounts] = React.useState<string[] | null>(null);
+  const teamAvatars = useTeamAvatars();
+  React.useEffect(() => {
+    if (teamAvatars) setMailAvatars(teamAvatars);
+  }, [teamAvatars]);
 
   React.useEffect(() => {
     let cancelled = false;

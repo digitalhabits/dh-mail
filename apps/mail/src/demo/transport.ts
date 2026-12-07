@@ -275,33 +275,8 @@ export async function handleDemoMailApi(
       return json({ success: true });
     }
 
-    case "/api/mail/threads": {
-      // The Trash and Junk tabs ask by view. The account's own Trash and Junk
-      // in the rail ask by the folder's name, as a provider's folder does.
-      const folder = q.get("folder") ?? { Trash: "trash", Junk: "junk" }[q.get("label") ?? ""];
-      const side = folder === "trash" || folder === "junk" ? folder : null;
-      // A conversation keeps its id when it goes to Trash, as it does with
-      // both providers. That is what the list's one-minute hide has to cope
-      // with: see lib/mail/hidden-rows.ts.
-      const pool =
-        side === "trash"
-          ? [...threads.filter((t) => trashed.has(t.summary.threadId)), ...demoSideThreads("trash")]
-          : side
-            ? demoSideThreads(side)
-            : threads.filter((t) => !trashed.has(t.summary.threadId));
-      const rows = pool
-        .map((t) => t.summary)
-        .filter((r) => !purged.has(r.threadId));
-      const search = (q.get("q") ?? "").trim().toLowerCase();
-      const found = search
-        ? rows.filter((r) =>
-            `${r.subject} ${r.fromName} ${r.snippet}`
-              .toLowerCase()
-              .includes(search)
-          )
-        : rows;
-      return json({ success: true, threads: found, nextCursor: null });
-    }
+    case "/api/mail/threads":
+      return json({ success: true, threads: demoThreadRows(q, threads), nextCursor: null });
 
     // The demo's mail is all recent, so there is no older mail to find.
     case "/api/mail/threads/older":
@@ -372,20 +347,8 @@ export async function handleDemoMailApi(
     // only reads "Out of office" while the end is still ahead.
     // `?away=0` starts with nobody away: the README's first picture is the
     // inbox and nothing else (scripts/mail-readme-screenshots.mjs).
-    case "/api/mail/autoreply": {
-      const awayOn =
-        typeof window === "undefined" ||
-        new URLSearchParams(window.location.search).get("away") !== "0";
-      const away = demoAutoReply(DEMO_ACCOUNT, awayOn);
-      if ((init?.method ?? "GET").toUpperCase() === "POST") {
-        const input = init?.body ? JSON.parse(String(init.body)) : {};
-        return json({ autoReply: { ...away, ...input } });
-      }
-      return json({
-        success: true,
-        autoReplies: [away, demoAutoReply(DEMO_SECOND_ACCOUNT, false)],
-      });
-    }
+    case "/api/mail/autoreply":
+      return json(demoAutoReplyAnswer(init));
 
     case "/api/mail/sender-name":
       return json({ success: true, settings: { name: DEMO_NAME } });
@@ -404,15 +367,70 @@ export async function handleDemoMailApi(
     }
   }
 
-  // Everything else: enough of an answer to keep the interface upright.
+  return json(emptyAnswer(url.pathname));
+}
+
+/** The rows of a thread list: the inbox, Trash or Junk, with a search. */
+function demoThreadRows(q: URLSearchParams, threads: ReturnType<typeof demoThreads>) {
+  // The Trash and Junk tabs ask by view. The account's own Trash and Junk
+  // in the rail ask by the folder's name, as a provider's folder does.
+  const folder = q.get("folder") ?? { Trash: "trash", Junk: "junk" }[q.get("label") ?? ""];
+  const side = folder === "trash" || folder === "junk" ? folder : null;
+  // A conversation keeps its id when it goes to Trash, as it does with
+  // both providers. That is what the list's one-minute hide has to cope
+  // with: see lib/mail/hidden-rows.ts.
+  const pool =
+    side === "trash"
+      ? [...threads.filter((t) => trashed.has(t.summary.threadId)), ...demoSideThreads("trash")]
+      : side
+        ? demoSideThreads(side)
+        : threads.filter((t) => !trashed.has(t.summary.threadId));
+  const rows = pool
+    .map((t) => t.summary)
+    .filter((r) => !purged.has(r.threadId));
+  const search = (q.get("q") ?? "").trim().toLowerCase();
+  return search
+    ? rows.filter((r) =>
+        `${r.subject} ${r.fromName} ${r.snippet}`
+          .toLowerCase()
+          .includes(search)
+      )
+    : rows;
+}
+
+/**
+ * The out-of-office reply, so the row under the account in Settings and
+ * the dialog behind its Edit button have something to show. One account
+ * is away and the other is not, which is both halves of the row. The end
+ * is a few days out from today rather than a fixed date, because the row
+ * only reads "Out of office" while the end is still ahead.
+ * `?away=0` starts with nobody away: the README's first picture is the
+ * inbox and nothing else (scripts/mail-readme-screenshots.mjs).
+ */
+function demoAutoReplyAnswer(init?: RequestInit): Record<string, unknown> {
+  const awayOn =
+    typeof window === "undefined" ||
+    new URLSearchParams(window.location.search).get("away") !== "0";
+  const away = demoAutoReply(DEMO_ACCOUNT, awayOn);
+  if ((init?.method ?? "GET").toUpperCase() === "POST") {
+    const input = init?.body ? JSON.parse(String(init.body)) : {};
+    return { autoReply: { ...away, ...input } };
+  }
+  return {
+    success: true,
+    autoReplies: [away, demoAutoReply(DEMO_SECOND_ACCOUNT, false)],
+  };
+}
+
+/** Everything else: enough of an answer to keep the interface upright. */
+function emptyAnswer(pathname: string): Record<string, unknown> {
   const empty: Record<string, unknown> = { success: true };
-  if (url.pathname.includes("contact-lists")) empty.lists = [];
-  if (url.pathname.includes("contact-sources")) empty.sources = [];
-  if (url.pathname.includes("autoreply")) empty.autoReplies = [];
-  if (url.pathname.includes("scheduled")) empty.messages = [];
-  if (url.pathname.includes("snoozed")) empty.threads = [];
-  if (url.pathname.includes("chat/parts")) empty.parts = [];
-  if (url.pathname.includes("drafts")) empty.drafts = [];
-  void init;
-  return json(empty);
+  if (pathname.includes("contact-lists")) empty.lists = [];
+  if (pathname.includes("contact-sources")) empty.sources = [];
+  if (pathname.includes("autoreply")) empty.autoReplies = [];
+  if (pathname.includes("scheduled")) empty.messages = [];
+  if (pathname.includes("snoozed")) empty.threads = [];
+  if (pathname.includes("chat/parts")) empty.parts = [];
+  if (pathname.includes("drafts")) empty.drafts = [];
+  return empty;
 }

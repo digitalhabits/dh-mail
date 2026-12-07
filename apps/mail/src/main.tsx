@@ -27,6 +27,7 @@ import { hostOsFromUserAgent, markPhoneForm } from "@/lib/mail/host-form";
 import { ChatPopout } from "@/components/mail/ChatPopout";
 import { openMailAccountsMenu } from "@/components/mail/MailPage";
 import { setMailApiTransport } from "@/lib/mail/api";
+import { setMailAvatars } from "@/lib/mail/team-avatars";
 import { installExchangeDebug } from "@/lib/mail/exchange-native";
 import { installExchangeDraftCopy } from "./exchange-draft-copy";
 import { startUsagePing } from "./usage-ping";
@@ -47,7 +48,7 @@ import { isDemoMode } from "./demo/mode";
 import { handleDemoMailApi } from "./demo/transport";
 import { handleStandaloneMailApi } from "./standalone-api";
 // What a build adds around the interface, if anything. See build-aliases.mjs.
-import { importTeamStateOnce, installTeamDebug } from "@/team-shell";
+import { importTeamStateOnce, installTeamDebug, useTeamAvatars } from "@/team-shell";
 
 import "../styles/globals.css";
 import "@/mail.css";
@@ -132,6 +133,10 @@ if (!isPopout && !isReader && !demoMode) {
 if (!demoMode) installExchangeDraftCopy();
 
 function Root() {
+  const popoutAvatars = useTeamAvatars(isPopout);
+  React.useEffect(() => {
+    if (isPopout && popoutAvatars) setMailAvatars(popoutAvatars);
+  }, [popoutAvatars]);
   // The window buttons on Windows sit over the title strip. Not in the
   // popout, which draws its own card and closes from it, and not in the
   // reader window, which has the system's own.

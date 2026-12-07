@@ -709,7 +709,6 @@ export const AccountTabs = React.memo(function AccountTabs() {
     // Hiding mailboxes for a while, and the greyed tabs (use-mailbox-hide).
     hide,
   } = accounts;
-  const { chromeDark } = usePageLayout();
   // Pausing, for the tab's menu: hiding and pausing are one menu now.
   const pause: PauseControls = {
     state: accounts.pauseState,
@@ -735,7 +734,6 @@ export const AccountTabs = React.memo(function AccountTabs() {
               // event comes back around.
               setAccountEmails(next);
             }}
-            onNavy={chromeDark}
             quietUntil={quietUntilByAccount}
             autoReplyOn={autoReplyByAccount}
             hide={hide}

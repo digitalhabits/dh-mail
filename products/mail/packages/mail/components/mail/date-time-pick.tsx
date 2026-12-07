@@ -17,6 +17,7 @@ import * as React from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { currentMailLocale, useMailT } from "@/lib/mail/i18n";
+import { useNow } from "@/lib/mail/use-now";
 import { cn } from "@/lib/utils";
 
 function pad2(n: number): string {
@@ -378,10 +379,12 @@ export function CalendarTimePicker({
   const [hm, setHm] = React.useState(() => clockOf(initial));
   const cells = React.useMemo(() => monthGrid(month), [month]);
   const at = day ? atTime(day, hm) : null;
-  const valid = at != null && at.getTime() > Date.now();
-  const go = () => {
-    if (valid && at) onPick(at);
-  };
+  const now = useNow();
+  const valid = at != null && at.getTime() > now;
+  const go = React.useCallback(() => {
+    // Re-check against the live clock so a time that just passed cannot submit.
+    if (at && at.getTime() > Date.now()) onPick(at);
+  }, [at, onPick]);
   const step = (by: number) =>
     setMonth((m) => {
       const next = new Date(m.getFullYear(), m.getMonth() + by, 1);

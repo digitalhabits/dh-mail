@@ -117,7 +117,6 @@ export function MailAccountTabs({
   selected,
   onSelect,
   onReorder,
-  onNavy = false,
   /**
    * A pick in a menu: the same tabs, without a drag and without the
    * picture menu. The pause menu uses this so the row is the row, not a
@@ -140,7 +139,6 @@ export function MailAccountTabs({
   onSelect: (emails: string[]) => void;
   /** The whole row, in its new order, after one has been dragged along it. */
   onReorder?: (accounts: string[]) => void;
-  onNavy?: boolean;
   selectOnly?: boolean;
   quietUntil?: Map<string, string>;
   /**

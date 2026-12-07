@@ -34,7 +34,7 @@ import { useTeamUpdate } from "@/lib/mail/team-update";
 import { UpdateBar } from "./UpdateBar";
 import { useWindowBackdrop } from "@/lib/mail/window-backdrop";
 // What a build adds around the interface, if anything. See build-aliases.mjs.
-import { useTeamSessionBar } from "@/team-shell";
+import { useTeamAvatars, useTeamSessionBar } from "@/team-shell";
 
 import {
   EMPTY_OWN_IDENTITY,
@@ -200,6 +200,28 @@ export function App() {
   /* A strip that a build can show over the window, or nothing. It holds an
      effect, so it stays here, after the update check, where its lines were. */
   const teamSessionBar = useTeamSessionBar(isPane);
+  const teamAvatars = useTeamAvatars(Boolean(mailboxes?.length));
+  const connect = async (provider: MailStoreProvider, email?: string) => {
+    setConnecting(true);
+    try {
+      // Exchange signs in with the password form, never in a browser.
+      if (provider === "exchange" || (email && (await hasExchangeAccount(email)))) {
+        const exchange = await requestExchangeConnect(email);
+        if (exchange && !email) announceMailboxConnected(exchange);
+        if (exchange) await load();
+        return;
+      }
+      const connected = await connectMailbox(provider, email);
+      toast.success(`Connected ${connected.email}`);
+      if (!email) announceMailboxConnected(connected.email);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't connect");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   React.useEffect(() => {
     if (!mailboxes?.length || syncedContacts) return;
     setSyncedContacts(true);
@@ -250,31 +272,10 @@ export function App() {
         console.warn("[mail] contact sync failed:", err);
       }
     })();
-    // `connect` is declared below and is not memoized; the effect runs once
-    // per mailbox list, so it is read when it runs rather than listed here.
+    // `connect` is not memoized; the effect runs once per mailbox list, so
+    // it is read when it runs rather than listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mailboxes, syncedContacts]);
-
-  const connect = async (provider: MailStoreProvider, email?: string) => {
-    setConnecting(true);
-    try {
-      // Exchange signs in with the password form, never in a browser.
-      if (provider === "exchange" || (email && (await hasExchangeAccount(email)))) {
-        const exchange = await requestExchangeConnect(email);
-        if (exchange && !email) announceMailboxConnected(exchange);
-        if (exchange) await load();
-        return;
-      }
-      const connected = await connectMailbox(provider, email);
-      toast.success(`Connected ${connected.email}`);
-      if (!email) announceMailboxConnected(connected.email);
-      await load();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't connect");
-    } finally {
-      setConnecting(false);
-    }
-  };
 
   // Reading the store is quick. A spinner would flash and say nothing.
   if (mailboxes === null) return null;
@@ -370,6 +371,7 @@ export function App() {
       <MailPage
         accounts={shownMailboxes.map((m) => m.email)}
         viewerId={OWNER_ID}
+        avatars={teamAvatars}
         // Connected mailboxes are yours. Anything else the reader tells us,
         // and it is read from the store rather than compiled in — see
         // `./own-identity`.
