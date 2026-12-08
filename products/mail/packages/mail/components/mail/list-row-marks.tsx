@@ -26,27 +26,7 @@ export const OPEN_ROW_CARD = cn(
   "before:shadow-[inset_3px_0_0_var(--mail-accent),var(--mail-row-card-shadow)]"
 );
 
-/**
- * The line under a row. It starts where the words do, not at the list's
- * edge, so the faces stand in one clear column (2026-10-27). Drawn as a
- * hairline of its own, not a border, so the row keeps its height and the
- * list's measured rows do not move by a pixel each. The open row's card
- * is drawn over it.
- *
- * In the narrow list of faces there are no words, and it runs the width.
- */
-export const ROW_LINE = "shadow-[inset_0_-1px_0_var(--mail-row-line)]";
-
-const LINE_FROM = "after:pointer-events-none after:absolute after:bottom-0 after:right-0 after:h-px after:bg-[var(--mail-row-line)]";
-
-export function rowLine({ narrow, smallFace, oneLineFace }: { narrow?: boolean; smallFace?: boolean; oneLineFace?: boolean }): string {
-  if (narrow) return ROW_LINE;
-  // The edge (30px), the face (36px, 32px or 28px) and the gap after it (12px or 10px).
-  return cn(
-    LINE_FROM,
-    smallFace ? "after:left-[68px]" : oneLineFace ? "after:left-[74px]" : "after:left-[78px]"
-  );
-}
+export { LIST_END_NO_LINE, ROW_LINE, rowLine } from "@/components/mail/list-row-line";
 
 /**
  * The face on a wide row of one line (Gmail's): a step under the usual

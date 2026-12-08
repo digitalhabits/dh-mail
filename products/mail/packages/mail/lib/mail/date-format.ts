@@ -63,6 +63,34 @@ export function rowTime(iso: string, options?: { withYear?: boolean }): string {
 }
 
 /**
+ * The time on a conversation in an open stack.
+ *
+ * A row from today or yesterday shows the clock time only, because the day
+ * heading above it says which day. A stack stands under the heading of its
+ * newest conversation, and it can hold older ones. A conversation from
+ * yesterday in a stack under Today showed "21:48" below one that showed
+ * "20:17", and read as the newer of the two (2026-12-08). So that row says
+ * the day and not the time.
+ *
+ * `headIso` is the time of the stack's newest conversation.
+ */
+export function stackRowTime(
+  iso: string,
+  headIso: string,
+  t: MailT,
+  options?: { withYear?: boolean }
+): string {
+  if (
+    !options?.withYear &&
+    dayBucket(iso) === "bucketYesterday" &&
+    dayBucket(headIso) === "bucketToday"
+  ) {
+    return t("bucketYesterday");
+  }
+  return rowTime(iso, options);
+}
+
+/**
  * The clock time, always — no "yesterday", no weekday.
  *
  * For a chat bubble, where the day is a heading further up and the only

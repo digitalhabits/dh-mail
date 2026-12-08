@@ -384,7 +384,47 @@ function conversation(input: {
  * receipt, and a couple of short ones so the list has ordinary rows in it.
  */
 export function demoThreads(): DemoThread[] {
-  return [...demoThreadsFirst(), ...demoThreadsSecond()].map(markFromMe);
+  return [...demoThreadsFirst(), ...demoThreadsSecond(), ...demoThreadsOverDays()].map(markFromMe);
+}
+
+/** A time of day, some days back, as an ISO string. */
+function onDay(daysAgo: number, hour: number, minute: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  d.setHours(hour, minute, 0, 0);
+  return d.toISOString();
+}
+
+/**
+ * One sender with a conversation from each kind of day, so its stack shows
+ * every form a row's time takes: a time for today, "Yesterday", a weekday
+ * or a date, and an older date.
+ *
+ * The one from yesterday is late in the evening. Its clock time is later
+ * than today's, which is the case that read as "the newest is at the
+ * bottom" before a stack row said "Yesterday" (see `stackRowTime`).
+ */
+function demoThreadsOverDays(): DemoThread[] {
+  const tryk: Person = { name: "Tryk & Tråd", email: "ordre@tryk.example" };
+  const one = (threadId: string, subject: string, text: string, at: string): DemoThread => ({
+    summary: summary({
+      threadId,
+      subject,
+      from: tryk,
+      snippet: text,
+      at,
+      messageCount: 1,
+      others: [tryk],
+      tab: "other",
+    }),
+    messages: [message({ id: `m-${threadId}`, from: tryk, to: [ME], at, text })],
+  });
+  return [
+    one("t-tryk-ready", "Your order is ready to collect", "The 200 cards are packed. Collect them at the counter before five.", ago(25)),
+    one("t-tryk-proof", "Proof for your approval", "The proof is attached to your order page. We print when you approve it.", onDay(1, 21, 48)),
+    one("t-tryk-received", "We have your order", "Thank you. Your order for 200 cards is with the printer.", onDay(3, 10, 5)),
+    one("t-tryk-prices", "New prices from January", "Our prices for card stock change on 1 January. The new list is on our page.", onDay(12, 9, 30)),
+  ];
 }
 
 /**

@@ -1,5 +1,9 @@
 ## What is new
 
+**Mail list fixes in 0.14.4**
+- When you open a stack of conversations from one sender, a conversation from the day before now says "Yesterday". Before, it showed only a clock time, and it looked newer than the conversations above it.
+- The last row of the mail list has no line under it.
+
 **Deliverability fix in 0.14.3**
 - Outgoing messages now encode plain text and HTML as quoted-printable instead of base64, and include a standard Date header. This matches other mail clients and prevents corporate spam filters from flagging normal mail.
 

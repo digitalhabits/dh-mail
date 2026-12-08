@@ -10,6 +10,7 @@
 
 import { useShowListPreviews } from "@/lib/mail/list-previews-setting";
 import {
+  LIST_END_NO_LINE,
   OPEN_ROW_CARD,
   ROW_PAD_LEFT,
   rowLine,
@@ -174,8 +175,8 @@ export function ThreadRows() {
             }
           }}
         >
-          {groups.map((group) => (
-              <div key={group.label || "results"}>
+          {groups.map((group, groupIndex) => (
+              <div key={group.label || "results"} className={groupIndex === groups.length - 1 ? LIST_END_NO_LINE : undefined}>
                 {group.label && !listNarrow ? (
                   <p className={cn(
                     cn(ROW_PAD_LEFT, "pr-5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--mail-list-muted)]"),
@@ -311,10 +312,10 @@ export function PeopleRows() {
                     "No mail from your contacts right now."}
             </p>
           ) : null}
-          {personGroups.map((group) => (
+          {personGroups.map((group, groupIndex) => (
           <div
             key={group.pinned ? "pinned" : group.label || "people"}
-            className={group.pinned ? "relative" : undefined}
+            className={cn(group.pinned && "relative", groupIndex === personGroups.length - 1 && LIST_END_NO_LINE) || undefined}
           >
             {group.pinned ? (
               <>

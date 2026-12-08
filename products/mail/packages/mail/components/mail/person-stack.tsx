@@ -18,7 +18,7 @@ import { Highlighted } from "@/components/mail/Highlighted";
 import { DraftBadge, ThreadMessageCount } from "@/components/mail/ThreadListRow";
 import { RowHoverActions } from "@/components/mail/thread-row-parts";
 import { TeamRowCommentMark, TeamRowMark } from "@/components/mail/team-layer";
-import { rowTime } from "@/lib/mail/date-format";
+import { stackRowTime } from "@/lib/mail/date-format";
 import { useMailT } from "@/lib/mail/i18n";
 import type { MailThreadSummary } from "@/lib/mail/types";
 import { cn } from "@/lib/utils";
@@ -82,9 +82,12 @@ export function StackThreadRow({
   onNavy,
   highlight,
   withYear,
+  headAt,
   actions,
 }: {
   thread: MailThreadSummary;
+  /** When the stack's newest conversation is from: see `stackRowTime`. */
+  headAt?: string;
   /** The thread open in the reader. */
   active: boolean;
   onOpen: () => void;
@@ -178,7 +181,7 @@ export function StackThreadRow({
       >
         <TeamRowMark account={thread.account} threadId={thread.threadId} />
         <TeamRowCommentMark thread={thread} />
-        {rowTime(thread.lastAt, { withYear })}
+        {stackRowTime(thread.lastAt, headAt ?? thread.lastAt, t, { withYear })}
       </span>
     </button>
     {actions ? (
@@ -259,6 +262,7 @@ export function StackThreads({
           onNavy={onNavy}
           highlight={highlight}
           withYear={withYear}
+          headAt={threads[0]?.lastAt}
           actions={actionsFor?.(th)}
         />
       ))}

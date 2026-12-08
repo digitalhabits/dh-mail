@@ -14,6 +14,7 @@ import { ThreadListRow } from "@/components/mail/ThreadListRow";
 import type { OlderMail } from "@/components/mail/use-older-mail";
 import { rowStandsFor, threadKey } from "@/lib/mail/thread-copies";
 import { cn } from "@/lib/utils";
+import { LIST_END_NO_LINE } from "@/components/mail/list-row-marks";
 
 export function OlderMailRows({ older }: { older: OlderMail }) {
   const t = useMailT();
@@ -36,7 +37,7 @@ export function OlderMailRows({ older }: { older: OlderMail }) {
   const note = older.missed === "offline" ? t("olderMailOffline") : older.missed === "failed" ? t("olderMailFailed") : null;
   if (!rows.length && !note) return null;
   return (
-    <div data-older-mail="done">
+    <div data-older-mail="done" className={LIST_END_NO_LINE}>
       {rows.length ? (
         <>
           {listNarrow ? (
