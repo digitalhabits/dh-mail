@@ -13,6 +13,7 @@
  */
 
 import type { ForwardedMessage } from "@/lib/mail/inbox-send";
+import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { buildQuoteHistory, quotableHistory } from "@/lib/mail/quote-history";
 import { isOwnPersonalAddress } from "@/lib/own-addresses";
 import { messageStamp } from "@/lib/mail/date-format";
@@ -33,7 +34,7 @@ export function forwardPayload(input: {
   );
   const total =
     olderParts.reduce((n, p) => n + p.messages.length, 0) + (thread.totalMessageCount ?? thread.messages.length);
-  const subject = thread.subject;
+  const subject = sourceSubjectOf(source, thread.subject);
   const own = historyEntryOf(source);
   const at = conversation.findIndex((m) => m.id === source.id);
   // Only the mails that share a person with the forwarded one: a thread can

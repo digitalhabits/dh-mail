@@ -7,6 +7,19 @@
 
 import { escapeHtml } from "@/lib/mail/signature-html";
 
+/** The subject of a specific message when known, falling back to the thread's subject. */
+export function sourceSubjectOf(
+  source: { subject?: string } | null | undefined,
+  threadSubject: string
+): string {
+  return source?.subject?.trim() || threadSubject;
+}
+
+/** The subject a forward starts with: `Fwd: <subject>` unless it already carries one. */
+export function forwardSubjectOf(subject: string): string {
+  return /^fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`;
+}
+
 /** Original message quoted below a forward, Gmail-style. */
 export type ForwardedMessage = {
   fromName: string;

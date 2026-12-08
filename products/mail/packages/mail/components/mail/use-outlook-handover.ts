@@ -25,7 +25,7 @@ import {
   replyAnchor,
 } from "@/lib/mail/outlook-compose";
 import { sanitizeEmailHtml } from "@/lib/mail/email-html";
-import { forwardedHtml, forwardedPlainText } from "@/lib/mail/forwarded-message";
+import { forwardedHtml, forwardedPlainText, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { quotedReplyMessage } from "@/lib/mail/reaction-message";
 import { bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
 import { formatEmailBody } from "@/lib/email-mime";
@@ -172,7 +172,7 @@ export function useOutlookHandover(input: {
           fromName: forwardSource.fromName,
           fromEmail: forwardSource.fromEmail,
           date: messageStamp(forwardSource.sentAt),
-          subject: thread.subject,
+          subject: sourceSubjectOf(forwardSource, thread.subject),
           to: forwardSource.toEmails,
           text: decodeHtmlEntities(
             formatEmailBody(forwardSource.bodyText)

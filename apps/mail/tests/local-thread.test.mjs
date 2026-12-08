@@ -42,6 +42,7 @@ const rows = [
     bcc: [{ name: "Bo", email: "bo@hidden.test" }],
   }),
   row("m3", 3_000, ann, {
+    subject: "Undeliverable: Plans",
     unread: true,
     body: {
       text: "see file",
@@ -83,6 +84,11 @@ suite(async () => {
   check("participants name Ann and You", detail.participants.join(",") === "Ann Sender,You", detail.participants);
   check("the mailbox's own message is marked own", detail.messages[1].own === true && detail.messages[0].own === false);
   check("our own message carries its Bcc", detail.messages[1].bccEmails?.join(",") === "bo@hidden.test", detail.messages[1].bccEmails);
+  check(
+    "each message keeps its own subject even when a later message changes the thread subject",
+    detail.messages[1].subject === "Plans" && detail.messages[2].subject === "Undeliverable: Plans",
+    `${detail.messages[1].subject} | ${detail.messages[2].subject}`
+  );
   check("a message from somebody else carries no Bcc", !("bccEmails" in detail.messages[0]) && !("bccEmails" in detail.messages[2]));
   check("a file is named by its IMAP section", detail.messages[2].attachments[0].attachmentId === "imap:2", detail.messages[2].attachments);
   check("opening marks the thread read in the copy", marks.length === 1 && marks[0].unread === false, JSON.stringify(marks));

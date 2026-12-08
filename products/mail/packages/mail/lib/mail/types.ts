@@ -136,6 +136,14 @@ export type MailAttachment = {
 
 export type MailMessage = {
   id: string;
+  /**
+   * This message's own Subject header when the source carries it.
+   *
+   * A later bounce or renamed reply changes `thread.subject`, so forwarding
+   * or reusing an earlier message reads its own subject rather than the
+   * thread's newest one.
+   */
+  subject?: string;
   fromName: string;
   fromEmail: string;
   toEmails: string[];

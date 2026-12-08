@@ -14,6 +14,7 @@
 
 import { mailApiFetch, mailApiJson } from "@/lib/mail/api";
 import { attachmentUrl } from "@/lib/mail/attachment-save";
+import { forwardSubjectOf, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import type { DraftAttachmentSnapshot, ThreadMailDraft } from "@/lib/mail/local-drafts";
 import type { MailThreadDetail } from "@/lib/mail/types";
 
@@ -31,9 +32,7 @@ async function base64Of(blob: Blob): Promise<string> {
 }
 
 /** The subject a forward of this thread starts with, as the composer gives it. */
-export function forwardSubjectOf(threadSubject: string): string {
-  return /^fwd?:/i.test(threadSubject) ? threadSubject : `Fwd: ${threadSubject}`;
-}
+export { forwardSubjectOf };
 
 export async function forwardDraftParts(
   draft: Pick<ThreadMailDraft, "account" | "threadId" | "subject" | "quoteMessageId">,
@@ -82,5 +81,9 @@ export async function forwardDraftParts(
   if (missing.length) {
     return { ok: false, reason: `Mail could not fetch the message's files: ${missing.join(", ")}. No forward was made.` };
   }
-  return { ok: true, subject: draft.subject?.trim() || forwardSubjectOf(thread.subject), files };
+  return {
+    ok: true,
+    subject: draft.subject?.trim() || forwardSubjectOf(sourceSubjectOf(source, thread.subject)),
+    files,
+  };
 }

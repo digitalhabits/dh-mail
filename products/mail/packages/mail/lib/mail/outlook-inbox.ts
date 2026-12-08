@@ -312,8 +312,10 @@ async function graphMessageToMailMessage(
     }
   }
 
+  const subject = (m.subject ?? "").trim();
   return {
     id: m.id,
+    ...(subject ? { subject } : null),
     fromName: from.name || from.email,
     fromEmail: from.email,
     toEmails: graphAddresses(m.toRecipients).map((p) => p.email),

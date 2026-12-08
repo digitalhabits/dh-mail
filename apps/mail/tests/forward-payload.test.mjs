@@ -65,4 +65,30 @@ suite(async () => {
 
   const partial = forwardPayload({ source: thread.messages[2], thread: { ...thread, totalMessageCount: 10 }, olderParts: [] });
   check("what is not loaded is said as not shown", /7 earlier messages not shown/.test(partial.text), partial.text);
+
+  // A later bounce or renamed message changes thread.subject, but forwarding an
+  // earlier message keeps that earlier message's own subject.
+  const sent = { ...msg("m10", "Alma", "12", "Seminar reading list."), subject: "Autumn seminar", own: true };
+  const bounce = {
+    ...msg("m11", "Postmaster", "12", "Address not found.", "<m10@example.org>"),
+    subject: "Undeliverable: Autumn seminar",
+  };
+  const bouncedThread = {
+    ...thread,
+    subject: bounce.subject,
+    messages: [sent, bounce],
+    totalMessageCount: 2,
+  };
+  const forwardedSent = forwardPayload({ source: sent, thread: bouncedThread, olderParts: [] });
+  check(
+    "forwarding an earlier message keeps its own subject instead of a later bounce's subject",
+    forwardedSent.subject === "Autumn seminar",
+    forwardedSent.subject
+  );
+  const forwardedBounce = forwardPayload({ source: bounce, thread: bouncedThread, olderParts: [] });
+  check(
+    "forwarding the bounce itself uses the bounce's subject",
+    forwardedBounce.subject === "Undeliverable: Autumn seminar",
+    forwardedBounce.subject
+  );
 });

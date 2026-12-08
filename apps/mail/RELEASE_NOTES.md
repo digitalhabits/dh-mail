@@ -1,5 +1,8 @@
 ## What is new
 
+**Forward subject fix in 0.14.2**
+- When you forward an earlier message in a conversation, Mail now keeps that message's own subject. A later bounce or a reply with a new subject no longer replaces it.
+
 **Sender address and fixes in 0.14.1**
 - The first message from each sender in a conversation now shows the address that it came from, on a line above the message. A sender can write any name, so the address is the part to check. Later messages from the same address do not repeat it.
 - A link in a PDF that you preview now opens in your browser. It no longer replaces the Mail window with the website.

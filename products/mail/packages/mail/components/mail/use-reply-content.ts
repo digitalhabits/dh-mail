@@ -34,6 +34,7 @@ import { emailsOfRecipients, type MailRecipient } from "@/lib/mail/contact-list-
 import type { OlderThreadPart } from "@/components/mail/use-thread-stream";
 import type { MailThreadDetail } from "@/lib/mail/types";
 import { replySubjectOf } from "@/lib/mail/reply-subject";
+import { forwardSubjectOf, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 
 export function useReplyContent({
   account,
@@ -65,10 +66,11 @@ export function useReplyContent({
    * here, for every part that needs it.
    */
   const replySubject = thread ? replySubjectOf(thread.subject) : "";
-  const forwardSubject = thread
-    ? /^fwd?:/i.test(thread.subject)
-      ? thread.subject
-      : `Fwd: ${thread.subject}`
+  const forwardBaseSubject = thread
+    ? sourceSubjectOf(forwardSource, thread.subject)
+    : "";
+  const forwardSubject = forwardBaseSubject
+    ? forwardSubjectOf(forwardBaseSubject)
     : "";
   /**
    * The subject this composer sends.

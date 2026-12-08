@@ -237,7 +237,7 @@ export async function withLocalCopies(
   detail = await withReplyMailbox(detail);
   const ids = detail.messages.map((m) => m.rfcMessageId);
   // The copies under each mailbox's own pause, as the copy path reads them.
-  const links = linksOf(detail.messages.map((m) => ({ ...m, subject: detail.subject })));
+  const links = linksOf(detail.messages.map((m) => ({ ...m, subject: m.subject ?? detail.subject })));
   const readCopies = async () => withoutHeldBack(detail.account, await copyRows(detail.account, ids, links));
   let extra = await readCopies().catch(() => []);
   const from = detail.hasOlder
@@ -631,6 +631,7 @@ function toMailMessage(row: StoredWithBody, threadAccount: string): MailMessage 
     normalizeEmail(row.fromEmail) === normalizeEmail(account) || isOwnOrgAddress(row.fromEmail);
   return {
     id: row.messageId,
+    ...(row.subject?.trim() ? { subject: row.subject.trim() } : null),
     fromName: row.fromName,
     fromEmail: row.fromEmail,
     toEmails: row.to.map((a) => a.email),

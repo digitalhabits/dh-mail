@@ -25,6 +25,7 @@ import {
 } from "@/components/mail/draft-attachments";
 import { reactionQuoteText } from "@/lib/mail/reaction-message";
 import { messageStamp, shortDate } from "@/lib/mail/date-format";
+import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { SendLaterMenu, sendButtonWord } from "@/components/mail/SendLaterMenu";
 import { ComposerToolbar } from "@/components/mail/ComposerToolbar";
@@ -688,7 +689,7 @@ function ForwardSourceQuote({
   const header = [
     `From: ${from}`,
     `Date: ${messageStamp(forwardSource.sentAt)}`,
-    `Subject: ${m.thread?.subject ?? ""}`,
+    `Subject: ${sourceSubjectOf(forwardSource, m.thread?.subject ?? "")}`,
     `To: ${forwardSource.toEmails.join(", ")}`,
   ];
   const allowImages =

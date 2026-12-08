@@ -25,6 +25,7 @@ import {
   type DraftAttachmentSnapshot,
 } from "@/lib/mail/local-drafts";
 import { sanitizeEmailHtml, stripQuotedHtml } from "@/lib/mail/email-html";
+import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { plainTextToEditorHtml } from "@/lib/client-email-html";
 import { restoreAnchorsForEditing } from "@/lib/mail/soften-anchors";
 import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
@@ -195,7 +196,11 @@ export function useEditAsNew({
             toast.error(t("editAsNewFailed"));
             return;
           }
-          await editAsNewFromSource(row.account, json.thread.subject, source);
+          await editAsNewFromSource(
+            row.account,
+            sourceSubjectOf(source, json.thread.subject),
+            source
+          );
           return;
         }
 
@@ -231,7 +236,7 @@ export function useEditAsNew({
           toast.error(t("editAsNewEmpty"));
           return;
         }
-        await editAsNewFromSource(row.account, subject, source);
+        await editAsNewFromSource(row.account, sourceSubjectOf(source, subject), source);
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : t("editAsNewFailed")

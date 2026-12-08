@@ -41,6 +41,7 @@ import { MailBubble, messageSnippet } from "@/components/mail/MailBubble";
 import { ThreadOutboxBubbles } from "@/components/mail/ThreadOutboxBubbles";
 import { collectRefusedOutboxRfcIds, filterRefusedPhantomMessages } from "@/components/mail/thread-messages";
 import { formatShortcut } from "@/lib/mail/shortcuts";
+import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
 import { SignatureDialog } from "@/components/mail/SignatureDialog";
@@ -490,7 +491,7 @@ export function ThreadMessages({
                       <MailBubble
                         message={m}
                         account={m.account ?? account}
-                        subject={thread.subject}
+                        subject={sourceSubjectOf(m, thread.subject)}
                         defaultAllowImages={inPeople}
                         zoom={zoom}
                         meta={metaById.get(m.id)}
@@ -561,7 +562,7 @@ export function ThreadMessages({
                   <MailBubble
                     message={m}
                     account={m.account ?? account}
-                    subject={thread.subject}
+                    subject={sourceSubjectOf(m, thread.subject)}
                     defaultAllowImages={inPeople}
                     sendStatus={outboxStatus}
                     sendError={outboxEntry?.error}

@@ -51,8 +51,10 @@ async function gmailMailMessage(
       ? await resolveInlineImages(token, m, bodyHtml)
       : undefined;
   const attachments = extractAttachments(m, bodyHtml ?? "");
+  const subject = headerValue(m, "Subject").trim();
   return {
     id: m.id,
+    ...(subject ? { subject } : null),
     fromName: from.name || from.email,
     fromEmail: from.email,
     toEmails: parseAddressList(headerValue(m, "To")).map((p) => p.email),

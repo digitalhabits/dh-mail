@@ -15,6 +15,7 @@ import { useChatStyle } from "@/components/mail/use-chat-style";
 import { useComposerAttachments } from "@/components/mail/use-composer-attachments";
 import { useForwardFiles } from "@/components/mail/use-forward-files";
 import { findLoadedMessage } from "@/components/mail/thread-messages";
+import { forwardSubjectOf, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { replyTargets } from "@/lib/mail/reply-target";
 import { useComposerHome } from "@/components/mail/use-composer-home";
 import { useThreadComposerState } from "@/components/mail/use-thread-composer";
@@ -530,6 +531,8 @@ export function useReplyFlow({
     ]
   );
   const forwardMessage = React.useCallback((messageId: string) => {
+    const picked = findLoadedMessage(thread, olderParts, messageId);
+    const baseSubject = thread ? sourceSubjectOf(picked, thread.subject) : "";
     openComposer({
       quoteMessageId: messageId,
       mode: "forward",
@@ -538,12 +541,14 @@ export function useReplyFlow({
       showPreview: false,
       reply: "",
       updateRecordsAfterSend: false,
+      subjectDraft: baseSubject ? forwardSubjectOf(baseSubject) : "",
+      subjectOpen: false,
       // Forwards start without recipients, so open the chip editor right away.
       editRecipients: true,
     });
     // The files on the message go with it, as they do for a forward from the
     // header. Without this, a forward from a bubble left them behind.
-    beginForwardFiles(findLoadedMessage(thread, olderParts, messageId));
+    beginForwardFiles(picked);
     focusWhenReady(() => recipientInputRef.current);
   }, [openComposer, beginForwardFiles, olderParts, thread, recipientInputRef]);
   return { adoptStoredDraft, bringBackPopout, cardHadComposer, chatStyleBusy, closeDiaryProposal, closeFloatingCardRef, diaryBusy, diaryProposal, discardComposer, dismissDraftNotes, draftNotes, draftReplyWithAssist, draftWorking, draftingReply, floatReply, forwardMessage, popOutThread, popoutOpen, printThread, proposeDiaryFromThread, replyQuoting, replyText, requestDiscard, restoreDraftBrief, setChatStyle, signsReply, startReply, stopDraft, updateRecordsFromThread };
