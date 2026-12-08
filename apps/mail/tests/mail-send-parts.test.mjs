@@ -11,6 +11,7 @@
 import { sendMailMessage } from "@/lib/mail/inbox";
 import { ALMA, fakeMailProviders, fakeMailStore, GMAIL, OUTLOOK, rawOfGmailSend } from "./fake-mail.mjs";
 import { check, suite } from "./harness.mjs";
+import { decodeMimeParts } from "./mime-decode.mjs";
 
 const message = (account, extra = {}) => ({
   account,
@@ -35,18 +36,9 @@ async function gmailRaw(extra) {
   return send ? rawOfGmailSend(send) : "";
 }
 
-/** Every base64 part of a raw message, decoded, with its own headers. */
+/** Every leaf part of a raw message, decoded, with its own headers. */
 function parts(raw) {
-  const out = [];
-  for (const chunk of raw.split(/\r\n--=_redd_[a-z]+_[0-9a-z]+(?:--)?\r?\n?/)) {
-    const at = chunk.indexOf("\r\n\r\n");
-    if (at < 0) continue;
-    const head = chunk.slice(0, at);
-    if (!/Content-Transfer-Encoding: base64/i.test(head)) continue;
-    const body = Buffer.from(chunk.slice(at + 4).replace(/\s+/g, ""), "base64").toString("utf8");
-    out.push({ head, body });
-  }
-  return out;
+  return decodeMimeParts(raw);
 }
 
 async function refusal(input) {
@@ -66,6 +58,7 @@ suite(async () => {
   check("a file makes the message multipart/mixed", /Content-Type: multipart\/mixed/.test(raw));
   const file = parts(raw).find((p) => /Content-Disposition: attachment/.test(p.head));
   check("the file goes as an attachment, with its name", /filename="chair-count\.txt"/.test(file?.head || ""), file?.head);
+  check("the file attachment stays base64 encoded", file?.encoding === "base64", file?.encoding);
   check("with its bytes", file?.body === "twelve", file?.body);
   check("and the words still go as text and html", /multipart\/alternative/.test(raw));
 
@@ -75,7 +68,7 @@ suite(async () => {
   check("and nothing is hung off the end as a file", !/multipart\/mixed/.test(raw));
   const pic = parts(raw).find((p) => /Content-ID: <[^>]+>/.test(p.head));
   const cid = pic?.head.match(/Content-ID: <([^>]+)>/)?.[1];
-  check("the picture is its own part, inline, with a Content-ID", Boolean(cid) && /Content-Disposition: inline/.test(pic.head), pic?.head);
+  check("the picture is its own part, inline, with a Content-ID", Boolean(cid) && /Content-Disposition: inline/.test(pic.head) && pic.encoding === "base64", pic?.head);
   const html = parts(raw).find((p) => /text\/html/.test(p.head))?.body || "";
   check("the body refers to it by cid:, not data:", html.includes(`cid:${cid}`) && !html.includes("data:image"), html.slice(0, 200));
 

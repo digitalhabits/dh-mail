@@ -62,6 +62,7 @@ import { utf8ToBase64 } from "@/lib/base64";
 import { discardGmailDraft, discardOutlookDraft } from "@/lib/mail/inbox-drafts";
 import { newRfcMessageId, translateGmailError } from "@/lib/mail/inbox-gmail-common";
 import { outgoingHeaderLines } from "@/lib/mail/mime-header";
+import { encodeQuotedPrintable } from "@/lib/mail/quoted-printable";
 import {
   forwardLinkHeaders,
   forwardedHtml,
@@ -76,8 +77,12 @@ function encodeSubject(subject: string): string {
   return `=?UTF-8?B?${utf8ToBase64(subject)}?=`;
 }
 
-function base64Wrapped(text: string): string {
-  return utf8ToBase64(text).replace(/(.{76})/g, "$1\r\n");
+function mimeBoundary(kind: "alt" | "rel" | "mix"): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+      : `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+  return `=_dh_${kind}_${Date.now().toString(36)}_${random}`;
 }
 
 /** Wrap already-encoded standard base64 at 76 chars (MIME). */
@@ -700,7 +705,7 @@ function gmailRawMessage({
 }): string {
   const buildAlternative = (): { headers: string[]; body: string } => {
     if (htmlBody !== null) {
-      const boundary = `=_redd_alt_${Date.now().toString(36)}`;
+      const boundary = mimeBoundary("alt");
       return {
         headers: [
           `Content-Type: multipart/alternative; boundary="${boundary}"`,
@@ -708,14 +713,14 @@ function gmailRawMessage({
         body: [
           `--${boundary}`,
           'Content-Type: text/plain; charset="UTF-8"',
-          "Content-Transfer-Encoding: base64",
+          "Content-Transfer-Encoding: quoted-printable",
           "",
-          base64Wrapped(plainBody),
+          encodeQuotedPrintable(plainBody),
           `--${boundary}`,
           'Content-Type: text/html; charset="UTF-8"',
-          "Content-Transfer-Encoding: base64",
+          "Content-Transfer-Encoding: quoted-printable",
           "",
-          base64Wrapped(htmlBody),
+          encodeQuotedPrintable(htmlBody),
           `--${boundary}--`,
         ].join("\r\n"),
       };
@@ -723,9 +728,9 @@ function gmailRawMessage({
     return {
       headers: [
         'Content-Type: text/plain; charset="UTF-8"',
-        "Content-Transfer-Encoding: base64",
+        "Content-Transfer-Encoding: quoted-printable",
       ],
-      body: base64Wrapped(plainBody),
+      body: encodeQuotedPrintable(plainBody),
     };
   };
 
@@ -748,7 +753,7 @@ function gmailRawMessage({
   const buildRelated = (): { headers: string[]; body: string } => {
     const alt = buildAlternative();
     if (!inlineParts.length) return alt;
-    const related = `=_redd_rel_${Date.now().toString(36)}`;
+    const related = mimeBoundary("rel");
     const parts: string[] = [`--${related}`, ...alt.headers, "", alt.body];
     for (const image of inlineParts) {
       const filename = sanitizeMimeFilename(image.filename);
@@ -775,7 +780,7 @@ function gmailRawMessage({
 
   if (fileParts.length) {
     const alt = buildRelated();
-    const mixed = `=_redd_mix_${Date.now().toString(36)}`;
+    const mixed = mimeBoundary("mix");
     const parts: string[] = [
       ...headers,
       `Content-Type: multipart/mixed; boundary="${mixed}"`,

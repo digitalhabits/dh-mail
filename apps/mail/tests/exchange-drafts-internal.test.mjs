@@ -19,6 +19,7 @@ import { discardProviderDraft, listProviderDrafts, sendMailMessage } from "@/lib
 
 import { installExchangeDraftCopy } from "../src/exchange-draft-copy";
 import { check, suite } from "./harness.mjs";
+import { decodeMimeParts } from "./mime-decode.mjs";
 
 const EX = "someone@mail.example.com";
 
@@ -147,7 +148,8 @@ suite(async () => {
   const copies = of("mail_ews_save_draft");
   check("one copy for a burst of writes", copies.length === 1, copies.length);
   const mime = decode(copies[0]?.mime ?? "");
-  check("the copy has the subject, the recipient, and the last words", /Subject: Budget/.test(mime) && /To: dana@example.com/.test(mime) && Buffer.from(mime.split("base64\r\n\r\n")[1]?.split("\r\n")[0] ?? "", "base64").toString().includes("and more"));
+  const draftBody = decodeMimeParts(mime).map((p) => p.body).join("\n");
+  check("the copy has the subject, the recipient, and the last words", /Subject: Budget/.test(mime) && /To: dana@example.com/.test(mime) && draftBody.includes("and more"));
   window.dispatchEvent(new CustomEvent("dh-mail-draft-written", { detail: { draft: { ...draft, body: "<p>First words, and more.</p>", caret: 5 } } }));
   await wait(80);
   check("a caret move saves nothing", of("mail_ews_save_draft").length === 1);

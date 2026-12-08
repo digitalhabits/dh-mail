@@ -29,6 +29,31 @@ export function headerLine(name: string, value: string): string {
   return `${name}: ${headerValue(value)}`;
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : String(value);
+}
+
+/**
+ * Format a Date as an RFC 5322 UTC Date header value.
+ *
+ * Example: `Tue, 08 Dec 2026 20:04:00 +0000`.
+ * Uses the current time if the input is omitted or invalid.
+ */
+export function formatMimeDate(input?: Date): string {
+  const date = input && Number.isFinite(input.getTime()) ? input : new Date();
+  const dayName = WEEKDAYS[date.getUTCDay()];
+  const day = pad2(date.getUTCDate());
+  const month = MONTHS[date.getUTCMonth()];
+  const year = date.getUTCFullYear();
+  const hours = pad2(date.getUTCHours());
+  const minutes = pad2(date.getUTCMinutes());
+  const seconds = pad2(date.getUTCSeconds());
+  return `${dayName}, ${day} ${month} ${year} ${hours}:${minutes}:${seconds} +0000`;
+}
+
 /** What goes on the envelope of one outgoing message. */
 export type OutgoingHeaderInput = {
   /** The From value, already formatted (see formatFromHeader). */
@@ -38,6 +63,8 @@ export type OutgoingHeaderInput = {
   bcc?: string[];
   /** The Subject value, already encoded for ASCII. */
   subject: string;
+  /** RFC 5322 Date value, or a Date object. Defaults to the current time. */
+  date?: Date | string;
   messageId: string;
   inReplyTo?: string;
   references?: string;
@@ -49,6 +76,10 @@ export function outgoingHeaderLines(input: OutgoingHeaderInput): string[] {
   const to = list(input.to);
   const cc = list(input.cc ?? []);
   const bcc = list(input.bcc ?? []);
+  const date =
+    typeof input.date === "string"
+      ? headerValue(input.date) || formatMimeDate()
+      : formatMimeDate(input.date);
   const inReplyTo = headerValue(input.inReplyTo ?? "");
   const references = headerValue(input.references ?? "");
   return [
@@ -59,6 +90,7 @@ export function outgoingHeaderLines(input: OutgoingHeaderInput): string[] {
     ...(cc ? [headerLine("Cc", cc)] : []),
     ...(bcc ? [headerLine("Bcc", bcc)] : []),
     headerLine("Subject", input.subject),
+    headerLine("Date", date),
     headerLine("Message-ID", input.messageId),
     ...(inReplyTo ? [headerLine("In-Reply-To", inReplyTo)] : []),
     ...(references ? [headerLine("References", references)] : []),

@@ -1,5 +1,8 @@
 ## What is new
 
+**Deliverability fix in 0.14.3**
+- Outgoing messages now encode plain text and HTML as quoted-printable instead of base64, and include a standard Date header. This matches other mail clients and prevents corporate spam filters from flagging normal mail.
+
 **Forward subject fix in 0.14.2**
 - When you forward an earlier message in a conversation, Mail now keeps that message's own subject. A later bounce or a reply with a new subject no longer replaces it.
 

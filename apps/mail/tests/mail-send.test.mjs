@@ -19,6 +19,7 @@ import {
   rawOfGmailSend,
 } from "./fake-mail.mjs";
 import { check, suite } from "./harness.mjs";
+import { decodeMimeParts } from "./mime-decode.mjs";
 
 /** The rendered signature block, as both providers must send it. */
 const SIGNATURE_BLOCK = /<div style="margin-top:16px;font-size:13px;line-height:1.5;color:#444">Sigrid Sten<br><a href="https:\/\/vaerksted\.example" style="color:#444;text-decoration:underline">/;
@@ -56,18 +57,25 @@ suite(async () => {
   check("gmail: it threads under the tip",
     /^In-Reply-To: <g3m2@gmail\.com>$/m.test(raw) &&
       /^References: <g3m1@example\.org> <g3m2@gmail\.com>$/m.test(raw));
+  check("gmail: Date header is valid RFC 5322",
+    /^Date: (Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} \+0000$/m.test(raw),
+    raw.match(/^Date:.*$/m)?.[0]);
   check("gmail: the body goes as text and html",
     /multipart\/alternative/.test(raw) && /text\/plain/.test(raw) && /text\/html/.test(raw));
 
-  // The parts are base64. Decode each to read what the reader would see.
-  const decoded = raw.split(/\r\n\r\n/).slice(1)
-    .map((part) => Buffer.from(part.replace(/--=_redd.*$/gms, "").replace(/\s+/g, ""), "base64").toString("utf8"))
-    .join("\n");
+  // Text and HTML parts use quoted-printable rather than base64.
+  const leafParts = decodeMimeParts(raw);
+  const plainPart = leafParts.find((p) => /text\/plain/i.test(p.contentType));
+  const htmlPart = leafParts.find((p) => /text\/html/i.test(p.contentType));
+  check("gmail: text and html parts use quoted-printable",
+    plainPart?.encoding === "quoted-printable" && htmlPart?.encoding === "quoted-printable",
+    `${plainPart?.encoding} / ${htmlPart?.encoding}`);
   check("gmail: the plain part carries the words and the signature as text",
-    decoded.includes("Thursday is fine.") && decoded.includes("Sigrid Sten\nVærksted"),
-    decoded.slice(0, 200));
+    Boolean(plainPart?.body.includes("Thursday is fine.")) &&
+      Boolean(plainPart?.body.replace(/\r\n/g, "\n").includes("Sigrid Sten\nVærksted")),
+    plainPart?.body.slice(0, 200));
   check("gmail: the html part carries the styled signature",
-    SIGNATURE_BLOCK.test(decoded), decoded.match(/<div style="margin-top:16px[^>]*>[^<]*/)?.[0]);
+    SIGNATURE_BLOCK.test(htmlPart?.body ?? ""), htmlPart?.body.match(/<div style="margin-top:16px[^>]*>[^<]*/)?.[0]);
 
   // ---- Outlook, a reply ---------------------------------------------------------
   ({ calls } = fakeMailStore());

@@ -25,6 +25,7 @@ import {
 } from "@/lib/mail/inbox";
 
 import { check, suite } from "./harness.mjs";
+import { decodeMimeParts } from "./mime-decode.mjs";
 
 const EX = "someone@mail.example.com";
 
@@ -120,10 +121,11 @@ globalThis.window = {
 
 const decode = (b64) => Buffer.from(b64, "base64").toString("utf8");
 const header = (mime, name) => mime.split("\r\n\r\n")[0].split("\r\n").find((l) => l.toLowerCase().startsWith(`${name.toLowerCase()}:`)) ?? "";
-/** Every base64 part's text, decoded, so the words can be read. */
+/** Every decoded part's text, so the words can be read. */
 const parts = (mime) =>
-  [...mime.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)(?:\r\n--|$)/g)]
-    .map((m) => Buffer.from(m[1].replace(/\s+/g, ""), "base64").toString("utf8"))
+  decodeMimeParts(mime)
+    .filter((p) => !/Content-Disposition:\s*attachment/i.test(p.head))
+    .map((p) => p.body)
     .join("\n");
 
 suite(async () => {
@@ -150,6 +152,7 @@ suite(async () => {
   check("and beside it, for a server that drops the header", sent[0]?.bcc?.join(",") === "hidden@example.com");
   check("a reply names what it answers", header(mime, "In-Reply-To") === "In-Reply-To: <m1@mail.example.com>");
   check("and its thread", header(mime, "References").includes("<m0@mail.example.com>"));
+  check("Date is in the MIME", /^Date: .+\+0000$/.test(header(mime, "Date")), header(mime, "Date"));
   check("the file is a part of its own", /Content-Disposition: attachment; filename="plan.pdf"/.test(mime));
   check("the words and the signature are in the body", parts(mime).includes("Monday is fine.") && parts(mime).includes("The Workshop"));
 

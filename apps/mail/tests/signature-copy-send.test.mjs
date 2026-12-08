@@ -22,6 +22,7 @@ import {
   SIGNATURE,
 } from "./fake-mail.mjs";
 import { check, suite } from "./harness.mjs";
+import { decodeMimeParts } from "./mime-decode.mjs";
 
 /** The copy: the English title in place of the Danish one. */
 const COPY = "<p>Sigrid Sten</p><p>Head of the Boat Workshop</p>";
@@ -44,13 +45,9 @@ async function gmailParts(extra) {
   const send = requests.find((r) => r.url.endsWith("/messages/send"));
   const raw = send ? rawOfGmailSend(send) : "";
   const out = { text: "", html: "", store };
-  for (const chunk of raw.split(/\r\n--=_redd_[a-z]+_[0-9a-z]+(?:--)?\r?\n?/)) {
-    const at = chunk.indexOf("\r\n\r\n");
-    if (at < 0) continue;
-    const head = chunk.slice(0, at);
-    const body = Buffer.from(chunk.slice(at + 4).replace(/\s+/g, ""), "base64").toString("utf8");
-    if (/text\/plain/i.test(head)) out.text = body;
-    if (/text\/html/i.test(head)) out.html = body;
+  for (const part of decodeMimeParts(raw)) {
+    if (/text\/plain/i.test(part.contentType)) out.text = part.body.replace(/\r\n/g, "\n");
+    if (/text\/html/i.test(part.contentType)) out.html = part.body.replace(/\r\n/g, "\n");
   }
   return out;
 }
