@@ -628,7 +628,7 @@ export function ThreadMessages({
                       look="links"
                       onDelete={() => void actOnScheduled(held.id, "delete")}
                       onUnschedule={() => void actOnScheduled(held.id, "unschedule")}
-                      onEdit={() => editScheduled(held)}
+                      onEdit={() => void editScheduled(held)}
                       onSendNow={() => void actOnScheduled(held.id, "sendNow")}
                       changeTime={
                         held.reschedulable ? (

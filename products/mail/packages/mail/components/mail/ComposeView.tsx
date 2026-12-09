@@ -835,6 +835,7 @@ function ComposeFoot({
                     armed={armedSendAt}
                     onArm={setArmedSendAt}
                     schedule={canSendLater}
+                    scheduleDisabled={!canSend && !editing}
                     onPick={(iso) => void send(iso)}
                     editing={editing}
                     onKeepAsDraft={editing ? keepAsDraft : undefined}

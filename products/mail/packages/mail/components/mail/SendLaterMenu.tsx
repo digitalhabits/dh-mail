@@ -56,6 +56,7 @@ export function SendLaterMenu({
   onPick,
   trigger,
   schedule = false,
+  scheduleDisabled = false,
   extras,
   contentClassName,
   editing = false,
@@ -84,6 +85,8 @@ export function SendLaterMenu({
    * on a forward, which leaves through a path that has nowhere to put a time.
    */
   schedule?: boolean;
+  /** Disable scheduling times while the message cannot be sent (for example, no recipient). */
+  scheduleDisabled?: boolean;
   extras?: SendMenuExtra[];
   /** For a menu opened over a dialog: a layer above it. */
   contentClassName?: string;
@@ -209,10 +212,17 @@ export function SendLaterMenu({
             ) : null}
             {(armed && onArm) || onKeepAsDraft ? <div className="mx-1.5 my-1 border-t border-stone-100" /> : null}
             {options.map((option) => (
-              <PresetRow key={option.id} label={option.label} detail={option.detail} onClick={() => choose(option.iso)} />
+              <PresetRow
+                key={option.id}
+                label={option.label}
+                detail={option.detail}
+                disabled={scheduleDisabled}
+                onClick={() => choose(option.iso)}
+              />
             ))}
             <PresetRow
               label={t("pickDateAndTime")}
+              disabled={scheduleDisabled}
               onClick={() => setPicking(true)}
               trailing={<ChevronRight className="h-4 w-4 shrink-0 text-stone-400" aria-hidden />}
             />

@@ -8,6 +8,7 @@
 import type { MailComposeSlice } from "@/components/mail/mail-page-slices";
 import { plainTextToEditorHtml } from "@/lib/client-email-html";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
+import { recipientsFromEmails } from "@/lib/mail/contact-list-types";
 import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
 import type { OutboxAttachment, UnscheduleResult } from "@/lib/mail/inbox";
 import {
@@ -17,6 +18,7 @@ import {
   type ComposeMailDraft,
   type DraftAttachmentSnapshot,
 } from "@/lib/mail/local-drafts";
+import type { ComposerPatch } from "@/lib/mail/thread-composer-state";
 import type { MailScheduledMessage } from "@/lib/mail/types";
 
 /** A held message as a new-message draft on this computer: for Edit and Unschedule. */
@@ -43,6 +45,55 @@ export function draftFromHeld(
     // A draft's words were kept without the signature, which goes on at the
     // send. An outbox message's words carry it already.
     includeSignature: !held.signed,
+  };
+}
+
+/**
+ * A held or outbox reply back in the thread composer.
+ *
+ * Opening the composer must populate its recipients: `initialComposerState`
+ * starts with an empty `toList`, so omitting `toList` leaves the Send button
+ * disabled and Send later silent.
+ */
+export function threadReplyPatchFromHeld(
+  held: MailScheduledMessage,
+  options: {
+    account: string;
+    threadReply?: { to: string[]; cc: string[] } | null;
+    defaultIncludeSignature: boolean;
+    html?: string | null;
+    text?: string;
+    cc?: string[];
+  }
+): ComposerPatch {
+  const to = held.to.length ? held.to : (options.threadReply?.to ?? []);
+  const cc = options.cc?.length
+    ? options.cc
+    : held.cc.length
+      ? held.cc
+      : held.to.length
+        ? []
+        : (options.threadReply?.cc ?? []);
+  const bcc = held.bcc ?? [];
+  const html = options.html !== undefined ? options.html : held.bodyHtml;
+  const text = options.text !== undefined ? options.text : held.bodyText;
+  return {
+    mode: "reply",
+    fromAccount: held.account || options.account,
+    toList: recipientsFromEmails(to),
+    ccList: recipientsFromEmails(cc),
+    showCc: cc.length > 0,
+    bccList: recipientsFromEmails(bcc),
+    showBcc: bcc.length > 0,
+    editRecipients: false,
+    includeSignature: held.signed ? false : options.defaultIncludeSignature,
+    signatureHtml: null,
+    showPreview: false,
+    updateRecordsAfterSend: false,
+    quoteMessageId: null,
+    reply: html
+      ? dropOwnInkForEditing(dropRemoteImagesForEditing(html))
+      : plainTextToEditorHtml(text),
   };
 }
 

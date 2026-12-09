@@ -14,7 +14,7 @@ import { toastSink } from "sonner";
 
 import { setMailApiTransport } from "@/lib/mail/api";
 import { listMailDrafts, saveComposeDraft } from "@/lib/mail/local-drafts";
-import { editHeldInComposer } from "@/lib/mail/scheduled-held";
+import { editHeldInComposer, threadReplyPatchFromHeld } from "@/lib/mail/scheduled-held";
 import { deleteEditedOriginal, keepEditAsDraft } from "@/components/mail/scheduled-undo";
 
 import { check, suite } from "./harness.mjs";
@@ -158,4 +158,42 @@ suite(async () => {
   runUndoTimers();
   await settle();
   check("then the scheduled message is deleted", calls.join() === "delete:12", JSON.stringify(calls));
+
+  // Editing a scheduled reply in its thread keeps its recipients, Cc/Bcc, and signature choice.
+  const patch = threadReplyPatchFromHeld(
+    held({ to: ["bo@example.org"], cc: ["ida@example.org"], bcc: ["nils@example.org"], signed: true }),
+    {
+      account: "vera@example.org",
+      threadReply: { to: ["other@example.org"], cc: [] },
+      defaultIncludeSignature: true,
+    }
+  );
+  check(
+    "editing a scheduled reply keeps its To, Cc, and Bcc",
+    patch.toList?.map((r) => r.email).join(",") === "bo@example.org" &&
+      patch.ccList?.map((r) => r.email).join(",") === "ida@example.org" &&
+      patch.bccList?.map((r) => r.email).join(",") === "nils@example.org" &&
+      patch.showCc === true &&
+      patch.showBcc === true,
+    JSON.stringify({ to: patch.toList, cc: patch.ccList, bcc: patch.bccList })
+  );
+  check(
+    "a scheduled reply whose body already carries a signature does not add a second one",
+    patch.includeSignature === false
+  );
+  const fallback = threadReplyPatchFromHeld(
+    held({ to: [], cc: [], signed: false }),
+    {
+      account: "vera@example.org",
+      threadReply: { to: ["bo@example.org"], cc: ["ida@example.org"] },
+      defaultIncludeSignature: true,
+    }
+  );
+  check(
+    "when a held reply lists no recipients, editing falls back to the thread's reply targets",
+    fallback.toList?.map((r) => r.email).join(",") === "bo@example.org" &&
+      fallback.ccList?.map((r) => r.email).join(",") === "ida@example.org" &&
+      fallback.includeSignature === true,
+    JSON.stringify({ to: fallback.toList, cc: fallback.ccList, sig: fallback.includeSignature })
+  );
 });

@@ -842,6 +842,11 @@ function ComposerSendBar({
     t,
     toList,
   } = m;
+  const canSend =
+    !sending &&
+    emailsOfRecipients(toList).length > 0 &&
+    attachmentsReady &&
+    (forwarding || Boolean(replyText.trim()) || attachItems.length > 0);
   return (
     /* The card's foot: an ordinary row under the letter, which scrolls
        above it (useComposerMoreBelow). */
@@ -875,12 +880,7 @@ function ComposerSendBar({
             title={`${t(forwarding ? "actionForward" : "send")} (${formatShortcut(
               shortcuts.send
             )})`}
-            disabled={
-              sending ||
-              !emailsOfRecipients(toList).length ||
-              !attachmentsReady ||
-              (!forwarding && !replyText.trim() && !attachItems.length)
-            }
+            disabled={!canSend}
             data-send-main=""
             onClick={() => void (forwarding ? sendForward() : send())}
           >
@@ -901,6 +901,7 @@ function ComposerSendBar({
             armed={forwarding ? null : armedSendAt}
             onArm={setArmedSendAt}
             schedule={canSendLater}
+            scheduleDisabled={!canSend}
             onPick={(iso) => void (forwarding ? sendForward(iso) : send(iso))}
             extras={[
               ...(mailHasTeamRecords() &&

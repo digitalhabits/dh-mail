@@ -1,5 +1,9 @@
 ## What is new
 
+**Scheduled reply edit fix in 0.14.5**
+- When you edit a scheduled reply in a conversation, Mail now keeps its recipients and attachments, so Send at works right away.
+- When a message has no recipient or nothing to send, the Send later menu disables its time options.
+
 **Mail list fixes in 0.14.4**
 - When you open a stack of conversations from one sender, a conversation from the day before now says "Yesterday". Before, it showed only a clock time, and it looked newer than the conversations above it.
 - The last row of the mail list has no line under it.

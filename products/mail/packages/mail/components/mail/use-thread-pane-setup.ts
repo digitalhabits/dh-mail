@@ -22,7 +22,9 @@ import {
 } from "@/components/mail/use-thread-toolbar-fold";
 import { useMailShortcuts } from "@/lib/mail/use-mail-shortcuts";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
-import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
+import { mailApiJson as apiJson } from "@/lib/mail/api";
+import type { UnscheduleResult } from "@/lib/mail/inbox";
+import { threadReplyPatchFromHeld } from "@/lib/mail/scheduled-held";
 import {
   canReadAttachmentText,
   isReadableAttachment,
@@ -224,6 +226,7 @@ export function useThreadPaneLate({
   setReplacesScheduled,
   setReplyFocus,
   shortcuts,
+  signsReply,
   skipOpenPinRef,
   startForward,
   startReply,
@@ -234,7 +237,7 @@ export function useThreadPaneLate({
   Pick<ReturnType<typeof useReplyState>, "actOnThreadOutbox" | "mode" | "setQuoteMessageId" | "setReplyFocus"> &
   Pick<ReturnType<typeof useReplySpace>, "forwarding" | "replaceAttachments" | "scrollRef" | "setOriginalOf"> &
   Pick<ReturnType<typeof useComposerAndStream>, "focusReply" | "openComposer" | "pinchRef" | "skipOpenPinRef"> &
-  Pick<ReturnType<typeof useReplyFlow>, "adoptStoredDraft" | "floatReply" | "forwardMessage" | "popOutThread" | "printThread" | "replyQuoting" | "startReply"> &
+  Pick<ReturnType<typeof useReplyFlow>, "adoptStoredDraft" | "floatReply" | "forwardMessage" | "popOutThread" | "printThread" | "replyQuoting" | "signsReply" | "startReply"> &
   Pick<ReturnType<typeof useThreadSending>, "dropSettledOutboxRows" | "quoteFromMessage" | "resetOutbox" | "send" | "sendForward" | "sendQuickReply" | "setReplacesScheduled" | "startForward"> &
   { account: ThreadPaneProps["account"]; floating: ThreadPaneProps["floating"]; forwardMessageId: ThreadPaneProps["forwardMessageId"]; inPeople: ThreadPaneProps["inPeople"]; onChatThreadChanged: ThreadPaneProps["onChatThreadChanged"]; onEditAsNew: ThreadPaneProps["onEditAsNew"]; onForwardStarted: ThreadPaneProps["onForwardStarted"]; onPendingActionDone: ThreadPaneProps["onPendingActionDone"]; onUnfloatReply: ThreadPaneProps["onUnfloatReply"]; pendingAction: ThreadPaneProps["pendingAction"]; threadId: ThreadPaneProps["threadId"] }) {
   /* The window comes to the front: look for a draft from the pop-out. The
@@ -244,30 +247,57 @@ export function useThreadPaneLate({
     window.addEventListener("focus", adoptStoredDraft);
     return () => window.removeEventListener("focus", adoptStoredDraft);
   }, [adoptStoredDraft]);
-  /** Take it back into the composer: it stops being held, and it is a draft. */
+  /** Take it back into the composer: a copy to work on while the original stays held. */
   const editScheduled = React.useCallback(
-    (message: MailScheduledMessage) => {
-      openComposer({
-        mode: "reply",
-        reply: message.bodyHtml
-          ? dropOwnInkForEditing(dropRemoteImagesForEditing(message.bodyHtml))
-          : message.bodyText,
-      });
+    async (message: MailScheduledMessage) => {
+      const heldAccount = message.account || account;
+      openComposer(
+        threadReplyPatchFromHeld(message, {
+          account: heldAccount,
+          threadReply: thread?.reply,
+          defaultIncludeSignature: signsReply(),
+        })
+      );
       // A copy to work on: the original stays until this one is sent.
-      setReplacesScheduled({ account, id: message.id, sendAt: message.sendAt }); focusReply();
+      setReplacesScheduled({ account: heldAccount, id: message.id, sendAt: message.sendAt });
+      if (message.heldHere) {
+        // The outbox hands over its files and changes nothing (inbox-send.ts).
+        const result = await apiJson<Partial<UnscheduleResult>>("/api/mail/scheduled", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ account: heldAccount, id: message.id, action: "unschedule" }),
+        }).catch(() => null);
+        if (result?.kept === "local" && result.attachments?.length) {
+          replaceAttachments(
+            result.attachments.map((a, idx) => ({
+              id: `scheduled-${message.id}-${idx}`,
+              filename: a.filename,
+              mimeType: a.mimeType,
+              size: a.size,
+              contentBase64: a.contentBase64,
+              progress: 100,
+            }))
+          );
+        }
+      }
+      focusReply();
     },
-    [account, focusReply, openComposer, setReplacesScheduled]
+    [account, focusReply, openComposer, replaceAttachments, setReplacesScheduled, signsReply, thread]
   );
   /** Take a queued/failed persistent outbox message back into the reply composer. */
   const editThreadOutbox = React.useCallback(
     async (message: MailScheduledMessage) => {
       const content = await actOnThreadOutbox(message.id, "edit");
-      const html = content?.html ?? message.bodyHtml;
-      const text = content?.text ?? message.bodyText;
-      openComposer({
-        mode: "reply",
-        reply: html ? dropOwnInkForEditing(dropRemoteImagesForEditing(html)) : text,
-      });
+      openComposer(
+        threadReplyPatchFromHeld(message, {
+          account: message.account || account,
+          threadReply: thread?.reply,
+          defaultIncludeSignature: signsReply(),
+          html: content?.html ?? message.bodyHtml,
+          text: content?.text ?? message.bodyText,
+          cc: content?.cc,
+        })
+      );
       if (content?.attachments?.length) {
         replaceAttachments(
           content.attachments.map((a, idx) => ({
@@ -282,7 +312,7 @@ export function useThreadPaneLate({
       }
       focusReply();
     },
-    [actOnThreadOutbox, focusReply, openComposer, replaceAttachments]
+    [account, actOnThreadOutbox, focusReply, openComposer, replaceAttachments, signsReply, thread]
   );
   const bubbleActions = React.useCallback(
     (m: MailMessage) => ({

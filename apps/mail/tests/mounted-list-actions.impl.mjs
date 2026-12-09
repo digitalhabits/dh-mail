@@ -1677,6 +1677,25 @@ async function scheduledReplyAtTheEndOfItsThread() {
     "the held reply stands at the end of its thread"
   );
   pass("a reply the provider is holding stands at the end of its thread");
+
+  // Edit on the held reply opens the composer with its recipient and an active "Send at …" button.
+  const editBtn = [...document.querySelectorAll("button")].find(
+    (b) => (b.textContent || "").trim() === "Edit"
+  );
+  assert(editBtn, "the held reply offers Edit");
+  clickEl(editBtn);
+  await sleep(300);
+  const composerText = document.querySelector("[data-mail-reply-open]")?.textContent || "";
+  assert(
+    composerText.includes("merle@sangkor.example") && !composerText.includes("add recipient"),
+    `Edit carries the held reply's recipient: ${composerText}`
+  );
+  const sendMain = document.querySelector("[data-send-main]");
+  assert(
+    sendMain && !sendMain.disabled && (sendMain.textContent || "").includes("Send at "),
+    `Send at … is enabled when editing a scheduled reply: disabled=${sendMain?.disabled}, text=${sendMain?.textContent}`
+  );
+  pass("Edit on a scheduled reply keeps its recipient so Send at … stays enabled");
 }
 
 /** The thread the list draws first: the pinned band stands above the rest. */

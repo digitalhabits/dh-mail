@@ -104,16 +104,19 @@ export function PresetRow({
   detail,
   onClick,
   trailing,
+  disabled,
 }: {
   label: React.ReactNode;
   detail?: React.ReactNode;
   onClick: () => void;
   trailing?: React.ReactNode;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
-      className="mail-menu-pick flex w-full items-center justify-between gap-3 rounded-control px-2.5 py-1.5 text-left text-sm"
+      disabled={disabled}
+      className="mail-menu-pick flex w-full items-center justify-between gap-3 rounded-control px-2.5 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40"
       onClick={onClick}
     >
       <span className="min-w-0 font-semibold text-stone-800">{label}</span>
