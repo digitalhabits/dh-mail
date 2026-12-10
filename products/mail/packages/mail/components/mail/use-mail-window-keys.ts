@@ -15,6 +15,11 @@
  *
  * One effect: the listener. The page calls this hook where it always
  * stood. New window keys go in this file, not in MailPage.
+ *
+ * `useSyncKey` is a second hook with a listener of its own, for Command+R.
+ * The Sync action is made after the place where the page calls the first
+ * hook, and that place must not move: the order of the listeners decides
+ * who answers Escape.
  */
 
 import * as React from "react";
@@ -33,6 +38,7 @@ import { rowStandsFor, threadKey } from "@/lib/mail/thread-copies";
 import type { MailThreadSummary } from "@/lib/mail/types";
 import { typesWithAltGraph } from "@/lib/mail/host-os";
 import { nextUiScaleStop } from "@/lib/mail/ui-scale";
+import { isSyncKey } from "@/lib/mail/sync-key";
 
 /** Where Down or Up goes from `from` in a list of `length`; -1 is no place yet, and goes to the top. */
 function stepIndex(from: number, key: string, length: number): number {
@@ -409,4 +415,26 @@ export function useMailWindowKeys({
     openThreadRef,
     searchInputRef,
   ]);
+}
+
+/** Command+R with no thread open is Sync, as the button (lib/mail/sync-key). */
+export function useSyncKey({ syncNow, detailOpen }: { syncNow: () => void; detailOpen: boolean }): void {
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      const where = {
+        detailOpen,
+        typing: Boolean(target?.closest(TYPING_TARGET)),
+        inMenu: Boolean(
+          target?.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"], [role="listbox"]')
+        ),
+      };
+      if (e.defaultPrevented || !isSyncKey(e, where)) return;
+      // Without this a browser loads the page again.
+      e.preventDefault();
+      syncNow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [syncNow, detailOpen]);
 }

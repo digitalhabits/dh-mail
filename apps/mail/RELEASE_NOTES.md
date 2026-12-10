@@ -1,5 +1,12 @@
 ## What is new
 
+**Sending, dark mode, and layout fixes in 0.14.6**
+- When you restart Mail while a message waits to send, Mail no longer shows a duplicate sent bubble above the waiting message.
+- In dark mode, tinted status banners and cards keep dark surfaces behind light text.
+- Fixed-width mail cards no longer shift by a pixel while you scroll.
+- A mailbox tab now includes conversations whose main row belongs to another mailbox.
+- Press Command+R with no conversation open to run Sync.
+
 **Scheduled reply edit fix in 0.14.5**
 - When you edit a scheduled reply in a conversation, Mail now keeps its recipients and attachments, so Send at works right away.
 - When a message has no recipient or nothing to send, the Send later menu disables its time options.

@@ -92,6 +92,49 @@ export function dedupeThreadsByTip(rows: MailThreadSummary[]): MailThreadSummary
   return foldLinked(out);
 }
 
+/** The rows made for a mailbox tab, so that a row is the same object on each render. */
+const rowsInScope = new WeakMap<MailThreadSummary, Map<string, MailThreadSummary>>();
+
+/**
+ * The row as a tab of some mailboxes shows it, or null when no copy of the
+ * conversation is in them.
+ *
+ * The list holds one row for a conversation, and that row is in one mailbox
+ * (see dedupeThreadsByTip). A mail forwarded from one of our mailboxes to
+ * another is in both, and the row is the receiving mailbox's. The tab of the
+ * sending mailbox asked only for the row's own mailbox, so the conversation
+ * was in that mailbox's inbox and not in its list.
+ *
+ * A copy in the tab stands for the conversation there: the row is the same,
+ * in that copy's mailbox and thread, so a click opens the copy the reader is
+ * looking for. The row's first mailbox goes into `alsoIn` with the others.
+ */
+export function rowInMailboxes(
+  row: MailThreadSummary,
+  passes: (account: string) => boolean
+): MailThreadSummary | null {
+  if (passes(row.account)) return row;
+  const copy = row.alsoIn?.find((c) => passes(c.account));
+  if (!copy) return null;
+  const key = threadKey(copy);
+  let made = rowsInScope.get(row);
+  if (!made) rowsInScope.set(row, (made = new Map()));
+  let shown = made.get(key);
+  if (!shown) {
+    shown = {
+      ...row,
+      account: copy.account,
+      threadId: copy.threadId,
+      alsoIn: [
+        { account: row.account, threadId: row.threadId },
+        ...(row.alsoIn ?? []).filter((c) => threadKey(c) !== key),
+      ],
+    };
+    made.set(key, shown);
+  }
+  return shown;
+}
+
 /**
  * One row for a conversation that the reader continued from another mailbox.
  *

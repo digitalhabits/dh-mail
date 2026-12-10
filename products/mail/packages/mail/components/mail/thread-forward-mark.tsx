@@ -93,7 +93,7 @@ export function ThreadForwardStrip({ account, threadId }: { account: string; thr
         return (
           <div
             key={`${link.kind ?? "forward"}-${link.sentAt}`}
-            className="-ml-2 flex w-[calc(100%+0.5rem)] items-center gap-2 border-t border-[var(--mail-thread-rule,rgba(27,61,74,0.08))] bg-[var(--mail-forward-strip,rgba(27,61,74,0.06))] py-1.5 pl-10 pr-[14px] text-[12.5px] text-[var(--mail-thread-fg)]"
+            className="-ml-2 flex w-[calc(100%+0.5rem)] items-center gap-2 border-t border-[var(--mail-thread-rule,rgba(27,61,74,0.08))] bg-[var(--mail-forward-strip,rgba(27,61,74,0.06))] py-1.5 pl-6 pr-[14px] text-[12.5px] text-[var(--mail-thread-fg)]"
           >
             <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--mail-hours-accent)]" aria-hidden />
             <span className="min-w-0 flex-1 truncate">

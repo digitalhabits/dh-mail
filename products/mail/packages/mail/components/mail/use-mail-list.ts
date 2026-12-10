@@ -24,7 +24,7 @@ import { useListTabs } from "@/components/mail/use-list-tabs";
 import { usePersonRows } from "@/components/mail/use-person-rows";
 import { syncMailPinSummaries } from "@/lib/mail/pins";
 import { useMailProviderNames } from "@/lib/mail/use-outlook-accounts";
-import { newestFirst } from "@/lib/mail/thread-copies";
+import { newestFirst, rowInMailboxes } from "@/lib/mail/thread-copies";
 import type { MoveMenuHere } from "@/components/mail/MoveToFolderMenu";
 import type { MailThreadSummary } from "@/lib/mail/types";
 import { searchHighlightTerms } from "@/lib/mail/search-highlight";
@@ -310,9 +310,13 @@ export function useVisibleRows({
   // Mailbox menu only filters what we paint — the fetch always loads every
   // connected mailbox so toggling stays instant.
   // In Sent, All also holds the hidden mailboxes' sent mail.
-  const threadsForAccount = threads.filter((t) =>
-    accountPassesMailboxScope(t.account, mailboxScopeEmails, accountEmails, sentHiddenEmails)
-  );
+  // A conversation whose row is another mailbox's shows as its copy here.
+  const threadsForAccount = threads.flatMap((t) => {
+    const row = rowInMailboxes(t, (account) =>
+      accountPassesMailboxScope(account, mailboxScopeEmails, accountEmails, sentHiddenEmails)
+    );
+    return row ? [row] : [];
+  });
   // The organization's build: Unassigned, in the team mailbox. Null when off.
   const teamKeep = useTeamRowFilter(threadsForAccount);
   // "all" = the whole inbox (both piles); "sent" / "snoozed" are folders.

@@ -15,10 +15,16 @@
  * paragraph, which turned a single line break into a blank line, and a
  * program could then not change a draft it had made once Mail showed it.
  *
+ * The words are hashed with their marks for bold, italic and links
+ * (lib/mail/draft-marks). So a word the person made bold is a change: a
+ * program that wrote a paragraph again without reading it would take the
+ * bold away.
+ *
  * No React and no storage here, so a suite can read it.
  */
 
 import { htmlToPlainText } from "@/lib/client-email-html";
+import { htmlToMarkedText } from "@/lib/mail/draft-marks";
 import { flattenRecipientsForSend } from "@/lib/mail/contact-list-types";
 import type { MailDraft } from "@/lib/mail/local-drafts";
 import { replySubjectOf } from "@/lib/mail/reply-subject";
@@ -102,7 +108,7 @@ export function draftFingerprint(draft: MailDraft): string {
       p.cc,
       p.bcc,
       draft.kind === "thread" ? draft.subject?.trim() ?? "" : p.subject,
-      p.body.replace(/\s+/g, " ").trim(),
+      htmlToMarkedText(draft.body).replace(/\s+/g, " ").trim(),
       p.attachments,
       draft.kind === "thread" ? [draft.threadId, draft.mode] : null,
       p.includeSignature,

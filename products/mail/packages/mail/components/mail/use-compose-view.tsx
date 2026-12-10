@@ -28,6 +28,7 @@ import {
   useDraftAttachments,
 } from "@/components/mail/draft-attachments";
 import { composeFromDefault } from "@/lib/mail/compose-from";
+import { showStoredCompose, useComposeDraftFromOutside } from "@/components/mail/use-compose-draft-from-outside";
 import { sendWithUndo } from "@/components/mail/undo-send";
 import {
   useCanSendLater,
@@ -742,6 +743,7 @@ export function useComposeDraftLife({
     (hasSubject: boolean) => setCaretGoesTo(hasSubject ? "body" : "subject"),
     []
   );
+  const fields = { accounts, fromSettledRef, replaceAttachments, setBccList, setBody, setCcList, setEditorKey, setFrom, setIncludeSignature, setShowBcc, setShowCc, setSignatureHtml, setSubject, setToList, sigTouchedRef };
   /**
    * Load the one new-message draft, or stand off it.
    *
@@ -779,20 +781,7 @@ export function useComposeDraftLife({
         // Write back to where it came from. Saving a loaded draft under a
         // fresh key would leave the original behind and make two of it.
         draftKeyRef.current = loadKey;
-        // The draft's own address wins: it was chosen for this message.
-        // Only a draft that never recorded one falls back to the default.
-        fromSettledRef.current = true;
-        setFrom(raw.from || composeFromDefault(accounts));
-        setToList(raw.toList);
-        setCcList(raw.ccList);
-        setBccList(raw.bccList);
-        setShowCc(raw.showCc);
-        setShowBcc(raw.showBcc);
-        setSubject(raw.subject);
-        setBody(raw.body);
-        setIncludeSignature(raw.includeSignature);
-        setSignatureHtml(raw.signatureHtml ?? null);
-        replaceAttachments(raw.attachments);
+        showStoredCompose(raw, fields);
         // Opened with Edit on a scheduled message: its time is on Send.
         if (raw.replacesScheduled) {
           editOpenedAs.set(raw.replacesScheduled, editText(raw));
@@ -800,8 +789,6 @@ export function useComposeDraftLife({
           setEditingScheduled(raw.replacesScheduled);
           if (Date.parse(raw.replacesScheduled.sendAt) > Date.now()) setArmedSendAt(raw.replacesScheduled.sendAt);
         }
-        setEditorKey((k) => k + 1);
-        sigTouchedRef.current = true;
       }
       draftReadyRef.current = true;
       if (!seed?.keepFocus) placeCaret(Boolean(raw?.kind === "compose" && raw.subject?.trim()));
@@ -819,6 +806,8 @@ export function useComposeDraftLife({
     // Mount-only hydrate for this compose session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A draft another program changed shows in the open composer.
+  useComposeDraftFromOutside({ ...fields, attachItems, bccList, body, ccList, draftDiscardedRef, draftKeyRef, draftReadyRef, draftSaveTimerRef, from, includeSignature, replacesRef, showBcc, showCc, signatureHtml, subject, toList });
   React.useEffect(() => {
     if (!draftReadyRef.current || draftDiscardedRef.current) return;
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);

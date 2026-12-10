@@ -31,6 +31,7 @@ import {
   isMailThreadCacheFresh,
   loadCachedMailThread,
   setCachedMailThread,
+  tipAtFromThread,
 } from "@/lib/mail/thread-cache";
 import { useThreadNewsRead } from "@/components/mail/use-thread-news-read";
 import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
@@ -332,7 +333,7 @@ export function useStreamLoad({
     // tip, such a copy counted as fresh, and the thread opened again without
     // the new mail and with no read (2026-11-17: a reply sent from another
     // window did not show).
-    const newestHere = thread.messages[thread.messages.length - 1]?.sentAt ?? null;
+    const newestHere = tipAtFromThread(thread) || null;
     const behind =
       Boolean(refreshToken) && Boolean(newestHere) && Date.parse(String(refreshToken)) > Date.parse(String(newestHere));
     setCachedMailThread(account, threadId, thread, behind ? newestHere : refreshToken);

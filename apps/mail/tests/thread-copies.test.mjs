@@ -14,6 +14,7 @@ import {
   dedupeThreadsByTip,
   everyCopy,
   everyCopyOfEach,
+  rowInMailboxes,
   rowStandsFor,
   threadKey,
 } from "@/lib/mail/thread-copies";
@@ -308,4 +309,48 @@ assert.deepEqual(
     ]).length,
     2
   );
+}
+
+/**
+ * A mailbox's tab shows a conversation whose row is another mailbox's.
+ *
+ * The bug this guards (2026-12-10): a mail to the shared mailbox, forwarded
+ * from there to the reader's own address. The forward is the newest message
+ * of both threads, so the list held one row, the own mailbox's. The shared
+ * mailbox's tab kept rows by the row's own mailbox only, so the mail was in
+ * that inbox and not in its list.
+ */
+{
+  const [kept] = dedupeThreadsByTip([
+    row("team@a.example", "t-team", "<fwd@x>", "2026-12-03T17:13:36Z", { unread: true }),
+    row("ulla@a.example", "t-own", "<fwd@x>", "2026-12-03T17:13:51Z"),
+  ]);
+  assert.equal(kept.account, "ulla@a.example", "the newer copy has the row");
+  const only = (...emails) => (account) => emails.includes(account.toLowerCase());
+
+  // Its own mailbox's tab, and All: the row as it is, the same object.
+  assert.equal(rowInMailboxes(kept, only("ulla@a.example")), kept);
+  assert.equal(rowInMailboxes(kept, only("ulla@a.example", "team@a.example")), kept);
+
+  // The other mailbox's tab: the same conversation, as that mailbox's copy.
+  const inTeam = rowInMailboxes(kept, only("team@a.example"));
+  assert.ok(inTeam, "the shared mailbox's tab shows the conversation");
+  assert.equal(inTeam.account, "team@a.example");
+  assert.equal(inTeam.threadId, "t-team", "a click opens the copy in this mailbox");
+  assert.equal(inTeam.subject, kept.subject);
+  assert.equal(inTeam.unread, true, "what the copies say together stays on the row");
+  assert.deepEqual(inTeam.alsoIn, [{ account: "ulla@a.example", threadId: "t-own" }], "the row's first mailbox is a copy now");
+  assert.deepEqual(
+    everyCopy(inTeam, [kept]).map(threadKey).sort(),
+    everyCopy(kept, [kept]).map(threadKey).sort(),
+    "an action on either row reaches the same copies, through the list's own row"
+  );
+  assert.equal(rowInMailboxes(kept, only("team@a.example")), inTeam, "the same object on the next render");
+
+  // A tab of a mailbox that has no copy: no row.
+  assert.equal(rowInMailboxes(kept, only("other@a.example")), null);
+  // A row with no copies in a tab that is not its own: no row.
+  const alone = row("ulla@a.example", "t-x", "<m9@x>", "2026-12-03T10:00:00Z");
+  assert.equal(rowInMailboxes(alone, only("team@a.example")), null);
+  assert.equal(rowInMailboxes(alone, only("ulla@a.example")), alone);
 }

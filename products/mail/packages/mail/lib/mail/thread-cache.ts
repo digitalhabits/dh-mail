@@ -9,6 +9,7 @@
  */
 
 import type { MailThreadDetail } from "@/lib/mail/types";
+import { isPendingLocalMessage } from "@/lib/mail/local-message";
 import { ownMailIdentity } from "@/lib/own-addresses";
 import { pauseCutOff } from "@/lib/mail/pause-cut-off";
 
@@ -158,9 +159,24 @@ function putRam(
   return entry;
 }
 
+/**
+ * Remove optimistic `local-*` send placeholders from a cached thread.
+ * Pending sends live in the persistent SQLite outbox across thread switches
+ * and app restarts, not in the thread body cache.
+ */
+function withoutPendingLocal(thread: MailThreadDetail): MailThreadDetail {
+  const messages = thread.messages.filter((m) => !isPendingLocalMessage(m.id));
+  if (messages.length === thread.messages.length) return thread;
+  return { ...thread, messages };
+}
+
 export function tipAtFromThread(thread: MailThreadDetail): string {
-  const last = thread.messages[thread.messages.length - 1];
-  return last?.sentAt ?? "";
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    if (!isPendingLocalMessage(thread.messages[i].id)) {
+      return thread.messages[i].sentAt ?? "";
+    }
+  }
+  return "";
 }
 
 /** Sync RAM lookup only. Prefer `loadCachedMailThread` when disk hydrate is OK. */
@@ -172,7 +188,8 @@ export function getCachedMailThread(
   const entry = cache.get(key);
   if (!entry || entry.own !== ownKey() || entry.heldBack !== heldBackKey(account)) return null;
   touch(key);
-  return entry;
+  const clean = withoutPendingLocal(entry.thread);
+  return clean === entry.thread ? entry : { ...entry, thread: clean, tipAt: tipAtFromThread(clean) };
 }
 
 /** One connection for the session — open/close per operation is not free. */
@@ -369,12 +386,30 @@ export async function loadCachedMailThread(
   if (!stored || stored.own !== ownKey()) return null;
   if ((stored.heldBack ?? "") !== heldBackKey(account)) return null;
 
+  const clean = withoutPendingLocal(stored.thread);
+  const stripped = clean !== stored.thread;
+  if (stripped && !clean.messages.length) {
+    void idbDelete(key);
+    return null;
+  }
+  const tip = stripped ? tipAtFromThread(clean) : stored.tipAt || tipAtFromThread(clean);
+  const bytes = stripped ? measureThreadBytes(clean) : stored.bytes || measureThreadBytes(clean);
+  if (stripped) {
+    void idbPut({
+      ...stored,
+      thread: clean,
+      tipAt: tip,
+      bytes,
+      updatedAt: Date.now(),
+    });
+  }
+
   return putRam(
     account,
     threadId,
-    stored.thread,
-    stored.tipAt || tipAtFromThread(stored.thread),
-    stored.bytes || measureThreadBytes(stored.thread),
+    clean,
+    tip,
+    bytes,
     stored.own,
     stored.heldBack ?? ""
   );
@@ -386,25 +421,39 @@ export function setCachedMailThread(
   thread: MailThreadDetail,
   tipAt?: string | null
 ): void {
-  const tip = tipAt || tipAtFromThread(thread);
+  const clean = withoutPendingLocal(thread);
+  const stripped = clean !== thread;
+  if (stripped && !clean.messages.length) return;
+  const cleanTip = tipAtFromThread(clean);
+  const tip =
+    stripped && tipAt && cleanTip && Date.parse(tipAt) > Date.parse(cleanTip)
+      ? cleanTip
+      : tipAt || cleanTip;
   const own = ownKey();
   const heldBack = heldBackKey(account);
   const key = cacheKey(account, threadId);
   const prev = cache.get(key);
   // The open pane re-runs this on every render pass. Same object, same tip —
   // nothing new to store, so skip the serialize and the disk write.
-  if (prev && prev.thread === thread && prev.tipAt === tip && prev.own === own && prev.heldBack === heldBack) {
+  const sameMessages =
+    prev?.thread === clean ||
+    (stripped &&
+      prev != null &&
+      prev.thread.messages.length === clean.messages.length &&
+      prev.thread.messages[prev.thread.messages.length - 1]?.id ===
+        clean.messages[clean.messages.length - 1]?.id);
+  if (prev && sameMessages && prev.tipAt === tip && prev.own === own && prev.heldBack === heldBack) {
     touch(key);
     return;
   }
-  const bytes = measureThreadBytes(thread);
-  putRam(account, threadId, thread, tip, bytes, own, heldBack);
+  const bytes = measureThreadBytes(clean);
+  putRam(account, threadId, clean, tip, bytes, own, heldBack);
   void idbPut({
     key,
     account,
     threadId,
     tipAt: tip,
-    thread,
+    thread: clean,
     bytes,
     updatedAt: Date.now(),
     own,

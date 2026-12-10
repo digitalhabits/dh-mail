@@ -15,7 +15,8 @@
  * Two keys are not ours to take. macOS binds Cmd+M to Minimize in the app
  * menu, and the page never sees it, so Move to folder is on Cmd+Shift+M.
  * Cmd+R is browser reload, which is why these only fire with a thread open
- * and the focus outside a field.
+ * and the focus outside a field. With no thread open, Cmd+R is Sync
+ * (lib/mail/sync-key).
  *
  * On Windows Ctrl does Cmd's job, and the Windows key is never ours.
  *

@@ -52,11 +52,81 @@ import {
   readyAttachmentsForDraft,
   saveThreadDraft,
   threadDraftKey,
+  type ThreadComposerMode,
   type ThreadMailDraft,
 } from "@/lib/mail/local-drafts";
+import { onDraftFromOutside, whatToDoWith } from "@/lib/mail/draft-from-outside";
+import { htmlToPlainText } from "@/lib/client-email-html";
 import type { MailThreadDetail } from "@/lib/mail/types";
 import { draftWordsWentOut } from "@/lib/mail/sent-draft";
 
+
+/** What the composer holds, in the fields a stored draft has. */
+type HeldMessage = {
+  reply: string;
+  subject: string;
+  toList: MailRecipient[];
+  ccList: MailRecipient[];
+  showCc: boolean;
+  bccList: MailRecipient[];
+  editRecipients: boolean;
+  includeSignature: boolean;
+  signatureHtml: string | null | undefined;
+  fromAccount: string;
+  replyFocus: boolean;
+  attachItems: Parameters<typeof readyAttachmentsForDraft>[0];
+  quoteMessageId: string | null | undefined;
+};
+
+/** A stored draft, as the composer takes it. */
+function snapshotOfStored(raw: ThreadMailDraft): ComposerSnapshot {
+  return {
+    mode: raw.mode,
+    reply: raw.body,
+    subject: raw.subject ?? "",
+    toList: raw.toList,
+    ccList: raw.ccList,
+    showCc: raw.showCc,
+    bccList: raw.bccList ?? [],
+    editRecipients: raw.editRecipients,
+    includeSignature: raw.includeSignature,
+    signatureHtml: raw.signatureHtml,
+    fromAccount: raw.fromAccount,
+    replyFocus: raw.replyFocus,
+    quoteMessageId: raw.quoteMessageId ?? null,
+    showPreview: false,
+  };
+}
+
+/** The message in the composer, as the store keeps it. */
+function storedDraftOf(
+  account: string,
+  threadId: string,
+  mode: ThreadComposerMode,
+  held: HeldMessage
+): ThreadMailDraft {
+  return {
+    key: threadDraftKey(account, threadId),
+    kind: "thread",
+    account,
+    threadId,
+    mode,
+    body: held.reply,
+    subject: held.subject.trim() || undefined,
+    toList: held.toList,
+    ccList: held.ccList,
+    showCc: held.showCc,
+    ...(held.bccList.length ? { bccList: held.bccList } : null),
+    editRecipients: held.editRecipients,
+    includeSignature: held.includeSignature,
+    ...(held.signatureHtml != null ? { signatureHtml: held.signatureHtml } : null),
+    fromAccount: held.fromAccount,
+    replyFocus: held.replyFocus,
+    attachments: readyAttachmentsForDraft(held.attachItems),
+    quoteMessageId: held.quoteMessageId,
+    updatedAt: Date.now(),
+  };
+}
 
 /** A setter for one field. It accepts a value or an updater function. */
 export type FieldSetter<F extends EditableField> = (
@@ -339,30 +409,12 @@ export function useThreadComposer(
           : snapshot.mode === "replyAll"
             ? defaults.allCc
             : defaults.cc;
-      const draft: ThreadMailDraft = {
-        key: threadDraftKey(account, threadId),
-        kind: "thread",
-        account,
-        threadId,
-        mode: snapshot.mode,
-        body: snapshot.reply,
-        subject: snapshot.subject.trim() || undefined,
-        toList: snapshot.toList,
-        ccList: snapshot.ccList,
-        showCc: snapshot.showCc,
-        ...(snapshot.bccList.length ? { bccList: snapshot.bccList } : null),
-        editRecipients: snapshot.editRecipients,
-        includeSignature: snapshot.includeSignature,
-        ...(snapshot.signatureHtml != null
-          ? { signatureHtml: snapshot.signatureHtml }
-          : null),
-        fromAccount: snapshot.fromAccount,
-        replyFocus: snapshot.replyFocus,
-        attachments: readyAttachmentsForDraft(snapshot.attachItems),
-        quoteMessageId: snapshot.quoteMessageId,
-        updatedAt: Date.now(),
-      };
-      void saveThreadDraft(draft, defaultTo, defaultCc, keepEmpty);
+      void saveThreadDraft(
+        storedDraftOf(account, threadId, snapshot.mode, snapshot),
+        defaultTo,
+        defaultCc,
+        keepEmpty
+      );
     },
     [account, threadId, mustNotSave]
   );
@@ -416,25 +468,7 @@ export function useThreadComposer(
         */
         draftDiscardedRef.current = false;
         openedDraftRef.current = { threadId, body: raw.body };
-        applySnapshot(
-          {
-            mode: raw.mode,
-            reply: raw.body,
-            subject: raw.subject ?? "",
-            toList: raw.toList,
-            ccList: raw.ccList,
-            showCc: raw.showCc,
-            bccList: raw.bccList ?? [],
-            editRecipients: raw.editRecipients,
-            includeSignature: raw.includeSignature,
-            signatureHtml: raw.signatureHtml,
-            fromAccount: raw.fromAccount,
-            replyFocus: raw.replyFocus,
-            quoteMessageId: raw.quoteMessageId ?? null,
-            showPreview: false,
-          },
-          raw.attachments
-        );
+        applySnapshot(snapshotOfStored(raw), raw.attachments);
       }
       // -1 stands for "looked, found none" so null can keep meaning
       // "still looking" — the difference the whole import turns on.
@@ -612,6 +646,41 @@ export function useThreadComposer(
     openedDraftRef.current = null;
     close();
   }, [thread, threadId, reply, close]);
+
+  /*
+    Another program wrote this thread's draft (lib/mail/draft-from-outside).
+    The composer takes the new draft only when it holds nothing the person
+    changed. If it did not take it, the next save here, or the flush at a
+    change of thread, would put the old words back.
+
+    Not while the card holds the draft: the card's own composer hears this.
+  */
+  React.useEffect(() => {
+    return onDraftFromOutside(
+      () => threadDraftKey(account, threadId),
+      (change) => {
+        if (cardOwnsDraftRef.current || !draftReadyRef.current) return;
+        const now = composerSnapshotRef.current;
+        const saysSomething = Boolean(htmlToPlainText(now.reply).trim() || now.attachItems.length);
+        const held = now.mode && saysSomething ? storedDraftOf(account, threadId, now.mode, now) : null;
+        const what = whatToDoWith(held, change);
+        if (what === "leave") return;
+        if (draftSaveTimerRef.current) {
+          clearTimeout(draftSaveTimerRef.current);
+          draftSaveTimerRef.current = null;
+        }
+        if (what === "close" || change.draft?.kind !== "thread") {
+          if (what === "close") close();
+          return;
+        }
+        // As the hydrate does: this draft is in the composer, so it is not
+        // a discarded one.
+        draftDiscardedRef.current = false;
+        openedDraftRef.current = { threadId, body: change.draft.body };
+        applySnapshot(snapshotOfStored(change.draft), change.draft.attachments);
+      }
+    );
+  }, [account, threadId, applySnapshot, close, composerSnapshotRef]);
 
   /**
    * Hand the message to the floating card: store it, then empty this box.

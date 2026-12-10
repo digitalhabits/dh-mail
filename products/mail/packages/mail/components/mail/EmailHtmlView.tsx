@@ -1,6 +1,6 @@
 "use client";
 
-import { isFixedLayout } from "@/lib/mail/fixed-layout";
+import { isFixedLayout, settledWidth } from "@/lib/mail/fixed-layout";
 import * as React from "react";
 
 import { MAIL_PINCH_SCALE_EVENT, MAIL_PINCH_WHEEL_EVENT } from "@/lib/mail/pinch";
@@ -334,7 +334,14 @@ export function EmailHtmlView({
 
   const onSize = React.useCallback(
     (data: FrameMessage) => {
-      const next = readFrameMetrics(data);
+      const read = readFrameMetrics(data);
+      const before = metricsRef.current;
+      // A pixel of difference is the measure's own rounding: see settledWidth.
+      const next = {
+        ...read,
+        natural: settledWidth(before?.natural, read.natural),
+        narrowest: settledWidth(before?.narrowest, read.narrowest),
+      };
       metricsRef.current = next;
       setReady(true);
       // A size read while the pane slides is read at the wrong width.

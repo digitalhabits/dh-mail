@@ -181,11 +181,15 @@ export function ThreadComposerBand({
           className={
             replyFocusSliding
               ? "absolute inset-0 z-10 transition-[clip-path] motion-reduce:transition-none"
-              : "contents"
+              : held.held
+                ? // A box of its own, to carry the margin: see useHeldHeight.
+                  "relative z-20 flex min-h-0 shrink-0 flex-col"
+                : "contents"
           }
           style={
-            replyFocusSliding
-              ? {
+            !replyFocusSliding
+              ? held.frameStyle(ceiling, zoom)
+              : {
                   clipPath: replyGrown
                     ? "inset(0px)"
                     : `inset(calc(100% - ${Math.max(
@@ -196,7 +200,6 @@ export function ThreadComposerBand({
                   transitionDuration: `${PANE_SLIDE_MS}ms`,
                   transitionTimingFunction: PANE_SLIDE_EASE,
                 }
-              : undefined
           }
         >
         <div
@@ -1069,17 +1072,25 @@ function useHeldHeight(inline: boolean, mode: unknown) {
     []
   );
   const held = inline && state.mode === mode && state.held;
-  const style = (height: string): React.CSSProperties =>
+  const style = (height: string): React.CSSProperties => (held ? { height, zIndex: 20 } : {});
+  /*
+    The margin is on the frame around the band, not on the band. The band
+    has the text-size zoom, and WebKit (the Mac app's engine) reads a margin
+    on a zoomed box two ways: unzoomed when it shares out the column's room,
+    zoomed when it places the box. At a text size over 100% the band went up
+    further than it grew, and stopped short of the foot of the pane: a band
+    of empty room under the card, wider with each pixel dragged. The frame
+    has no zoom, so its margin is in screen pixels and is read one way.
+  */
+  const frameStyle = (height: string, zoom: number): React.CSSProperties | undefined =>
     held
       ? {
-          height,
           // Never below zero: a reply dragged shorter than it opened gives
           // the room back to the thread rather than leaving a gap.
-          marginTop: `min(0px, calc(${state.base}px - ${height}))`,
-          zIndex: 20,
+          marginTop: `min(0px, calc((${state.base}px - ${height}) * ${zoom || 1}))`,
         }
-      : {};
-  return { held, hold, style };
+      : undefined;
+  return { held, hold, style, frameStyle };
 }
 
 /**

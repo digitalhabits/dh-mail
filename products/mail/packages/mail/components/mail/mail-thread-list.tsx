@@ -17,6 +17,7 @@ import { glideToNewPlaces } from "@/lib/mail/stack-glide";
 import { HiddenStatus } from "@/components/mail/hidden-status";
 import { TRIAGE_TAB, TriageListPane } from "@/components/mail/team-layer";
 import { Loader2, Plus } from "lucide-react";
+import { rowInMailboxes } from "@/lib/mail/thread-copies";
 import { toast } from "@/lib/mail/toast";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import { teamWord } from "@/lib/mail/i18n-team";
@@ -261,7 +262,7 @@ function useLoadMoreShown() {
     const shows = (row: MailThreadSummary) =>
       passesFilters(row) &&
       (!unreadOnly || Boolean(row.unread)) &&
-      accountPassesMailboxScope(row.account, mailboxScopeEmails, accountEmails);
+      rowInMailboxes(row, (account) => accountPassesMailboxScope(account, mailboxScopeEmails, accountEmails)) !== null;
     const found = await loadMoreThreads(shows);
     if (found > 0) return;
     setLoadNote(t(unreadOnly ? "noMoreUnreadFound" : "noMoreInViewFound"));

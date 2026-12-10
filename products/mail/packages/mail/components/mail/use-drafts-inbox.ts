@@ -32,6 +32,7 @@ import * as React from "react";
 import { forwardDraftParts } from "@/components/mail/forward-draft-parts";
 import { handleDraftsFolderRequest } from "@/components/mail/team-layer";
 import { connectedAccountEmails, draftFingerprint, draftPreview } from "@/lib/mail/agent-drafts";
+import { announceDraftFromOutside } from "@/lib/mail/draft-from-outside";
 import { draftFromInbox } from "@/lib/mail/drafts-inbox";
 import { mailSay } from "@/lib/mail/i18n";
 import {
@@ -180,6 +181,8 @@ export function useDraftsInbox(
               updatedAt: Date.now(),
             };
             await setDraft(saved);
+            // The thread may be open: its composer shows the reply now.
+            announceDraftFromOutside({ key, draft: saved, was: null });
             await note("made", item.name, receiptOf(saved)).catch(() => {});
             last = { kind: "thread", account: draft.account, threadId: draft.threadId };
           } else {

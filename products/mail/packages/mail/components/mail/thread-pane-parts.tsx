@@ -763,8 +763,9 @@ export function ThreadHeader({
 
             Pulled left over the w-2 resize gutter, the same as the cream
             strip above it, so the shadow reaches the mail list instead of
-            stopping eight pixels short of it. pl-10 rather than pl-8 puts
-            the subject back where it was after the pull. */}
+            stopping eight pixels short of it. pl-6 is 16px into the pane
+            after the pull: the subject starts at the left edge of the
+            message cards under it (the stream's px-4). */}
         <ThreadTitleBlock
           m={m}
           oneMailbox={oneMailbox}
@@ -981,7 +982,7 @@ function ThreadTitleBlock({
     <div
       className={cn(
         "mail-thread-header relative z-10 min-w-0 border-b border-[var(--mail-thread-chrome-line)] bg-[var(--mail-thread-chrome)] pb-[8.5px] pr-[14px] pt-2",
-        inWindow ? "" : "-ml-2 w-[calc(100%+0.5rem)] pl-10"
+        inWindow ? "" : "-ml-2 w-[calc(100%+0.5rem)] pl-6"
       )}
     >
       {/* The subject and the people share a baseline, and the row is set so
@@ -1141,8 +1142,12 @@ function ThreadActionStrip({
         className={cn(
           // 14px at the right: the last button ends over the outline
           // rail's blue ticks (thread-outline), as the people below do.
+          //
+          // 14px at the left: the first icon starts where the subject and
+          // the message cards do, 16px into the pane. The strip is pulled
+          // 8px left, and a button holds its icon about 10px in.
           "group/toolbar flex w-full min-w-0 items-center overflow-hidden",
-          inWindow ? (inWindow.frame.rowClassName ?? "h-12") : "h-[38px] pl-7 pr-[14px]",
+          inWindow ? (inWindow.frame.rowClassName ?? "h-12") : "h-[38px] pl-[14px] pr-[14px]",
           tightToolbar ? "gap-0" : "gap-1"
         )}
       >

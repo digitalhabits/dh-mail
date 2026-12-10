@@ -61,14 +61,16 @@ suite(async () => {
   // for a renamed reply and the button.
   const sendHook = src("use-thread-send.ts");
 
-  const persist = composer.slice(
-    composer.indexOf("const persistThreadDraft"),
-    composer.indexOf("void saveThreadDraft(")
-  );
+  // The save builds the draft with storedDraftOf.
+  const storedAt = composer.indexOf("function storedDraftOf(");
+  const stored = composer.slice(storedAt, composer.indexOf("\n}\n", storedAt));
+  const persistAt = composer.indexOf("const persistThreadDraft");
+  const persist = composer.slice(persistAt, composer.indexOf("keepEmpty\n      );", persistAt));
   check(
     "the saved draft carries the subject",
-    persist.includes("subject: snapshot.subject.trim() || undefined"),
-    persist.includes("subject:") ? "written" : "missing"
+    stored.includes("subject: held.subject.trim() || undefined") &&
+      persist.includes("storedDraftOf(account, threadId, snapshot.mode, snapshot)"),
+    stored.includes("subject:") ? "written" : "missing"
   );
 
   /*
@@ -77,6 +79,9 @@ suite(async () => {
     same two things in a mounted pane: a forward comes back under the
     subject that was typed, in an open row.
   */
+  // The hydrate reads the draft with snapshotOfStored.
+  const readAt = composer.indexOf("function snapshotOfStored(");
+  const read = composer.slice(readAt, composer.indexOf("\n}\n", readAt));
   const hydrateAt = composer.indexOf('if (raw?.kind === "thread") {');
   const hydrate = composer.slice(
     hydrateAt,
@@ -84,8 +89,9 @@ suite(async () => {
   );
   check(
     "the composer opens under the subject it was saved with",
-    hydrate.includes("subject: raw.subject ?? \"\","),
-    hydrate.includes("subject:") ? "read back" : "missing"
+    read.includes("subject: raw.subject ?? \"\",") &&
+      hydrate.includes("applySnapshot(snapshotOfStored(raw), raw.attachments)"),
+    read.includes("subject:") ? "read back" : "missing"
   );
   const composerState = readSource(
     join(process.cwd(), "../../products/mail/packages/mail/lib/mail/thread-composer-state.ts")
