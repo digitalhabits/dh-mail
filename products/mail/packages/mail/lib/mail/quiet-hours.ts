@@ -33,6 +33,21 @@ export type MailQuietWindow = {
   days: MailScheduleDay[];
 };
 
+/**
+ * Words to type before letting one thread's replies through while paused.
+ * - `undefined`: default (`min(5, mainWords)` when inbox friction is on, else 0).
+ * - `0`: off.
+ * - positive integer: ask for that many words.
+ * - `"same"`: ask for the mailbox's full inbox friction.
+ */
+export type WatchWordsSetting = number | "same";
+
+/** Default word count for a single-thread exception when inbox friction is on. */
+export const DEFAULT_WATCH_WORDS = 5;
+
+/** Preset choices offered in the "One thread while paused" selector. */
+export const WATCH_WORD_PRESETS: readonly WatchWordsSetting[] = [0, 3, 5, 10, 20, "same"];
+
 export type MailPauseState = {
   /**
    * Paused until this moment, in epoch milliseconds. Absent when it is not.
@@ -57,6 +72,8 @@ export type MailPauseState = {
    * none, the default. See unpause-friction.ts.
    */
   unpauseWords?: number;
+  /** Words to type before letting one thread's replies through while paused. */
+  watchWords?: WatchWordsSetting;
   /**
    * New mail comes in until this moment, in epoch milliseconds, whatever
    * the hours say: the reader typed the words to get new mail early. See
@@ -74,6 +91,8 @@ export type MailAccountPause = {
    * Absent: the state's, every account's. 0 is kept: none, for this one.
    */
   unpauseWords?: number;
+  /** Its own single-thread pause exception friction. Absent: uses All's. */
+  watchWords?: WatchWordsSetting;
   /** New mail comes in until this moment, whatever its hours say. */
   fetchEarlyUntil?: number;
 };
@@ -146,6 +165,53 @@ export function pauseAccountKey(email: string): string {
 export function unpauseWordsFor(state: MailPauseState, email: string | null): number {
   if (!email) return state.unpauseWords ?? 0;
   return accountPauseRow(state, email)?.unpauseWords ?? state.unpauseWords ?? 0;
+}
+
+/** Parse a stored single-thread friction setting. */
+export function normaliseWatchWords(raw: unknown): WatchWordsSetting | undefined {
+  if (raw === "same") return "same";
+  if (typeof raw === "number" && Number.isFinite(raw)) return normaliseUnpauseWords(raw);
+  return undefined;
+}
+
+/** Explicit single-thread friction setting for one account, or All when null. */
+export function watchWordsSettingFor(
+  state: MailPauseState,
+  email: string | null
+): WatchWordsSetting | undefined {
+  if (!email) return state.watchWords;
+  const row = accountPauseRow(state, email);
+  return row && row.watchWords !== undefined ? row.watchWords : state.watchWords;
+}
+
+/** Resolve a setting against a mailbox's main unpause word count. */
+export function resolveWatchWords(
+  mainWords: number,
+  setting: WatchWordsSetting | undefined
+): number {
+  const main = normaliseUnpauseWords(mainWords);
+  if (main <= 0) return 0;
+  if (setting === undefined) return Math.min(DEFAULT_WATCH_WORDS, main);
+  if (setting === "same") return main;
+  return normaliseUnpauseWords(setting);
+}
+
+/** Effective words required to allow one thread's replies through while paused. */
+export function effectiveWatchWordsFor(state: MailPauseState, email: string | null): number {
+  return resolveWatchWords(unpauseWordsFor(state, email), watchWordsSettingFor(state, email));
+}
+
+/**
+ * Words to ask right now when turning on "Let replies through while paused".
+ * Returns 0 when the mailbox is not currently paused (planning ahead is free).
+ */
+export function watchWordsForPrompt(
+  state: MailPauseState,
+  account: string,
+  now = new Date()
+): number {
+  if (!mailPauseVerdictForAccount(state, account, now).paused) return 0;
+  return effectiveWatchWordsFor(state, account);
 }
 
 /** The row for one mailbox, if it has one. */
@@ -521,12 +587,14 @@ export function readPauseState(raw: unknown): MailPauseState {
         : undefined;
   const accounts = readAccountPauses((value as { accounts?: unknown }).accounts);
   const unpauseWords = normaliseUnpauseWords((value as { unpauseWords?: unknown }).unpauseWords);
+  const watchWords = normaliseWatchWords((value as { watchWords?: unknown }).watchWords);
   const fetchEarlyUntil = readTime((value as { fetchEarlyUntil?: unknown }).fetchEarlyUntil);
   return {
     ...(pausedUntil ? { pausedUntil } : null),
     quietHours,
     ...(accounts ? { accounts } : null),
     ...(unpauseWords ? { unpauseWords } : null),
+    ...(watchWords !== undefined ? { watchWords } : null),
     ...(fetchEarlyUntil ? { fetchEarlyUntil } : null),
   };
 }
@@ -542,6 +610,7 @@ function readAccountPauses(
       pausedUntil?: unknown;
       quietHours?: unknown;
       unpauseWords?: unknown;
+      watchWords?: unknown;
       fetchEarlyUntil?: unknown;
     };
     const parsedHours = Array.isArray(value.quietHours)
@@ -553,12 +622,14 @@ function readAccountPauses(
         ? value.pausedUntil
         : undefined;
     const words = typeof value.unpauseWords === "number" ? normaliseUnpauseWords(value.unpauseWords) : undefined;
+    const watchWords = normaliseWatchWords(value.watchWords);
     const early = readTime(value.fetchEarlyUntil);
-    if (until == null && parsedHours == null && words == null && early == null) continue;
+    if (until == null && parsedHours == null && words == null && watchWords === undefined && early == null) continue;
     out[pauseAccountKey(email)] = {
       ...(until != null ? { pausedUntil: until } : null),
       ...(parsedHours ? { quietHours: parsedHours } : null),
       ...(words != null ? { unpauseWords: words } : null),
+      ...(watchWords !== undefined ? { watchWords } : null),
       ...(early != null ? { fetchEarlyUntil: early } : null),
     };
   }

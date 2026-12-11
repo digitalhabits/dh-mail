@@ -179,8 +179,11 @@ export function ComposerMoreMenu({
     stopDraft,
     subjectOpen,
     t,
+    toggleWatchWhilePaused,
     updateRecordsAfterSend,
     setUpdateRecordsAfterSend,
+    watchedWhilePaused,
+    canWatchWhilePaused,
   } = m;
   // Off for a mailbox whose owner keeps it private (Settings → Accounts).
   const assistOn = useAccountAssist(fromAccount);
@@ -202,7 +205,7 @@ export function ComposerMoreMenu({
         align="end"
         side="top"
         collisionPadding={8}
-        className="flex w-72 flex-col items-start gap-2.5 rounded-surface p-3"
+        className="flex w-80 flex-col items-start gap-2.5 rounded-surface p-3"
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
         <SignatureMetaControls
@@ -275,6 +278,26 @@ export function ComposerMoreMenu({
               />
             </span>
             {t("quoteHistory")}
+          </label>
+        ) : null}
+        {!forwarding && canWatchWhilePaused ? (
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-stone-500 hover:text-stone-800">
+            <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+              <input
+                type="checkbox"
+                className="peer h-3.5 w-3.5 appearance-none rounded-[3px] border border-stone-300 bg-white outline-none checked:border-stone-400 focus-visible:ring-2 focus-visible:ring-teal-600/40"
+                checked={watchedWhilePaused}
+                onChange={() => {
+                  close();
+                  toggleWatchWhilePaused();
+                }}
+              />
+              <Check
+                aria-hidden
+                className="pointer-events-none absolute h-3 w-3 text-stone-700 opacity-0 peer-checked:opacity-100"
+              />
+            </span>
+            {t("watchWhilePaused")}
           </label>
         ) : null}
         {/* The same drawn box as Quote history. This is the forward's

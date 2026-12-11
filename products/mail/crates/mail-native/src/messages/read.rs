@@ -121,12 +121,14 @@ impl MailDb {
     // cut-off it took its date, snippet and unread dot from a reply the
     // pause held back.
     let as_of = args.get("asOf").and_then(Value::as_i64);
+    let except_vec = str_list_arg(args, "exceptThreadIds").unwrap_or_default();
+    let except: HashSet<&str> = except_vec.iter().map(String::as_str).collect();
     let conn = self.conn_mut();
     let mut rows: Vec<ThreadRow> = Vec::new();
     for account in &accounts {
       let candidates = candidate_threads(&conn, account, &view, before, limit)?;
       let ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
-      let mut loaded = load_threads(&conn, account, &ids, &view, as_of)?;
+      let mut loaded = load_threads(&conn, account, &ids, &view, as_of, &except)?;
       // The forward arrow of a row. Not under a pause: a forward sent during
       // the pause is mail the pause holds back.
       if as_of.is_none() {
@@ -276,6 +278,8 @@ impl MailDb {
     // mail is not held back. Searching it again and again for news was what
     // a pause was set to stop (a tester, 2026-10-27).
     let as_of = args.get("asOf").and_then(Value::as_i64);
+    let except_vec = str_list_arg(args, "exceptThreadIds").unwrap_or_default();
+    let except: HashSet<&str> = except_vec.iter().map(String::as_str).collect();
     // A search inside a folder keeps only threads that belong to it.
     let within = match opt_str_arg(args, "view") {
       Some(view) if view != "all" => Some(View::parse(&view, opt_str_arg(args, "label"))?),
@@ -320,11 +324,23 @@ impl MailDb {
       sql.push_str(" AND m.has_attachments = 1");
     }
     if let Some(cut) = as_of {
-      sql.push_str(
-        " AND (m.sent_at < ? OR m.is_draft = 1 OR EXISTS (SELECT 1 FROM message_labels l
-            WHERE l.account_email = m.account_email AND l.message_id = m.message_id AND l.label = 'SENT'))",
-      );
-      binds.push(SqlValue::Integer(cut));
+      if except_vec.is_empty() {
+        sql.push_str(
+          " AND (m.sent_at < ? OR m.is_draft = 1 OR EXISTS (SELECT 1 FROM message_labels l
+              WHERE l.account_email = m.account_email AND l.message_id = m.message_id AND l.label = 'SENT'))",
+        );
+        binds.push(SqlValue::Integer(cut));
+      } else {
+        let ex_marks = std::iter::repeat("?").take(except_vec.len()).collect::<Vec<_>>().join(",");
+        sql.push_str(&format!(
+          " AND (m.sent_at < ? OR m.is_draft = 1 OR m.thread_id IN ({ex_marks}) OR EXISTS (SELECT 1 FROM message_labels l
+              WHERE l.account_email = m.account_email AND l.message_id = m.message_id AND l.label = 'SENT'))"
+        ));
+        binds.push(SqlValue::Integer(cut));
+        for tid in &except_vec {
+          binds.push(SqlValue::Text(tid.clone()));
+        }
+      }
     }
     for term in &plan.labels {
       sql.push_str(if term.negated { " AND NOT EXISTS" } else { " AND EXISTS" });
@@ -398,7 +414,7 @@ impl MailDb {
     let mut out: Vec<ThreadRow> = Vec::new();
     for (account, ids) in by_account {
       for chunk in ids.chunks(400) {
-        let mut rows = load_threads(&conn, &account, chunk, &view, as_of)?;
+        let mut rows = load_threads(&conn, &account, chunk, &view, as_of, &except)?;
         for row in rows.iter_mut() {
           if let Some(message_id) = best.get(&(account.clone(), row.thread_id.clone())) {
             row.focus_message_id = Some(message_id.clone());
@@ -852,22 +868,27 @@ fn messages_of_threads(
 /// Whether a message counts before a pause's cut-off: sent before it, or
 /// sent by the reader (Sent, or a draft). A pause holds back the mail that
 /// comes in, not the reader's own.
-fn before_cut_off(m: &StoredMessage, as_of: Option<i64>) -> bool {
+fn before_cut_off(m: &StoredMessage, as_of: Option<i64>, except: &HashSet<&str>) -> bool {
   match as_of {
     None => true,
-    Some(cut) => m.row.sent_at < cut || m.row.labels.iter().any(|l| l == SENT || l == DRAFT),
+    Some(cut) => {
+      except.contains(m.row.thread_id.as_str())
+        || m.row.sent_at < cut
+        || m.row.labels.iter().any(|l| l == SENT || l == DRAFT)
+    }
   }
 }
 
 /// `as_of`: a paused mailbox's cut-off. The rows are made from the messages
 /// before it only, so a row's date, snippet and unread dot say nothing of
-/// mail the pause holds back.
+/// mail the pause holds back, except conversations listed in `except`.
 pub(super) fn load_threads(
   conn: &Connection,
   account: &str,
   thread_ids: &[String],
   view: &View,
   as_of: Option<i64>,
+  except: &HashSet<&str>,
 ) -> DbResult<Vec<ThreadRow>> {
   let messages = messages_of_threads(conn, account, thread_ids)?;
   let mut by_thread: HashMap<String, Vec<StoredMessage>> = HashMap::new();
@@ -880,7 +901,7 @@ pub(super) fn load_threads(
   for (thread_id, list) in by_thread {
     let visible: Vec<&StoredMessage> = list
       .iter()
-      .filter(|m| before_cut_off(m, as_of))
+      .filter(|m| before_cut_off(m, as_of, except))
       .filter(|m| {
         let hidden = m.row.labels.iter().any(|l| l == TRASH || l == SPAM);
         if let Some(only) = &only_label {

@@ -186,6 +186,11 @@ function classify(err: unknown): QueueFailure {
 
 const queue = createActionQueue({ name: "exchange", kinds: QUEUED_EXCHANGE_KINDS, deliver, classify });
 
+/** A pass of the worker read the mailbox from the server: the server answers. */
+export function noteExchangeAnswered(account: string): void {
+  queue.answered(account);
+}
+
 /**
  * Carry the mailbox's queue to the server, in order. Throws only for a
  * refused password, so the worker stops as it does for its own refusal.

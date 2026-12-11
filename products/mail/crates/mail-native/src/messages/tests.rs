@@ -1152,3 +1152,69 @@ fn a_refused_outbox_row_hides_a_matching_synced_copy_while_unconfirmed_does_not(
     .collect();
   assert_eq!(ids_after, vec!["m1", "m2", "m3"]);
 }
+
+#[test]
+fn pause_cut_off_exempts_watched_threads_while_holding_back_others() {
+  let db = db();
+  // Thread 1 (watched): old message before cut-off, new reply after cut-off.
+  let t1_old = msg("m1", "t1", 1, 1_000, &[INBOX]);
+  let mut t1_new = msg("m2", "t1", 2, 5_000, &[INBOX]);
+  t1_new.subject = "Draft review".into();
+  t1_new.snippet = "Here is the revised paper".into();
+  // Thread 2 (not watched): old message before cut-off, new reply after cut-off.
+  let t2_old = msg("m3", "t2", 3, 1_000, &[INBOX]);
+  let mut t2_new = msg("m4", "t2", 4, 6_000, &[INBOX]);
+  t2_new.subject = "Weekly digest".into();
+  t2_new.snippet = "Unwatched newsletter".into();
+  // Thread 3 (not watched): brand-new thread arriving after cut-off.
+  let mut t3_new = msg("m5", "t3", 5, 7_000, &[INBOX]);
+  t3_new.subject = "Late arrival".into();
+  t3_new.snippet = "Should stay hidden".into();
+
+  db.messages_upsert("vera@example.com", &[t1_old, t1_new, t2_old, t2_new, t3_new]).unwrap();
+
+  let listed = db
+    .messages_list(&json!({
+      "accounts": ["vera@example.com"],
+      "view": "inbox",
+      "asOf": 3_000,
+      "exceptThreadIds": ["t1"],
+    }))
+    .unwrap();
+  let rows = listed["threads"].as_array().unwrap();
+  assert_eq!(rows.len(), 2, "t3 stays hidden; t1 and t2 are listed");
+  assert_eq!(rows[0]["threadId"], "t1", "watched thread sorts first with its reply after asOf");
+  assert_eq!(rows[0]["latest"]["messageId"], "m2");
+  assert_eq!(rows[0]["messageCount"], 2);
+  assert_eq!(rows[1]["threadId"], "t2", "unwatched thread keeps its pre-cut-off tip");
+  assert_eq!(rows[1]["latest"]["messageId"], "m3");
+  assert_eq!(rows[1]["messageCount"], 1);
+
+  let found_watched = db
+    .messages_search(&json!({
+      "accounts": ["vera@example.com"],
+      "q": "revised paper",
+      "asOf": 3_000,
+      "exceptThreadIds": ["t1"],
+    }))
+    .unwrap();
+  assert_eq!(
+    found_watched["threads"].as_array().unwrap().len(),
+    1,
+    "search finds post-cut-off reply in watched thread"
+  );
+
+  let found_unwatched = db
+    .messages_search(&json!({
+      "accounts": ["vera@example.com"],
+      "q": "Unwatched newsletter",
+      "asOf": 3_000,
+      "exceptThreadIds": ["t1"],
+    }))
+    .unwrap();
+  assert_eq!(
+    found_unwatched["threads"].as_array().unwrap().len(),
+    0,
+    "search still hides post-cut-off mail in unwatched threads"
+  );
+}

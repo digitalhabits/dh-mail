@@ -41,7 +41,7 @@ import {
   type ExchangeFolderState,
 } from "@/lib/mail/exchange-folders";
 import { fillExchangeBodies } from "@/lib/mail/exchange-bodies";
-import { flushExchangeActions, replayExchangeActions, resumeExchangeActions } from "@/lib/mail/exchange-queue";
+import { flushExchangeActions, noteExchangeAnswered, replayExchangeActions, resumeExchangeActions } from "@/lib/mail/exchange-queue";
 import { wakeExchangeSnoozes } from "@/lib/mail/exchange-snooze";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { notifySyncChanged, notifySyncState } from "@/lib/mail/local-store";
@@ -174,6 +174,7 @@ async function pass(email: string): Promise<void> {
   worker.current = run;
   try {
     await run;
+    noteExchangeAnswered(email);
     if (all) worker.lastAll = Date.now();
     worker.failures = 0;
     if (!flushFirst && scope === "all") {

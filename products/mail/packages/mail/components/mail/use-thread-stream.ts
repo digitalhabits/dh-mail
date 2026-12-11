@@ -33,7 +33,11 @@ import {
   setCachedMailThread,
   tipAtFromThread,
 } from "@/lib/mail/thread-cache";
+import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
+import { notifyWatchedThreadDetail } from "@/lib/mail/pause-watch-sync";
 import { useThreadNewsRead } from "@/components/mail/use-thread-news-read";
+import { isThreadWatchedWhilePaused } from "@/lib/mail/pause-watch";
+import { usePausedWatches } from "@/components/mail/use-paused-watches";
 import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
 import {
   mergeNewestThreadPage,
@@ -248,9 +252,10 @@ export function useStreamLoad({
     const paintEntry = (
       entry: NonNullable<ReturnType<typeof getCachedMailThread>>
     ): "fresh" | "stale" | "skip" => {
-      if (!entryCanPaint(entry)) return "skip";
-      setThread(entry.thread);
-      applyThreadChrome(entry.thread);
+      const trimmed = detailWithoutHeldBack(entry.thread).detail;
+      if (!entryCanPaint({ thread: trimmed })) return "skip";
+      setThread(trimmed);
+      applyThreadChrome(trimmed);
       if (isMailThreadCacheFresh(entry, refreshToken, focusMessageId)) {
         seenRefreshToken.current = refreshToken;
         return "fresh";
@@ -300,17 +305,18 @@ export function useStreamLoad({
           `/api/mail/thread?${params.toString()}`
         );
         if (cancelled) return;
+        const nextThread = detailWithoutHeldBack(json.thread).detail;
         setThread((current) => {
           if (current) {
             const currentLast = current.messages[current.messages.length - 1];
             const nextLast =
-              json.thread.messages[json.thread.messages.length - 1];
+              nextThread.messages[nextThread.messages.length - 1];
             if (currentLast?.id === nextLast?.id) return current;
           }
-          return json.thread;
+          return nextThread;
         });
-        setCachedMailThread(account, threadId, json.thread, refreshToken);
-        applyThreadChrome(json.thread);
+        setCachedMailThread(account, threadId, nextThread, refreshToken);
+        applyThreadChrome(nextThread);
         seenRefreshToken.current = refreshToken;
       } catch (err) {
         if (!cancelled) {
@@ -1008,13 +1014,14 @@ export function useStreamLatest({
           `/api/mail/thread?${params.toString()}`
         );
         if (cancelled) return;
+        const nextThread = detailWithoutHeldBack(json.thread).detail;
         setThread((current) => {
-          if (!current) return json.thread;
+          if (!current) return nextThread;
           if (current.hasNewer) return current;
           const currentLast = current.messages[current.messages.length - 1];
-          const nextLast = json.thread.messages[json.thread.messages.length - 1];
+          const nextLast = nextThread.messages[nextThread.messages.length - 1];
           if (currentLast?.id === nextLast?.id) return current;
-          return mergeNewestThreadPage(current, json.thread);
+          return mergeNewestThreadPage(current, nextThread);
         });
       } catch {
         // Background refresh is best-effort; the pane keeps what it has.
@@ -1024,6 +1031,52 @@ export function useStreamLatest({
       cancelled = true;
     };
   }, [refreshToken, account, threadId, messageCount, setThread, seenRefreshToken]);
+  // When the reader marks this open thread "Let replies come through while paused",
+  // fetch the newest page immediately so any held-back reply appears. When they
+  // stop it, drop held-back messages from the stream at once.
+  const pausedWatches = usePausedWatches();
+  const watchedWhilePaused = React.useMemo(
+    () => isThreadWatchedWhilePaused(account, threadId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pausedWatches, account, threadId]
+  );
+  const wasWatchedRef = React.useRef(watchedWhilePaused);
+  React.useEffect(() => {
+    const justEnabled = !wasWatchedRef.current && watchedWhilePaused;
+    const justDisabled = wasWatchedRef.current && !watchedWhilePaused;
+    wasWatchedRef.current = watchedWhilePaused;
+    if (justDisabled) {
+      setThread((current) => (current ? detailWithoutHeldBack(current).detail : current));
+      return;
+    }
+    if (!justEnabled) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const params = new URLSearchParams({ account, id: threadId });
+        if (messageCount) params.set("count", String(messageCount));
+        const json = await apiJson<{ thread: MailThreadDetail }>(
+          `/api/mail/thread?${params.toString()}`
+        );
+        if (cancelled) return;
+        const nextThread = detailWithoutHeldBack(json.thread).detail;
+        setThread((current) => {
+          if (!current) return nextThread;
+          if (current.hasNewer) return current;
+          const currentLast = current.messages[current.messages.length - 1];
+          const nextLast = nextThread.messages[nextThread.messages.length - 1];
+          if (currentLast?.id === nextLast?.id) return current;
+          return mergeNewestThreadPage(current, nextThread);
+        });
+        notifyWatchedThreadDetail(nextThread);
+      } catch {
+        // Best-effort refresh; the thread keeps what it already loaded.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [watchedWhilePaused, account, threadId, messageCount, setThread]);
   useThreadNewsRead({ account, threadId, messageCount, setThread });
   return { awayFromLatest, goToLatestMessage, skipOpenPinRef };
 }

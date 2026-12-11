@@ -24,6 +24,7 @@ import { toast } from "@/lib/mail/toast";
 import { bumpMailFolderCount } from "@/components/mail/MailFolders";
 import { REMOVED_ROW_HIDE_MS } from "@/components/mail/use-thread-removal";
 import { isMailPinned, pinMailThread, unpinMailThread } from "@/lib/mail/pins";
+import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
 import { mailProviderFor, mailProviderLabel, useIsOutlookAccount } from "@/lib/mail/use-outlook-accounts";
 import { hideRow, unhideRow, type HiddenRows } from "@/lib/mail/hidden-rows";
@@ -273,6 +274,8 @@ export function useMoveActions({
       if (wasPinned) unpinMailThread(t.account, t.threadId);
       // Every copy behind the row — the same reason as in `trash`.
       const copies = everyCopy(t, threads);
+      const archivedAtMs = summary?.lastAt ? Date.parse(summary.lastAt) : undefined;
+      for (const c of copies) noteWatchedThreadArchived(c.account, c.threadId, archivedAtMs);
       const keys = copies.map(threadKey);
       removeThread(key, keys);
       hideRemovedRows(keys);
@@ -519,6 +522,7 @@ export function useMarkAndDeleteActions({
       const wasPinned = copies.some((c) => isMailPinned(c.account, c.threadId));
       for (const c of copies) {
         unpinMailThread(c.account, c.threadId);
+        unwatchThreadWhilePaused(c.account, c.threadId);
         invalidateCachedMailThread(c.account, c.threadId);
       }
       removeThread(key, keys);
@@ -617,7 +621,10 @@ export function useMarkAndDeleteActions({
       // Every copy behind the row — the same reason as in `trash`.
       const copies = everyCopy(t, threads);
       const keys = copies.map(threadKey);
-      for (const c of copies) invalidateCachedMailThread(c.account, c.threadId);
+      for (const c of copies) {
+        if (junk) unwatchThreadWhilePaused(c.account, c.threadId);
+        invalidateCachedMailThread(c.account, c.threadId);
+      }
       removeThread(key, keys);
       if (junk) hideRemovedRows(keys);
       setSelected(null);

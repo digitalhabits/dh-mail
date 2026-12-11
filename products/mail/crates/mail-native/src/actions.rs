@@ -953,6 +953,26 @@ mod tests {
     stmt.query_map(params![id], |r| r.get::<_, String>(0)).unwrap().collect::<Result<_, _>>().unwrap()
   }
 
+  /// A pass that reads only flags and labels keeps the draft mark in step
+  /// with the label, as a first read does.
+  #[test]
+  fn a_flags_pass_sets_the_draft_mark_from_the_label() {
+    let db = db();
+    seed(&db);
+    let is_draft = |db: &MailDb| -> bool {
+      db.conn_mut().query_row("SELECT is_draft FROM messages WHERE message_id = 'm1'", [], |r| r.get(0)).unwrap()
+    };
+    assert!(!is_draft(&db));
+    let draft = vec![DRAFT.to_string()];
+    db.messages_set_flags("vera@example.com", "", 1, None, None, Some(&draft), None).unwrap();
+    assert!(is_draft(&db), "the label came, and the mark with it");
+    db.messages_set_flags("vera@example.com", "", 1, Some(false), None, None, None).unwrap();
+    assert!(is_draft(&db), "a pass with no labels leaves the mark");
+    let inbox = vec![INBOX.to_string()];
+    db.messages_set_flags("vera@example.com", "", 1, None, None, Some(&inbox), None).unwrap();
+    assert!(!is_draft(&db), "the label went, and the mark with it");
+  }
+
   #[test]
   fn a_pass_that_reads_the_server_back_does_not_undo_a_queued_archive() {
     let db = db();

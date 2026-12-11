@@ -63,6 +63,12 @@ impl MailDb {
     }
     if let Some(labels) = labels {
       replace_labels(&tx, account, &message_id, labels)?;
+      // The draft mark follows the label, as it does when the row is
+      // first read (`sync::is_draft_by`).
+      tx.execute(
+        "UPDATE messages SET is_draft = ?3 WHERE account_email = ?1 AND message_id = ?2 AND is_draft <> ?3",
+        params![account, message_id, labels.iter().any(|l| l == DRAFT) as i64],
+      )?;
     }
     tx.commit()?;
     Ok(true)
@@ -207,7 +213,8 @@ impl MailDb {
     let ids: Vec<String> = best.keys().cloned().collect();
     let mut out: Vec<ThreadRow> = Vec::new();
     for chunk in ids.chunks(400) {
-      out.extend(load_threads(&conn, account, chunk, &View::All, as_of)?);
+      let empty_except = HashSet::new();
+      out.extend(load_threads(&conn, account, chunk, &View::All, as_of, &empty_except)?);
     }
     for row in out.iter_mut() {
       row.focus_message_id = best.get(&row.thread_id).map(|(_, id)| id.clone());

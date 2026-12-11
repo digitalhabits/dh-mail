@@ -29,6 +29,31 @@ fn a_refused_sign_in_says_reconnect() {
   }
 }
 
+/// Gmail names a draft in All Mail with the `\\Draft` label and no
+/// `\\Draft` flag. The row is a draft all the same.
+#[test]
+fn a_gmail_draft_named_by_label_alone_is_a_draft() {
+  let fetched = |flags: &[&str], labels: &[&str]| Fetched {
+    seq: 1,
+    attributes: vec![
+      ("UID".into(), Item::Num(7)),
+      ("FLAGS".into(), Item::List(flags.iter().map(|x| Item::Str((*x).into())).collect())),
+      ("X-GM-MSGID".into(), Item::Num(0x2b)),
+      ("X-GM-THRID".into(), Item::Num(0x2a)),
+      ("X-GM-LABELS".into(), Item::List(labels.iter().map(|x| Item::Str((*x).into())).collect())),
+    ],
+  };
+  let folder = SyncFolder { logical: String::new(), raw: "[Gmail]/All Mail".into(), inject: None };
+  let by_label = row_from(&fetched(&["\\Seen"], &["\\Draft"]), &folder).unwrap();
+  assert!(by_label.is_draft, "the label alone makes a draft");
+  assert!(by_label.labels.iter().any(|l| l == DRAFT));
+  let by_flag = row_from(&fetched(&["\\Draft"], &[]), &folder).unwrap();
+  assert!(by_flag.is_draft, "the flag alone makes a draft too");
+  assert!(by_flag.labels.iter().any(|l| l == DRAFT));
+  let sent = row_from(&fetched(&["\\Seen"], &["\\Sent"]), &folder).unwrap();
+  assert!(!sent.is_draft, "a sent message is not a draft");
+}
+
 #[test]
 fn a_fetched_message_becomes_a_row() {
   let headers = b"From: \"Ann\" <ann@sender.test>\r\nTo: vera@example.com, Bo <bo@x.test>\r\nSubject: =?utf-8?Q?Hej_=C3=B8?=\r\nMessage-ID: <one@sender.test>\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n".to_vec();

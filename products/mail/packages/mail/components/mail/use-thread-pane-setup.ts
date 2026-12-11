@@ -30,6 +30,12 @@ import {
   isReadableAttachment,
 } from "@/lib/mail/attachment-text";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
+import {
+  accountHasPauseControl,
+  isThreadWatchedWhilePaused,
+} from "@/lib/mail/pause-watch";
+import { toggleThreadWatchWithChallenge, usePausedWatches } from "@/components/mail/use-paused-watches";
+import { useMailPauseState } from "@/components/mail/use-mail-pause";
 import type { MailMessage, MailScheduledMessage } from "@/lib/mail/types";
 import { useMailT } from "@/lib/mail/i18n";
 import { useFloatingCard } from "@/components/mail/floating-card";
@@ -98,11 +104,24 @@ export function useThreadPaneSetup({
   const [snoozeMenuSignal, setSnoozeMenuSignal] = React.useState(0);
   const [moveMenuSignal, setMoveMenuSignal] = React.useState(0);
   const [partMenuOpen, setPartMenuOpen] = React.useState(false);
-  return { chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, updatingRecords };
+  const pausedWatches = usePausedWatches();
+  const pauseState = useMailPauseState();
+  const watchedWhilePaused = React.useMemo(
+    () => isThreadWatchedWhilePaused(account, threadId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pausedWatches, account, threadId]
+  );
+  const canWatchWhilePaused =
+    watchedWhilePaused || accountHasPauseControl(pauseState, account);
+  const toggleWatchWhilePaused = React.useCallback(() => {
+    void toggleThreadWatchWithChallenge(account, threadId);
+  }, [account, threadId]);
+  return { canWatchWhilePaused, chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, toggleWatchWhilePaused, updatingRecords, watchedWhilePaused };
 }
 
 /** The floating card, the pane's width, and the toolbar's fold. */
 export function useThreadChrome({
+  canWatchWhilePaused,
   floating,
   inJunk,
   inTrash,
@@ -114,7 +133,7 @@ export function useThreadChrome({
   props,
   replyFocus,
   thread,
-}: Pick<ReturnType<typeof useThreadPaneSetup>, "olderParts" | "thread"> &
+}: Pick<ReturnType<typeof useThreadPaneSetup>, "canWatchWhilePaused" | "olderParts" | "thread"> &
   Pick<ReturnType<typeof useReplyState>, "mode" | "replyFocus"> &
   Pick<ReturnType<typeof useComposerAndStream>, "pinchRef"> &
   { floating: ThreadPaneProps["floating"]; inJunk: Exclude<ThreadPaneProps["inJunk"], undefined>; inTrash: Exclude<ThreadPaneProps["inTrash"], undefined>; onTogglePin: ThreadPaneProps["onTogglePin"]; onUnfloatReply: ThreadPaneProps["onUnfloatReply"]; props: ThreadPaneProps }) {
@@ -166,9 +185,10 @@ export function useThreadChrome({
   const toolbarSlots = React.useMemo(() => {
     const skip = new Set<ThreadToolbarSlot>();
     if (!onTogglePin) skip.add("pin");
+    if (!canWatchWhilePaused) skip.add("watch");
     if (!mailHasTeamRecords()) skip.add("records");
     return THREAD_TOOLBAR_SLOTS.filter((slot) => !skip.has(slot));
-  }, [onTogglePin]);
+  }, [onTogglePin, canWatchWhilePaused]);
   const {
     tight: tightToolbar,
     hidden,
@@ -178,6 +198,7 @@ export function useThreadChrome({
       [
         toolbarReplyAll || mode === "replyAll" ? "all" : "",
         onTogglePin ? "pin" : "",
+        canWatchWhilePaused ? "watch" : "",
         inJunk ? "junk" : inTrash ? "trash" : "",
         mailHasTeamRecords() ? "records" : "",
         String(toolbarAttachmentCount),

@@ -21,6 +21,7 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "@/lib/mail/toast";
 
 import { TeamLayerHost } from "@/components/mail/team-layer";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { useMailFolders } from "@/components/mail/MailFolders";
 import { ThreadPane } from "@/components/mail/ThreadPane";
 import { useOwnWindowTop } from "@/components/mail/reader-window-strip";
@@ -29,6 +30,7 @@ import { useZoomKeys } from "@/components/mail/use-zoom-keys";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { unpinMailThread } from "@/lib/mail/pins";
+import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import {
   signalEditAsNewRequest,
   signalPopoutSend,
@@ -185,11 +187,17 @@ export function ThreadReaderWindow({
     [actOnEveryCopy, account, threadId, closeSelf, onRemoved]
   );
 
+  const archive = React.useCallback(async () => {
+    for (const c of everyKnownCopy()) noteWatchedThreadArchived(c.account, c.threadId);
+    await removeAndClose("/api/mail/archive", "Couldn't archive");
+  }, [everyKnownCopy, removeAndClose]);
+
   const trash = React.useCallback(async () => {
     // Trash removes the conversation — drop pin + body cache with it, the
     // same as the list's own delete.
     for (const c of everyKnownCopy()) {
       unpinMailThread(c.account, c.threadId);
+      unwatchThreadWhilePaused(c.account, c.threadId);
       invalidateCachedMailThread(c.account, c.threadId);
     }
     await removeAndClose("/api/mail/trash", "Couldn't delete");
@@ -327,11 +335,10 @@ export function ThreadReaderWindow({
         <TeamLayerHost
           onRecordsChanged={() => {}}
           // One thread in this window, so the proposals are always its own.
-          onArchive={() =>
-            void removeAndClose("/api/mail/archive", "Couldn't archive")
-          }
+          onArchive={() => void archive()}
         />
       )}
+      <UnpauseChallengeHost />
     </div>
   );
 }

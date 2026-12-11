@@ -269,6 +269,20 @@ export function hideStep(row: MailboxHide | undefined, inMailTab: boolean, now: 
   return null;
 }
 
+/**
+ * The row as a step of the clock begins. A hide sets the mark that lets
+ * the clock show the mailbox again. A show changes nothing yet: the mark
+ * must outlast a show that the server refuses (`markAfterShow`).
+ */
+export function markBeforeStep(row: MailboxHide, step: "hide" | "show"): MailboxHide {
+  return step === "hide" ? { ...row, autoHidden: true } : row;
+}
+
+/** The row after the clock's show was saved: the mark has done its work. */
+export function markAfterShow(row: MailboxHide): MailboxHide {
+  return { ...row, autoHidden: undefined };
+}
+
 /** Read stored state, keeping only what is well formed. */
 export function readHideState(raw: unknown): MailboxHideState {
   if (!raw || typeof raw !== "object") return MAILBOX_HIDE_DEFAULT;

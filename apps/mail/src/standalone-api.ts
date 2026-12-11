@@ -24,6 +24,7 @@ import { forgetAccountEverywhere } from "@/lib/mail/list-cache";
 import { forgetAccountThreadBodies } from "@/lib/mail/thread-cache";
 import { deleteAccountDrafts } from "@/lib/mail/local-drafts";
 import { unpinAccount } from "@/lib/mail/pins";
+import { unwatchAccount } from "@/lib/mail/pause-watch";
 import { searchOlderMail } from "@/lib/mail/older-search";
 import { makeRule, removeSenderRule, saveSenderRule } from "@/lib/mail/sender-rules";
 import { runSenderRulesSoon, senderRuleState } from "@/lib/mail/sender-rules-run";
@@ -505,7 +506,8 @@ async function senderRule({ q }: RouteContext): Promise<Response> {
   const account = q.get("account");
   const threadId = q.get("threadId");
   if (!account || !threadId) return failed("account and threadId are required", 400);
-  return ok({ success: true, ...(await senderRuleState(account, threadId, q.get("from") ?? undefined)) });
+  const counts = q.get("counts") !== "0";
+  return ok({ success: true, ...(await senderRuleState(account, threadId, q.get("from") ?? undefined, { counts })) });
 }
 
 /** /api/mail/rules/save: keep a rule, and move the mail already in the inbox when asked. */
@@ -816,6 +818,7 @@ async function send({ body }: RouteContext): Promise<Response> {
   return ok({
     success: true,
     crmProposal,
+    threadId: sent.threadId,
     rfcMessageId: sent.rfcMessageId,
     queued: sent.queued,
     outboxId: sent.outboxId,
@@ -949,6 +952,7 @@ async function accounts({ url, q, method, body }: RouteContext): Promise<Respons
     // with the cached thread bodies and any unsent draft and its files.
     forgetAccountEverywhere(email);
     unpinAccount(email);
+    unwatchAccount(email);
     await forgetAccountThreadBodies(email).catch(() => {});
     await deleteAccountDrafts(email).catch(() => {});
     return ok({ ok: true, success: true });
@@ -988,6 +992,7 @@ async function exchangeAccounts({ q, method, body }: RouteContext): Promise<Resp
     // with the cached thread bodies and any unsent draft and its files.
     forgetAccountEverywhere(email);
     unpinAccount(email);
+    unwatchAccount(email);
     await forgetAccountThreadBodies(email).catch(() => {});
     await deleteAccountDrafts(email).catch(() => {});
     await forgetExchangeFolders(email).catch(() => {});

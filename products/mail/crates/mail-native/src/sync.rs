@@ -39,7 +39,7 @@ mod tests;
 
 use flush::flush_outbox;
 use rows::fetch_items;
-pub use rows::{labels_from, map_label};
+pub use rows::{is_draft_by, labels_from, map_label};
 pub(crate) use rows::row_from;
 
 /// Emitted with the sync state as JSON whenever it changes.

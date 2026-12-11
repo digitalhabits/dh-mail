@@ -682,6 +682,8 @@ export type MailMessageStore = {
     limit?: number;
     /** A paused mailbox's cut-off (ms), as for `search`: rows are made from the mail before it. */
     asOf?: number;
+    /** Conversations exempt from `asOf` (allowed through a pause). */
+    exceptThreadIds?: string[];
   }): Promise<{ threads: MailStoredThread[]; nextBefore: number | null }>;
 
   /** How many threads a view holds, and how many of them are unread. */
@@ -766,6 +768,8 @@ export type MailMessageStore = {
      * lib/mail/pause-cut-off.ts.
      */
     asOf?: number;
+    /** Conversations exempt from `asOf` (allowed through a pause). */
+    exceptThreadIds?: string[];
   }): Promise<{ threads: MailStoredThread[]; handled?: boolean }>;
 
   /**

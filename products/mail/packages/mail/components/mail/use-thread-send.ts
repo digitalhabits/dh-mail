@@ -72,6 +72,7 @@ import type { useThreadComposer } from "@/components/mail/use-thread-composer";
 import { readyAttachmentsForDraft } from "@/lib/mail/local-drafts";
 import { newRfcMessageId, normalizeRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { forwardPayload } from "@/components/mail/forward-payload";
+import { isThreadWatchedWhilePaused, watchThreadWhilePaused } from "@/lib/mail/pause-watch";
 
 
 /** The quoted message as a send carries it. */
@@ -545,6 +546,14 @@ export function useSendOutbox({
         } else if (entry.startsNewThread) {
           sayDone(mailSay("sent"));
           noteReplyUnderNewSubject(account, threadId, entry);
+          if (isThreadWatchedWhilePaused(account, threadId)) {
+            watchThreadWhilePaused({
+              account: entry.request.account,
+              rfcMessageId: entry.request.rfcMessageId,
+              subject: entry.request.subject,
+              to: entry.request.to,
+            });
+          }
         }
         onSent?.(entry.request.account);
         scheduleThreadRefetchAfterSend(account, threadId, setThread);

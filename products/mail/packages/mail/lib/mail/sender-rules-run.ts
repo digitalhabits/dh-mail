@@ -158,13 +158,24 @@ export async function senderOfThread(
 }
 
 /** What the rule menu shows for a row: the sender, their rule, and how much of their mail is in the inbox. */
-export async function senderRuleState(account: string, threadId: string, fallbackEmail?: string) {
+/**
+ * `counts: false` leaves out how much of their mail is in the inbox (both
+ * numbers are 0). The counts read the whole inbox, which took about half a
+ * second, and the row's menu waited for them to draw its "Rules for" line.
+ * The line needs the sender and the rule only.
+ */
+export async function senderRuleState(
+  account: string,
+  threadId: string,
+  fallbackEmail?: string,
+  options: { counts?: boolean } = {}
+) {
   const found = await senderOfThread(account, threadId);
   const sender = found ?? (fallbackEmail?.includes("@") ? { name: fallbackEmail, email: lower(fallbackEmail) } : null);
   if (!sender || sender.email === lower(account)) return { sender: null, domain: "", rule: null, here: { sender: 0, domain: 0 } };
   const domain = domainOf(sender.email);
   const rules = await readSenderRules();
-  const inbox = await inboxOf(account).catch(() => []);
+  const inbox = options.counts === false ? [] : await inboxOf(account).catch(() => []);
   return {
     sender,
     /** "" when a rule for the whole domain is not offered. */

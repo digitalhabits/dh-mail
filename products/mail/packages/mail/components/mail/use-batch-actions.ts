@@ -21,6 +21,7 @@ import { type PersonRow } from "@/lib/mail/person-participants";
 import { toast } from "@/lib/mail/toast";
 import { bumpMailFolderCount } from "@/components/mail/MailFolders";
 import { unpinMailThread } from "@/lib/mail/pins";
+import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
 import { threadKey, withRowsBack } from "@/lib/mail/thread-copies";
 import { mailSay } from "@/lib/mail/i18n";
@@ -158,6 +159,9 @@ export function useBatchActions({
       );
 
       const targetKeys = targets.map((t) => threadKey(t));
+      for (const th of row.threads) {
+        noteWatchedThreadArchived(th.account, th.threadId, th.lastAt ? Date.parse(th.lastAt) : undefined);
+      }
       for (const rowKey of targetKeys) removeThread(rowKey);
       hideRemovedRows(targetKeys);
       if (wasOpen) landOnPerson(successor);
@@ -246,6 +250,7 @@ export function useBatchActions({
       const targetKeys = targets.map((t) => threadKey(t));
       for (const target of targets) {
         unpinMailThread(target.account, target.threadId);
+        unwatchThreadWhilePaused(target.account, target.threadId);
         invalidateCachedMailThread(target.account, target.threadId);
       }
       for (const rowKey of targetKeys) removeThread(rowKey);
@@ -338,7 +343,12 @@ export function useBatchActions({
       if (kind === "trash") {
         for (const target of targets) {
           unpinMailThread(target.account, target.threadId);
+          unwatchThreadWhilePaused(target.account, target.threadId);
           invalidateCachedMailThread(target.account, target.threadId);
+        }
+      } else {
+        for (const th of picked) {
+          noteWatchedThreadArchived(th.account, th.threadId, th.lastAt ? Date.parse(th.lastAt) : undefined);
         }
       }
       for (const rowKey of targetKeys) removeThread(rowKey);

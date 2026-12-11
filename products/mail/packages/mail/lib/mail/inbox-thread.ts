@@ -10,7 +10,7 @@ import { isAppPasswordGmail } from "@/lib/gmail/accounts";
 import "server-only";
 
 import { detailWithoutHeldBack, threadFromLocalStore, withLocalCopies } from "@/lib/mail/local-thread";
-import { pauseCutOff } from "@/lib/mail/pause-cut-off";
+import { pauseCutOffForThread } from "@/lib/mail/pause-cut-off";
 import { extractAttachments, extractBodyHtml, extractBodyText, getMessageFull, getThreadFull, getThreadMinimal, headerValue, modifyThreadLabels, parseAddressList, resolveInlineImages, type GmailMessage } from "@/lib/gmail/api";
 import { mailStore } from "@/lib/mail/store";
 import { dedupeMessagesByRfcId } from "@/lib/mail/thread-copies";
@@ -144,7 +144,7 @@ async function fromProvider<O extends { before?: string; after?: string; around?
   markRead: () => Promise<void>
 ): Promise<MailThreadDetail> {
   // Copies from the reader's other mailboxes come under their own pauses.
-  if (pauseCutOff(account) == null) return withLocalCopies(await read(options), options);
+  if (pauseCutOffForThread(account, threadId) == null) return withLocalCopies(await read(options), options);
   const wantsRead = options?.markRead !== false && !options?.before && !options?.after;
   const quiet = { ...(options as O), markRead: false };
   const { detail, held } = detailWithoutHeldBack(await withLocalCopies(await read(quiet), options));

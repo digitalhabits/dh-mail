@@ -12,13 +12,15 @@
  * walks in mounted-new-mail-card and mounted-composer-send drive it.
  */
 
-import { useRef, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import {
+  Check,
   ChevronDown,
   ExternalLink,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   PictureInPicture2,
   SendHorizontal,
   Trash2,
@@ -45,6 +47,8 @@ import { SendLaterMenu, sendButtonWord } from "@/components/mail/SendLaterMenu";
 import { formatSnoozeWakeLabel } from "@/components/mail/SnoozeMenu";
 import { DraftAssistMenu, DraftAssistNotes, useAccountAssist } from "@/components/mail/team-layer";
 import { SignatureDialog } from "@/components/mail/SignatureDialog";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
 import { isInteractiveDoubleClickTarget } from "@/components/mail/use-mail-layout";
 import { ZoomTextSize } from "@/components/mail/ZoomControls";
 import { ComposerToolbar } from "@/components/mail/ComposerToolbar";
@@ -79,6 +83,7 @@ export function ComposeView(props: ComposeViewProps) {
     armedSendAt,
     setArmedSendAt,
     canSendLater,
+    canWatchWhilePaused,
     card,
     cardH,
     cardShellRef,
@@ -138,6 +143,7 @@ export function ComposeView(props: ComposeViewProps) {
     setSignatureHtml,
     setSubject,
     setToList,
+    setWatchWhilePaused,
     shortcuts,
     showBcc,
     showCc,
@@ -153,6 +159,7 @@ export function ComposeView(props: ComposeViewProps) {
     t,
     toInputRef,
     toList,
+    watchWhilePaused,
     zoom,
   } = useComposeView(props);
   /*
@@ -164,6 +171,29 @@ export function ComposeView(props: ComposeViewProps) {
     requestAnimationFrame(() => requestAnimationFrame(() => ref.current?.focus()));
   const textDefaults = useTextStyleDefault(from);
 
+  // The ··· on the send row, where a reply has it: the signature, and a
+  // build's own draft menu.
+  const moreMenu = (
+    <ComposeMoreMenu
+      account={from}
+      signature={sigSettings?.signature}
+      includeSignature={includeSignature}
+      onAddSignature={() => {
+        sigTouchedRef.current = true;
+        if (sigSettings?.signature) setIncludeSignature(true);
+        else setSigDialogOpen(true);
+      }}
+      onEditSignature={() => setSigDialogOpen(true)}
+      onRemoveSignature={() => {
+        sigTouchedRef.current = true;
+        setIncludeSignature(false);
+      }}
+      drafting={draftingReply}
+      sending={sending}
+      onDraft={(hint) => void draftComposeWithAssist(hint)}
+      onStopDraft={stopDraft}
+    />
+  );
   return (
     <div
       ref={setComposeNode}
@@ -177,7 +207,7 @@ export function ComposeView(props: ComposeViewProps) {
           ? // The card, in the same corner and the same frame as the
             // reply's card, so the two are the same thing.
             "mail-floating-reply flex flex-col overflow-hidden rounded-surface border border-stone-300 shadow-2xl"
-          : "min-h-0 flex-1 overflow-y-auto",
+          : "flex min-h-0 flex-1 flex-col overflow-y-auto",
         card.className,
         // A height of its own, not one the message grows: the message
         // scrolls inside it. Only in the corner — put away the card is its
@@ -210,7 +240,7 @@ export function ComposeView(props: ComposeViewProps) {
         className={cn(
           floating
             ? "flex min-h-0 flex-1 flex-col p-0"
-            : "px-8 pb-8 pt-4",
+            : "flex min-h-0 flex-1 flex-col px-8 pb-4 pt-3",
           // Put away, the card shows none of what it holds: the heading is
           // all there is, on the bottom edge.
           card.minimised && "hidden"
@@ -224,9 +254,8 @@ export function ComposeView(props: ComposeViewProps) {
             Outside the card, so the preview keeps it: the preview is
             drawn at the same zoom and replaces the card below.
 
-            `cardW * zoom` for the width, the same as the signature row
-            under the card — the card is drawn at the composer's text size
-            and this row is not. */}
+            `cardW * zoom` for the width: the card is drawn at the
+            composer's text size and this row is not. */}
         {floating ? null : (
           /* The band above the card, from the pane's top edge to the card,
              answers a double click the way the reader's toolbar strip
@@ -263,7 +292,7 @@ export function ComposeView(props: ComposeViewProps) {
         {/* Hidden (not unmounted) during preview so the draft is kept. */}
         <div
           className={cn(
-            floating && "flex min-h-0 flex-1 flex-col",
+            "flex min-h-0 flex-1 flex-col",
             // Last: cn() keeps the last display class, so "hidden" must
             // come after "flex" or the floating card stays on show.
             showPreview && "hidden"
@@ -277,8 +306,7 @@ export function ComposeView(props: ComposeViewProps) {
               // below. If the whole card is the light island, the dark
               // theme puts a white page the size of the window in front of
               // somebody who asked for no white pages.
-              "mail-composer-card relative mx-auto flex min-h-0 flex-col rounded-surface border border-stone-200 bg-white shadow-sm",
-              (floating || cardH != null) && "overflow-hidden",
+              "mail-composer-card relative mx-auto flex min-h-0 max-h-full flex-col overflow-hidden rounded-surface border border-stone-200 bg-white shadow-sm",
               // In the corner the card is the card: it takes the room it is
               // given and the message scrolls inside it, which is the same
               // arrangement a dragged height already uses.
@@ -336,12 +364,7 @@ export function ComposeView(props: ComposeViewProps) {
                 `.mail-compose-letter`): the signature is the end of the
                 letter, not a lid on it. */}
             <div
-              className={cn(
-                "mail-compose-letter min-h-0",
-                floating || cardH != null
-                  ? "flex flex-1 flex-col overflow-y-auto"
-                  : undefined
-              )}
+              className="mail-compose-letter flex min-h-0 flex-1 flex-col overflow-y-auto"
             >
               {draftNotes || draftWorking ? (
                 <DraftAssistNotes
@@ -371,7 +394,7 @@ export function ComposeView(props: ComposeViewProps) {
                 /* Enough to write in, not so much that the signature sits a
                    screen below the first line. The box grows with the words,
                    and the panel scrolls once it outgrows the window. */
-                minHeight={120}
+                minHeight={88}
               />
               </div>
               {includeSignature && sigSettings?.signature ? (
@@ -385,35 +408,12 @@ export function ComposeView(props: ComposeViewProps) {
               ) : null}
             </div>
 
-            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} bodyText={bodyText} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} shortcuts={shortcuts} t={t} />
+            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} bodyText={bodyText} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} canWatchWhilePaused={canWatchWhilePaused} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} moreMenu={moreMenu} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} setWatchWhilePaused={setWatchWhilePaused} shortcuts={shortcuts} t={t} watchWhilePaused={watchWhilePaused} />
           {/* Edge / corner handles for resizing the card. None in the
               corner: the card is the size of the card, and a handle that
               cannot move reads as broken. */}
           {floating ? null : <CardResizeHandles start={startCardResize} />}
           </div>
-          {/* Under the box, outside the card — where a reply keeps them.
-              A signature to write is about the message, not about typing
-              it. Preview and Outlook sit on the Send chevron. */}
-          <ComposeMetaRow
-            width={cardW * zoom}
-            account={from}
-            signature={sigSettings?.signature}
-            includeSignature={includeSignature}
-            onAddSignature={() => {
-              sigTouchedRef.current = true;
-              if (sigSettings?.signature) setIncludeSignature(true);
-              else setSigDialogOpen(true);
-            }}
-            onEditSignature={() => setSigDialogOpen(true)}
-            onRemoveSignature={() => {
-              sigTouchedRef.current = true;
-              setIncludeSignature(false);
-            }}
-            drafting={draftingReply}
-            sending={sending}
-            onDraft={(hint) => void draftComposeWithAssist(hint)}
-            onStopDraft={stopDraft}
-          />
         </div>
 
         {showPreview ? (
@@ -750,6 +750,7 @@ function ComposeFoot({
   canOpenInOutlook,
   canSend,
   canSendLater,
+  canWatchWhilePaused,
   deleteScheduled,
   discardChanges,
   discardCompose,
@@ -757,6 +758,7 @@ function ComposeFoot({
   keepAsDraft,
   editorHandle,
   from,
+  moreMenu,
   handingOver,
   hasRecipient,
   openInOutlook,
@@ -768,8 +770,10 @@ function ComposeFoot({
   setArmedSendAt,
   setDraftPreviewId,
   setShowPreview,
+  setWatchWhilePaused,
   shortcuts,
   t,
+  watchWhilePaused,
 }: {
   addAttachFiles: ReturnType<typeof useComposeView>["addAttachFiles"];
   armedSendAt: ReturnType<typeof useComposeView>["armedSendAt"];
@@ -778,6 +782,7 @@ function ComposeFoot({
   canOpenInOutlook: ReturnType<typeof useComposeView>["canOpenInOutlook"];
   canSend: ReturnType<typeof useComposeView>["canSend"];
   canSendLater: ReturnType<typeof useComposeView>["canSendLater"];
+  canWatchWhilePaused: ReturnType<typeof useComposeView>["canWatchWhilePaused"];
   deleteScheduled: ReturnType<typeof useComposeView>["deleteScheduled"];
   discardChanges: ReturnType<typeof useComposeView>["discardChanges"];
   discardCompose: ReturnType<typeof useComposeView>["discardCompose"];
@@ -786,6 +791,8 @@ function ComposeFoot({
   keepAsDraft: ReturnType<typeof useComposeView>["keepAsDraft"];
   editorHandle: ReturnType<typeof useComposeView>["editorHandle"];
   from: ReturnType<typeof useComposeView>["from"];
+  /** The ··· beside the bin: see ComposeMoreMenu. */
+  moreMenu: ReactNode;
   handingOver: ReturnType<typeof useComposeView>["handingOver"];
   hasRecipient: ReturnType<typeof useComposeView>["hasRecipient"];
   openInOutlook: ReturnType<typeof useComposeView>["openInOutlook"];
@@ -797,8 +804,10 @@ function ComposeFoot({
   setArmedSendAt: ReturnType<typeof useComposeView>["setArmedSendAt"];
   setDraftPreviewId: ReturnType<typeof useComposeView>["setDraftPreviewId"];
   setShowPreview: ReturnType<typeof useComposeView>["setShowPreview"];
+  setWatchWhilePaused: ReturnType<typeof useComposeView>["setWatchWhilePaused"];
   shortcuts: ReturnType<typeof useComposeView>["shortcuts"];
   t: ReturnType<typeof useComposeView>["t"];
+  watchWhilePaused: ReturnType<typeof useComposeView>["watchWhilePaused"];
 }) {
   return (
     <div className="flex shrink-0 flex-col gap-1.5 border-t border-stone-200 px-4 py-3">
@@ -902,7 +911,8 @@ function ComposeFoot({
                 {/* No size line here: the chips above the row already name
                     every file, and the row said the same thing twice. The
                     bin ends the row, level with the formatting buttons. */}
-                <span className="ml-auto flex items-center gap-3">
+                <span className="ml-auto flex items-center gap-1">
+                  {moreMenu}
                   <button
                     type="button"
                     // Editing a scheduled message, the bin deletes it: it
@@ -916,6 +926,23 @@ function ComposeFoot({
                   </button>
                 </span>
               </div>
+              {canWatchWhilePaused ? (
+                <label className="mt-1 flex w-fit cursor-pointer items-center gap-2 text-sm text-stone-700 hover:text-stone-900">
+                  <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      className="peer h-4 w-4 appearance-none rounded-[3px] border border-stone-300 bg-white outline-none checked:border-stone-400 focus-visible:ring-2 focus-visible:ring-teal-600/40"
+                      checked={watchWhilePaused}
+                      onChange={(e) => setWatchWhilePaused(e.target.checked)}
+                    />
+                    <Check
+                      aria-hidden
+                      className="pointer-events-none absolute h-3.5 w-3.5 text-stone-700 opacity-0 peer-checked:opacity-100"
+                    />
+                  </span>
+                  {t("watchWhilePaused")}
+                </label>
+              ) : null}
             </div>
   );
 }
@@ -960,9 +987,13 @@ function CardResizeHandles({
   );
 }
 
-/** The row under the card: the signature, and a build's own draft menu. */
-function ComposeMetaRow({
-  width,
+/**
+ * The ··· on the send row, beside the bin: the signature, and a build's own
+ * draft menu. The same button, in the same place, as on a reply
+ * (ComposerMoreMenu in thread-composer-parts.tsx). These stood on a line
+ * under the card, so the two boxes kept the same options in two places.
+ */
+function ComposeMoreMenu({
   account,
   signature,
   includeSignature,
@@ -974,7 +1005,6 @@ function ComposeMetaRow({
   onDraft,
   onStopDraft,
 }: {
-  width: number;
   account: string;
   signature: string | undefined;
   includeSignature: boolean;
@@ -986,52 +1016,61 @@ function ComposeMetaRow({
   onDraft: (hint: string) => void;
   onStopDraft: () => void;
 }) {
+  const t = useMailT();
   // Off for a mailbox whose owner keeps it private (Settings → Accounts).
   const assistOn = useAccountAssist(account);
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return (
-    <div
-      className="mx-auto mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5"
-      /*
-        The same width as the card, so the row starts where the card
-        starts. The card is centred and resizable, and the row was
-        the full width of the pane under it — which put "Signature:"
-        out at the left edge of the window with the card's own edge
-        a couple of hundred pixels to the right of it.
-
-        `cardW * zoom` rather than the card's own width and zoom: the
-        card is drawn at the composer's text size and this row is not,
-        the same way the reply's row is outside its card's zoom.
-      */
-      style={{ width, maxWidth: "100%" }}
-    >
-      <SignatureMetaControls
-        account={account}
-        configured={Boolean(signature)}
-        included={includeSignature}
-        onAdd={onAddSignature}
-        onEdit={onEditSignature}
-        onRemove={onRemoveSignature}
-      />
-      {mailHasTeamRecords() && assistOn ? (
-        <DraftAssistMenu
-          className="ml-auto"
-          purpose="compose"
-          drafting={drafting}
-          disabled={sending}
-          onDraft={onDraft}
-          onStop={onStopDraft}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={t("messageOptions")}
+          aria-label={t("messageOptions")}
+          className="mail-composer-tool rounded p-1 text-stone-400"
+        >
+          <MoreHorizontal className="h-5 w-5" />
+        </button>
+      </PopoverTrigger>
+      <MailPopoverContent
+        align="end"
+        side="top"
+        collisionPadding={8}
+        className="flex w-80 flex-col items-start gap-2.5 rounded-surface p-3"
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
+        <SignatureMetaControls
+          account={account}
+          configured={Boolean(signature)}
+          included={includeSignature}
+          onAdd={() => {
+            // With no signature yet, this opens the dialog: the menu goes.
+            if (!signature) close();
+            onAddSignature();
+          }}
+          onEdit={() => {
+            close();
+            onEditSignature();
+          }}
+          onRemove={onRemoveSignature}
         />
-      ) : null}
-      {/*
-        No chat-style box here.
-
-        It said "does not quote the history", and a message that
-        starts a thread has no history to quote — so on this one
-        screen the words meant nothing. What it did was bind the new
-        thread as a chat, so that later replies would not quote; that
-        choice still exists, on the first reply, where "Quote
-        history" is a question about something real. See ThreadPane.
-      */}
-    </div>
+        {/*
+          No Quote history box here. A message that starts a thread has
+          no history to quote; the choice is on the first reply.
+        */}
+        {mailHasTeamRecords() && assistOn ? (
+          <span className="flex flex-col items-start gap-2.5 border-t border-stone-200 pt-2.5">
+            <DraftAssistMenu
+              purpose="compose"
+              drafting={drafting}
+              disabled={sending}
+              onDraft={onDraft}
+              onStop={onStopDraft}
+            />
+          </span>
+        ) : null}
+      </MailPopoverContent>
+    </Popover>
   );
 }

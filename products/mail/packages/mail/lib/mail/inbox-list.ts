@@ -15,6 +15,7 @@ import { outlookListTarget } from "@/lib/mail/outlook-folders";
 
 import { localStoreComplete, localStoreServes, localStoreServesFolder } from "@/lib/mail/local-store";
 import { pauseCutOff } from "@/lib/mail/pause-cut-off";
+import { isThreadWatchedWhilePaused, watchedThreadIdsFor } from "@/lib/mail/pause-watch";
 import { readsUpTo } from "@/lib/mail/live-read";
 import type { MailStoredThread, MailStoredView } from "@/lib/mail/store/types";
 import { decodeSnippet, getThreadMetadata, gmailLabelSearchQuery, listGmailHistory, listRecentMessages, listRecentThreads } from "@/lib/gmail/api";
@@ -97,7 +98,13 @@ function dropHeldBack(summaries: SummaryEntry[], accountEmail: string, folder?: 
   const account = accountEmail.toLowerCase();
   for (let i = summaries.length - 1; i >= 0; i -= 1) {
     const row = summaries[i].summary;
-    if (row.account.toLowerCase() === account && Date.parse(row.lastAt) >= cutOff) summaries.splice(i, 1);
+    if (
+      row.account.toLowerCase() === account &&
+      Date.parse(row.lastAt) >= cutOff &&
+      !isThreadWatchedWhilePaused(row.account, row.threadId)
+    ) {
+      summaries.splice(i, 1);
+    }
   }
 }
 
@@ -131,8 +138,10 @@ async function listFromLocalStore(input: {
       if (!view) return null;
       within = { view };
     }
-    // A paused mailbox is searched as it was when the pause began.
+    // A paused mailbox is searched as it was when the pause began, except
+    // conversations explicitly allowed through the pause.
     const asOf = pauseCutOff(accountEmail);
+    const exceptThreadIds = asOf != null ? watchedThreadIdsFor(accountEmail) : [];
     const { threads, handled } = await store.search({
       accounts: [accountEmail],
       q: input.q,
@@ -140,6 +149,7 @@ async function listFromLocalStore(input: {
       includeDeleted: input.includeDeleted,
       ...(within ?? {}),
       ...(asOf != null ? { asOf } : {}),
+      ...(exceptThreadIds.length ? { exceptThreadIds } : {}),
     });
     // The copy reads the words Gmail reads — from:, has:attachment,
     // before:, in:, label:, is:unread, filename:, quotes, OR — and says
@@ -158,6 +168,7 @@ async function listFromLocalStore(input: {
   // row took its time, first line, unread mark and count from a reply the
   // pause held back (a tester, 2026-11-12). Null when not paused.
   const asOf = pauseCutOff(accountEmail);
+  const exceptThreadIds = asOf != null ? watchedThreadIdsFor(accountEmail) : [];
   const page = await store.list({
     accounts: [accountEmail],
     view,
@@ -165,6 +176,7 @@ async function listFromLocalStore(input: {
     before: Number.isFinite(before) ? before : null,
     limit: PER_ACCOUNT_MESSAGES,
     ...(asOf != null ? { asOf } : {}),
+    ...(exceptThreadIds.length ? { exceptThreadIds } : {}),
   });
   return {
     summaries: page.threads.map((t) => summaryFromStored(t, classifier)),

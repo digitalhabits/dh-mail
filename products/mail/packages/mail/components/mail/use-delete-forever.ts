@@ -18,6 +18,7 @@
 import * as React from "react";
 import { toast } from "@/lib/mail/toast";
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
+import { unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import { everyCopyOfEach, threadKey, withRowsBack } from "@/lib/mail/thread-copies";
 import { mailSay } from "@/lib/mail/i18n";
 import type { MailThreadSummary } from "@/lib/mail/types";
@@ -131,6 +132,7 @@ export function useDeleteForever({
       onUndo: putBack,
       onRun: async () => {
         for (const target of ask.targets) {
+          unwatchThreadWhilePaused(target.account, target.threadId);
           invalidateCachedMailThread(target.account, target.threadId);
         }
         const results = await Promise.allSettled(

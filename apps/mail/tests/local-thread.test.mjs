@@ -4,6 +4,7 @@
  */
 
 import { threadFromLocalStore } from "@/lib/mail/local-thread";
+import { setCachedMailProvider } from "@/lib/mail/connected-accounts-cache";
 import { setMailStore } from "@/lib/mail/store";
 
 import { check, suite } from "./harness.mjs";
@@ -59,12 +60,14 @@ const rows = [
   }),
 ];
 
+// What the store answers with: a case below puts other rows here.
+let shown = rows;
 const marks = [];
 setMailStore({
   settings: { get: async () => "on", set: async () => {} },
   sync: { list: async () => [{ account: me, folder: "", phase: "live" }], set: async () => {} },
   messages: {
-    thread: async () => rows,
+    thread: async () => shown,
     setUnread: async (account, threadId, unread) => {
       marks.push({ account, threadId, unread });
     },
@@ -102,4 +105,25 @@ suite(async () => {
   const around = await threadFromLocalStore(me, "t1", { around: "m2", markRead: false });
   check("around centres on the message", around.messages.length === 3);
   check("paging does not mark read", marks.length === 1);
+
+  // A draft that the reader discarded is in Trash until the server has
+  // removed it. It does not come back to the box.
+  shown = rows.map((r) => (r.messageId === "d1" ? { ...r, labels: ["TRASH"] } : r));
+  const discarded = await threadFromLocalStore(me, "t1", { markRead: false });
+  check("a draft in Trash is not offered back", discarded.providerDraft === undefined && discarded.messages.length === 3, JSON.stringify(discarded.providerDraft));
+
+  // A draft with no other message in its thread: a new message written
+  // in Gmail. It has no thread for a reply box, so it shows as a message.
+  setCachedMailProvider(me, "gmail");
+  shown = rows.filter((r) => r.messageId === "d1");
+  const alone = await threadFromLocalStore(me, "t1", { markRead: false });
+  check(
+    "a Gmail draft that is alone in its thread shows as a message",
+    alone?.messages.map((m) => m.id).join(",") === "d1" && alone.providerDraft === undefined,
+    JSON.stringify(alone?.messages.map((m) => m.id))
+  );
+  // The other kinds of mailbox answer as they did: no thread.
+  setCachedMailProvider(me, "exchange");
+  check("an Exchange draft that is alone is not a thread", (await threadFromLocalStore(me, "t1", { markRead: false })) === null);
+  shown = rows;
 });

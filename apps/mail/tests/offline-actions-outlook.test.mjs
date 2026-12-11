@@ -11,7 +11,8 @@ import { archiveMailThread, markMailThreadRead, trashMailThread, unarchiveMailTh
 import { moveMailThreadToFolder } from "@/lib/mail/folders";
 import { forgetSyncStates } from "@/lib/mail/local-store";
 import { forgetOutlookMoves, heldOutlookMoveCount } from "@/lib/mail/outlook-moves";
-import { flushOutlookActions, outlookFailure, replayOutlookActions } from "@/lib/mail/outlook-queue";
+import { queueClock, STUCK_MS, STUCK_TRIES, stuckWaitMs } from "@/lib/mail/action-queue";
+import { flushOutlookActions, noteOutlookAnswered, outlookFailure, replayOutlookActions } from "@/lib/mail/outlook-queue";
 import { rememberOutlookAccessToken } from "@/lib/mail/outlook-token";
 
 import { fakeActionQueue, MAX_ATTEMPTS } from "./fake-action-queue.mjs";
@@ -28,6 +29,10 @@ let moves = 0;
 const graph = new Map();
 /** Message ids Graph refuses to move (403). */
 const refuse = new Set();
+/** Message ids Graph cannot move, and says so with a server fault (500). */
+const broken = new Set();
+/** Message ids whose move gets no answer at all, as with no network. */
+const cut = new Set();
 const sent = [];
 
 function seed(conversation, ids) {
@@ -49,6 +54,8 @@ globalThis.fetch = async (url, init) => {
     const m = graph.get(move[1]);
     if (!m) return json({ error: { code: "ErrorItemNotFound" } }, 404);
     if (refuse.has(move[1])) return json({ error: { code: "ErrorAccessDenied" } }, 403);
+    if (broken.has(move[1])) return json({ error: { code: "ErrorInternalServerError" } }, 500);
+    if (cut.has(move[1])) throw new TypeError("Load failed");
     moves += 1;
     const newId = `${move[1].split("~")[0]}~${moves}`;
     graph.delete(move[1]);
@@ -127,7 +134,9 @@ suite(async () => {
 
   // ---- What a failure says ---------------------------------------------------------------
   check("no status (fetch threw) waits", outlookFailure(new TypeError("Load failed")) === "transient");
-  check("a busy Graph waits", outlookFailure(Object.assign(new Error("busy"), { status: 429 })) === "transient");
+  check("a busy Graph waits, and is known to have answered", outlookFailure(Object.assign(new Error("busy"), { status: 429 })) === "busy");
+  check("so does a server fault", outlookFailure(Object.assign(new Error("x"), { status: 500 })) === "busy");
+  check("a token to renew says nothing", outlookFailure(Object.assign(new Error("x"), { status: 401 })) === "transient");
   check("a sign-in to renew waits", outlookFailure(Object.assign(new Error("invalid_grant"), { status: 400 })) === "transient");
   check("a 404 is gone", outlookFailure(Object.assign(new Error("x"), { status: 404 })) === "gone");
   check("a 403 is a refusal", outlookFailure(Object.assign(new Error("x"), { status: 403 })) === "refused");
@@ -217,4 +226,60 @@ suite(async () => {
   check("and then the read goes", graph.get("m6")?.isRead === true);
   check("put back, and said", queue.restored.at(-1)?.before?.m6 != null && refusals.length === 1 && refusals[0].kind === "archive", JSON.stringify(refusals));
   check("Graph still has it in the inbox", graph.get("m6")?.folder === "inbox");
+
+  // ---- Graph answers, and cannot do one action: the others go, and it is given up ---------
+  // A "not junk" that Graph answered with a server fault kept its place for
+  // a day, was tried every 10 seconds, and held eight actions (2026-12-11).
+  let now = Date.now();
+  queueClock.now = () => now;
+  const movesOf = (id) => sent.filter((r) => r.url.endsWith(`/me/messages/${id}/move`)).length;
+  refusals.length = 0;
+  seed("c-8", ["m8"]);
+  seed("c-9", ["m9"]);
+  broken.add("m8");
+  await archiveMailThread(ME, "c-8");
+  check("a server fault is not counted, and nothing is said", kinds() === "archive" && queue.rows[0].attempts === 0 && refusals.length === 0, JSON.stringify(queue.rows));
+  await archiveMailThread(ME, "c-9");
+  check("an action on another thread goes out past it", kinds() === "archive" && queue.rows[0].threadId === "c-8" && [...graph.values()].some((m) => m.conversationId === "c-9" && m.folder === "archive"), kinds());
+  const triedOnce = movesOf("m8");
+  await markMailThreadRead(ME, "c-8");
+  await flushOutlookActions(ME);
+  check("it is not tried again before its wait is over", movesOf("m8") === triedOnce, movesOf("m8"));
+  check("and the thread's later action waits behind it", kinds() === "archive,read" && graph.get("m8")?.isRead === false, kinds());
+  now += stuckWaitMs(1);
+  await flushOutlookActions(ME);
+  check("after the wait it is tried again", movesOf("m8") === triedOnce + 1, movesOf("m8"));
+  for (let i = 0; i < STUCK_TRIES; i += 1) {
+    now += stuckWaitMs(STUCK_TRIES);
+    await flushOutlookActions(ME);
+  }
+  check("an hour of tries past, it is given up", now - Date.now() >= STUCK_MS && queue.rows.length === 0, kinds());
+  check("the copy is put back, and the reader is told", queue.restored.at(-1)?.before?.m8 != null && refusals.length === 1 && refusals[0].kind === "archive" && refusals[0].threadId === "c-8", JSON.stringify(refusals));
+  check("and the read that waited behind it goes", graph.get("m8")?.isRead === true && graph.get("m8")?.folder === "inbox");
+
+  // The same with no answer at all for the one action, while the worker
+  // reads the mailbox: that is not the network.
+  refusals.length = 0;
+  seed("c-10", ["m10"]);
+  seed("c-11", ["m11"]);
+  cut.add("m10");
+  await archiveMailThread(ME, "c-10");
+  await archiveMailThread(ME, "c-11");
+  check("no answer: the queue keeps its order, as with no network", kinds() === "archive,archive", kinds());
+  for (let i = 0; i < STUCK_TRIES + 2; i += 1) {
+    now += stuckWaitMs(STUCK_TRIES);
+    await flushOutlookActions(ME);
+  }
+  check("and nothing is given up while nothing says Graph answers", kinds() === "archive,archive" && refusals.length === 0, kinds());
+  now += 1_000;
+  noteOutlookAnswered(ME);
+  await flushOutlookActions(ME);
+  check("the worker read the mailbox: the other thread's action goes", kinds() === "archive" && queue.rows[0].threadId === "c-10", kinds());
+  for (let i = 0; i < STUCK_TRIES; i += 1) {
+    now += stuckWaitMs(STUCK_TRIES);
+    noteOutlookAnswered(ME);
+    await flushOutlookActions(ME);
+  }
+  check("and the one with no answer is given up after its hour", queue.rows.length === 0 && refusals.length === 1 && refusals[0].threadId === "c-10", JSON.stringify(refusals));
+  queueClock.now = () => Date.now();
 });

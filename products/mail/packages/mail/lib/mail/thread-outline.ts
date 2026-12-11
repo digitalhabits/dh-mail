@@ -22,7 +22,7 @@ import { getThreadMetadata, headerValue, parseAddressList } from "@/lib/gmail/ap
 import { accessTokenFor } from "@/lib/mail/mail-gmail-token";
 import { messageDate } from "@/lib/mail/inbox-gmail-common";
 import { outlineFromLocalStore } from "@/lib/mail/local-thread";
-import { pauseCutOff, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
+import { pauseCutOffForThread, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
 import { outlookAccessTokenFor } from "@/lib/mail/outlook-token";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import type { MailOutlineItem } from "@/lib/mail/types";
@@ -101,8 +101,8 @@ async function outlookOutline(account: string, threadId: string): Promise<MailOu
  * message that came in after the cut-off (lib/mail/pause-cut-off.ts). The
  * copy's outline is cut where it is read.
  */
-function withoutHeldBack(account: string, items: MailOutlineItem[]): MailOutlineItem[] {
-  const cut = pauseCutOff(account);
+function withoutHeldBack(account: string, threadId: string, items: MailOutlineItem[]): MailOutlineItem[] {
+  const cut = pauseCutOffForThread(account, threadId);
   if (cut == null) return items;
   return items.filter((item) => {
     const sentAt = item.sentAt ? Date.parse(item.sentAt) : Infinity;
@@ -117,10 +117,10 @@ export async function getMailThreadOutline(
   threadId: string
 ): Promise<MailOutlineItem[]> {
   const provider = await resolveMailProvider(account);
-  if (provider === "outlook") return oncePerMessage(withoutHeldBack(account, await outlookOutline(account, threadId)));
+  if (provider === "outlook") return oncePerMessage(withoutHeldBack(account, threadId, await outlookOutline(account, threadId)));
   const stored = await outlineFromLocalStore(account, threadId);
   if (stored) return oncePerMessage(stored);
   if (provider === "exchange") return [];
   if (await isAppPasswordGmail(account)) return [];
-  return oncePerMessage(withoutHeldBack(account, await gmailOutline(account, threadId)));
+  return oncePerMessage(withoutHeldBack(account, threadId, await gmailOutline(account, threadId)));
 }

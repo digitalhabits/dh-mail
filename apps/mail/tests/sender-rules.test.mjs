@@ -14,7 +14,7 @@ import {
   saveSenderRule,
   withRule,
 } from "@/lib/mail/sender-rules";
-import { runSenderRules, senderOfThread, takenNow } from "@/lib/mail/sender-rules-run";
+import { runSenderRules, senderOfThread, senderRuleState, takenNow } from "@/lib/mail/sender-rules-run";
 import { setMailStore } from "@/lib/mail/store";
 
 import { check, suite } from "./harness.mjs";
@@ -26,10 +26,19 @@ const MADE = 10_000;
 
 const settings = new Map();
 let threadRows = [];
+// The inbox as the store lists it, and how often it was read.
+let inboxRows = [];
+let inboxReads = 0;
 setMailStore({
   settings: { get: async (key) => settings.get(key) ?? null, set: async (key, value) => void settings.set(key, value) },
   sync: { list: async () => [{ account: ME, folder: "", phase: "live" }], set: async () => {} },
-  messages: { thread: async () => threadRows },
+  messages: {
+    thread: async () => threadRows,
+    list: async () => {
+      inboxReads += 1;
+      return { threads: inboxRows };
+    },
+  },
 });
 
 /** An inbox conversation whose newest message is from `from`, at `at`. */
@@ -122,6 +131,17 @@ suite(async () => {
   check("the sender is who wrote the newest incoming message", (await senderOfThread(ME, "t"))?.email === DEAN);
   threadRows = [stored("b", ME, 2, ["SENT"])];
   check("a conversation that is all the reader's own has no sender", (await senderOfThread(ME, "t")) === null);
+
+  // The row menu's line: the sender, with no read of the inbox.
+  threadRows = [stored("c", DEAN, 3, ["INBOX"])];
+  inboxRows = [thread("one", DEAN, 5), thread("two", DEAN, 6)];
+  inboxReads = 0;
+  const quick = await senderRuleState(ME, "t", undefined, { counts: false });
+  check("the quick answer names the sender", quick.sender?.email === DEAN && quick.domain === "college.example", JSON.stringify(quick.sender));
+  check("and does not read the inbox", inboxReads === 0 && quick.here.sender === 0, `${inboxReads} read(s)`);
+  const counted = await senderRuleState(ME, "t");
+  check("the whole answer counts their mail in the inbox", inboxReads === 1 && counted.here.sender === 2, `${inboxReads} read(s), ${counted.here.sender}`);
+  inboxRows = [];
 
   // ---- Taken away ----------------------------------------------------------
   await removeSenderRule(sender.id);

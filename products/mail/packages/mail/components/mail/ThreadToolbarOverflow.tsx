@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, FolderInput, Maximize2, MoreHorizontal, MessagesSquare, Pin, Printer, RotateCwFadingClock, Sparkles } from "lucide-react";
+import { BellRing, Loader2, FolderInput, Maximize2, MoreHorizontal, MessagesSquare, Pin, Printer, RotateCwFadingClock, Sparkles } from "lucide-react";
 import { MailDotIcon } from "@/components/mail/MailDotIcon";
 import { type ThreadToolbarSlot } from "@/components/mail/use-thread-toolbar-fold";
 import { type MoveMenuHere, MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
@@ -33,6 +33,8 @@ export function ThreadToolbarOverflow({
   onOpenReader,
   pinned,
   onTogglePin,
+  watched,
+  onToggleWatch,
   unread,
   onToggleUnread,
   onSnooze,
@@ -61,6 +63,8 @@ export function ThreadToolbarOverflow({
   onOpenReader?: () => void;
   pinned: boolean;
   onTogglePin?: () => void;
+  watched?: boolean;
+  onToggleWatch?: () => void;
   unread: boolean;
   onToggleUnread?: () => void;
   onSnooze?: (untilIso: string) => void;
@@ -87,9 +91,13 @@ export function ThreadToolbarOverflow({
 }) {
   const t = useMailT();
   const [open, setOpen] = React.useState(false);
+  // Picking an item may open a dialog (for example, the pause friction gate).
+  // Skip Radix's close auto-focus so the trigger does not steal focus back.
+  const skipCloseFocusRef = React.useRef(false);
   const row =
     "flex w-full items-center gap-2.5 rounded-inner px-2 py-1.5 text-left text-sm text-stone-800 hover:bg-[var(--mail-chrome-hover)]";
   const pick = (run: () => void) => () => {
+    skipCloseFocusRef.current = true;
     setOpen(false);
     run();
   };
@@ -110,6 +118,12 @@ export function ThreadToolbarOverflow({
       <MailPopoverContent
         align="end"
         className="w-56 p-1"
+        onCloseAutoFocus={(e) => {
+          if (skipCloseFocusRef.current) {
+            e.preventDefault();
+            skipCloseFocusRef.current = false;
+          }
+        }}
         /* The folder and snooze menus open out of rows in here, and their
            cards are portalled out of this one — so this card is told that a
            press in one of them is not a press outside itself. Without it the
@@ -175,6 +189,18 @@ export function ThreadToolbarOverflow({
             />
             {t(pinned ? "unpin" : "pinToTop")}
             {pinShortcut ? ` (${pinShortcut})` : null}
+          </button>
+        ) : null}
+        {onToggleWatch ? (
+          <button type="button" className={row} onClick={pick(onToggleWatch)}>
+            <BellRing
+              className={cn(
+                "h-4 w-4 shrink-0",
+                watched ? "text-[var(--mail-accent)]" : "text-stone-400"
+              )}
+              aria-hidden
+            />
+            {t(watched ? "stopWatchingWhilePaused" : "watchWhilePaused")}
           </button>
         ) : null}
         {onMoveToFolder ? (

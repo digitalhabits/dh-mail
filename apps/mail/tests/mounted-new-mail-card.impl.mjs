@@ -199,8 +199,8 @@ async function main() {
     // The pane's composer first. The card is the same composer, handed out.
     clickEl(byTitle(/new email/i));
     await sleep(500);
-    // In the pane, the card has its three resize handles, and the row
-    // under it offers a signature.
+    // In the pane, the card has its three resize handles, and the ···
+    // on its send row offers a signature, as a reply's does.
     const handles = () =>
       [...document.querySelectorAll("[role=separator]")]
         .map((el) => el.getAttribute("aria-label"))
@@ -211,10 +211,24 @@ async function main() {
       "the pane's card can be resized on its edge, its foot and its corner"
     );
     assert(
-      buttons().some((b) => (b.textContent || "").trim() === "Add signature"),
-      "the row under the card offers a signature"
+      !buttons().some((b) => (b.textContent || "").trim() === "Add signature"),
+      "no signature line stands under the card"
     );
-    pass("in the pane, the card has its resize handles and the signature row");
+    const options = byTitle(/message options/i);
+    assert(options, "the send row has the ··· a reply has");
+    assert(
+      options.parentElement?.querySelector(".mail-composer-discard"),
+      "the ··· stands beside the bin"
+    );
+    clickEl(options);
+    await sleep(300);
+    assert(
+      buttons().some((b) => (b.textContent || "").trim() === "Add signature"),
+      "the ··· offers a signature"
+    );
+    clickEl(options);
+    await sleep(200);
+    pass("in the pane, the card has its resize handles and the options menu");
 
     clickEl(byTitle(/write while you browse/i));
     await sleep(900);

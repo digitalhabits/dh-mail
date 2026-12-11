@@ -291,6 +291,7 @@ export function createTauriMailStore(): MailStore {
           before: input.before ?? null,
           limit: input.limit ?? null,
           ...(input.asOf != null ? { asOf: input.asOf } : {}),
+          ...(input.exceptThreadIds?.length ? { exceptThreadIds: input.exceptThreadIds } : {}),
         }),
       counts: (input) =>
         call("messages.counts", {
@@ -337,6 +338,7 @@ export function createTauriMailStore(): MailStore {
           view: input.view ?? null,
           label: input.label ?? null,
           ...(input.asOf != null ? { asOf: input.asOf } : {}),
+          ...(input.exceptThreadIds?.length ? { exceptThreadIds: input.exceptThreadIds } : {}),
         }),
       recipients: (account, since, own) =>
         call("messages.recipients", { account, since, own: own ?? [] }),

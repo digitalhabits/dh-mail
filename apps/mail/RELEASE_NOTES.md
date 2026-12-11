@@ -1,5 +1,14 @@
 ## What is new
 
+**One conversation while paused, and fixes in 0.14.7**
+- You can let the replies in one conversation come through while new mail is paused. Use "Let replies come through while paused" in a conversation's menu, or tick it before you send a reply or a new email. It ends by itself after 7 days. When the mailbox is paused, Mail asks you to type some words first. You set how many in the mailbox's hours menu.
+- A new email now has its signature options in the "…" menu beside the bin, as a reply has. The line under the new email is gone.
+- A reply that you started as a draft in Gmail now opens in the reply box of its conversation. Before, Mail showed it as a sent message.
+- A hidden mailbox now shows again when its schedule ends, also when Mail was closed or had no network at that time. Before, it could stay hidden until the next time the schedule hid it.
+- When you right-click a conversation, the "Rules for" line shows with the rest of the menu.
+- An action that the mail server cannot do no longer stops the actions after it.
+- A waiting Outlook action no longer reloads the mail list every 10 seconds.
+
 **Sending, dark mode, and layout fixes in 0.14.6**
 - When you restart Mail while a message waits to send, Mail no longer shows a duplicate sent bubble above the waiting message.
 - In dark mode, tinted status banners and cards keep dark surfaces behind light text.

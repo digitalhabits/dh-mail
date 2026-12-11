@@ -8,12 +8,14 @@ import {
   MAIL_PAUSE_DEFAULT,
   fetchEarlyEnd,
   mailPauseVerdict,
+  normaliseWatchWords,
   pauseAccountKey,
   readPauseState,
   type MailAccountPause,
   type MailPauseState,
   type MailPauseVerdict,
   type MailQuietWindow,
+  type WatchWordsSetting,
 } from "@/lib/mail/quiet-hours";
 import { normaliseUnpauseWords } from "@/lib/mail/unpause-friction";
 
@@ -63,7 +65,11 @@ function withAccountRow(
   const accounts = { ...state.accounts };
   if (
     !nextRow ||
-    (!nextRow.pausedUntil && nextRow.quietHours == null && nextRow.unpauseWords == null && !nextRow.fetchEarlyUntil)
+    (!nextRow.pausedUntil &&
+      nextRow.quietHours == null &&
+      nextRow.unpauseWords == null &&
+      nextRow.watchWords === undefined &&
+      !nextRow.fetchEarlyUntil)
   ) {
     delete accounts[key];
   } else {
@@ -105,7 +111,7 @@ export function setMailUnpauseWords(count: number): MailPauseState {
         const { unpauseWords: _own, ...kept } = row;
         return [key, kept] as const;
       })
-      .filter(([, row]) => row.pausedUntil || row.quietHours != null)
+      .filter(([, row]) => row.pausedUntil || row.quietHours != null || row.watchWords !== undefined)
   );
   const base: MailPauseState = { ...rest };
   if (Object.keys(accounts).length) base.accounts = accounts;
@@ -120,6 +126,70 @@ export function setMailUnpauseWordsFor(email: string, count: number): MailPauseS
   const next = withAccountRow(read(), email, (row) => ({ ...row, unpauseWords: normaliseUnpauseWords(count) }));
   write(next);
   return next;
+}
+
+/**
+ * Words to type before letting one conversation's replies come through while paused.
+ * Pass `"default"` to restore the automatic default (`min(5, mainWords)`).
+ * With an account, sets that account's own value; without, applies to every account.
+ */
+export function setMailWatchWords(
+  setting: WatchWordsSetting | "default",
+  account?: string | null
+): MailPauseState {
+  const clean = setting === "default" ? undefined : (normaliseWatchWords(setting) ?? 0);
+  if (account) {
+    const next = withAccountRow(read(), account, (row) => {
+      if (clean === undefined) {
+        const { watchWords: _drop, ...rest } = row;
+        void _drop;
+        return rest;
+      }
+      return { ...row, watchWords: clean };
+    });
+    write(next);
+    return next;
+  }
+  const { watchWords: _prev, ...rest } = read();
+  void _prev;
+  const accounts = Object.fromEntries(
+    Object.entries(rest.accounts ?? {})
+      .map(([key, row]) => {
+        const { watchWords: _own, ...kept } = row;
+        return [key, kept] as const;
+      })
+      .filter(([, row]) => row.pausedUntil || row.quietHours != null || row.unpauseWords != null || row.fetchEarlyUntil)
+  );
+  const base: MailPauseState = { ...rest };
+  if (Object.keys(accounts).length) base.accounts = accounts;
+  else delete base.accounts;
+  const next: MailPauseState = clean === undefined ? base : { ...base, watchWords: clean };
+  write(next);
+  return next;
+}
+
+/** Current pause state from localStorage, or the default when none is set. */
+export function readMailPauseState(): MailPauseState {
+  return read();
+}
+
+/**
+ * Lightweight pause state subscription with no clock interval, for controls
+ * that only need to know whether a mailbox is paused or has pause hours.
+ */
+export function useMailPauseState(): MailPauseState {
+  const [state, setState] = React.useState<MailPauseState>(read);
+  React.useEffect(() => {
+    setState(read());
+    const onChanged = () => setState(read());
+    window.addEventListener(MAIL_PAUSE_EVENT, onChanged);
+    window.addEventListener("storage", onChanged);
+    return () => {
+      window.removeEventListener(MAIL_PAUSE_EVENT, onChanged);
+      window.removeEventListener("storage", onChanged);
+    };
+  }, []);
+  return state;
 }
 
 export function useMailPause(): {

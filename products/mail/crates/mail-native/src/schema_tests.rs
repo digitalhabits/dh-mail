@@ -181,3 +181,39 @@ fn only_the_duplicate_column_error_is_ignored() {
   assert!(add_column(&conn, "missing_table", "title", "TEXT").is_err());
   assert!(add_column(&conn, "notes", "bad", "TEXT NOT NULL").is_err(), "NOT NULL with no default, on a table with rows");
 }
+
+/// Step 3: a Gmail row with the DRAFT label and no draft mark gets the
+/// mark. Rows of other mailbox kinds, and rows with no such label, stay.
+#[test]
+fn stored_gmail_drafts_get_the_draft_mark() {
+  let db = MailDb::open_in_memory().unwrap();
+  {
+    let conn = db.conn_mut();
+    conn
+      .execute_batch(
+        r#"
+        INSERT INTO accounts (provider, email, owner_id, updated_at) VALUES
+          ('gmail', 'Reader@example.com', 'local', 1), ('outlook', 'other@example.org', 'local', 1);
+        INSERT INTO messages (account_email, message_id, thread_id, sent_at, updated_at) VALUES
+          ('reader@example.com', 'draft', 't1', 1, 1),
+          ('reader@example.com', 'sent', 't1', 2, 1),
+          ('other@example.org', 'theirs', 't2', 3, 1);
+        INSERT INTO message_labels (account_email, message_id, label) VALUES
+          ('reader@example.com', 'draft', 'DRAFT'),
+          ('reader@example.com', 'sent', 'SENT'),
+          ('other@example.org', 'theirs', 'DRAFT');
+        "#,
+      )
+      .unwrap();
+    // As a store that the step has not seen.
+    conn.pragma_update(None, "user_version", 2).unwrap();
+    upgrade(&conn).expect("step 3 runs");
+    assert_eq!(stored_version(&conn).unwrap(), VERSION);
+    let marked = |id: &str| -> bool {
+      conn.query_row("SELECT is_draft FROM messages WHERE message_id = ?1", [id], |r| r.get(0)).unwrap()
+    };
+    assert!(marked("draft"), "the Gmail draft has the mark");
+    assert!(!marked("sent"), "a sent message does not");
+    assert!(!marked("theirs"), "another kind of mailbox is left as it is");
+  }
+}

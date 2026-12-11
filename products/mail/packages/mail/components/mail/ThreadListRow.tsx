@@ -13,7 +13,7 @@ import {
 import { formatSnoozeWakeLabel, SnoozeMenu } from "@/components/mail/SnoozeMenu";
 import { dotOnFace, OPEN_ROW_CARD, ROW_PAD_LEFT, RowUnreadDot, rowLine, ONE_LINE_FACE } from "@/components/mail/list-row-marks";
 import { isInteractiveDoubleClickTarget } from "@/components/mail/use-mail-layout";
-import { MessageSquare, Archive, ArchiveRestore, Trash2, Calendar, Clock, FolderInput, Forward, Paperclip, MessagesSquare, Pin, Printer, Reply, ReplyAll, RotateCwFadingClock, ShieldCheck, SquarePen } from "lucide-react";
+import { MessageSquare, Archive, ArchiveRestore, BellRing, Trash2, Calendar, Clock, FolderInput, Forward, Paperclip, MessagesSquare, Pin, Printer, Reply, ReplyAll, RotateCwFadingClock, ShieldCheck, SquarePen } from "lucide-react";
 import { TrashForeverIcon } from "@/components/mail/TrashForeverIcon";
 import { clearMailThreadDrag, setMailThreadDragData } from "@/components/mail/MailFolders";
 import { SenderRulesRow } from "@/components/mail/sender-rule-menu";
@@ -22,6 +22,12 @@ import type { MailFolder } from "@/lib/mail/folder-types";
 import { getThreadDraftKeysSnapshot, subscribeMailDrafts, threadDraftKey } from "@/lib/mail/local-drafts";
 import { threadKey } from "@/lib/mail/thread-copies";
 import { useMailT } from "@/lib/mail/i18n";
+import {
+  accountHasPauseControl,
+  isThreadWatchedWhilePaused,
+} from "@/lib/mail/pause-watch";
+import { toggleThreadWatchWithChallenge, usePausedWatches } from "@/components/mail/use-paused-watches";
+import { useMailPauseState } from "@/components/mail/use-mail-pause";
 import type { MoveMenuHere } from "@/components/mail/MoveToFolderMenu";
 import type { MailThreadAction, MailThreadSummary } from "@/lib/mail/types";
 import { getPopoutKeysServerSnapshot, getPopoutKeysSnapshot, popoutThreadKey, subscribeMailPopouts } from "@/lib/mail/popout";
@@ -180,6 +186,16 @@ export function ThreadRowMenu({
   const t = useMailT();
   const item = ROW_MENU_ITEM;
   const icon = ROW_MENU_ICON;
+  const pausedWatches = usePausedWatches();
+  const pauseState = useMailPauseState();
+  const watchedWhilePaused = Boolean(
+    account && threadId && pausedWatches.length && isThreadWatchedWhilePaused(account, threadId)
+  );
+  const canWatchWhilePaused = Boolean(
+    account &&
+      threadId &&
+      (watchedWhilePaused || accountHasPauseControl(pauseState, account))
+  );
   const run = (fn?: () => void) => () => {
     onDismiss();
     fn?.();
@@ -297,6 +313,17 @@ export function ThreadRowMenu({
         <Pin className={icon} aria-hidden />
         {pinned ? t("unpin") : t("pinToTop")}
       </button>
+      {canWatchWhilePaused && account && threadId ? (
+        <button
+          type="button"
+          role="menuitem"
+          className={item}
+          onClick={run(() => void toggleThreadWatchWithChallenge(account, threadId))}
+        >
+          <BellRing className={cn(icon, watchedWhilePaused && "text-[var(--mail-accent)]")} aria-hidden />
+          {watchedWhilePaused ? t("stopWatchingWhilePaused") : t("watchWhilePaused")}
+        </button>
+      ) : null}
 
       <MenuRule />
 

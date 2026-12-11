@@ -75,6 +75,7 @@ import {
 import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { newRfcMessageId } from "@/lib/mail/rfc-message-id";
 import { useFloatingCard } from "@/components/mail/floating-card";
+import { useComposePauseWatch } from "@/components/mail/use-paused-watches";
 
 /**
  * How large a pasted picture may be, written into the message.
@@ -204,9 +205,10 @@ export function useComposeView(props: ComposeViewProps) {
 } = props;
   const { canOpenInOutlook, canSendLater, from, fromSettledRef, handingOver, outlookElsewhere, outlookTarget, rememberFrom, setFrom, setHandingOver, setRememberFrom, t } = useComposeFrom({ accounts, scope });
   const { addAttachFiles, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachmentPayload, attachmentsReady, bccList, body, card, ccList, composeRef, draftKeyRef, draftPreviewId, editorHandle, editorKey, includeSignature, removeAttach, replaceAttachments, sending, setBccList, setBody, setCcList, setComposeNode, setDraftPreviewId, setEditorKey, setIncludeSignature, setShowBcc, setShowCc, setShowPreview, setSigDialogOpen, setSigSettings, setSignatureHtml, setSubject, setToList, showBcc, showCc, showPreview, sigDialogOpen, sigSettings, signatureHtml, subject, toList } = useComposeContent({ floating, onZoomAdjust, seed });
+  const { watchWhilePaused, setWatchWhilePaused, canWatchWhilePaused, recordSentWatch } = useComposePauseWatch(from);
   const { armedSendAt, deleteScheduled, discardChanges, discardCompose, draftDiscardedRef, draftReadyRef, draftSaveTimerRef, editingScheduled, floatCompose, keepAsDraft, persistComposeDraft, replacesRef, setArmedSendAt, setEditingScheduled, sigTouchedRef } = useComposeDraft({ attachItems, bccList, body, ccList, draftKeyRef, from, includeSignature, onClose, onDiscarded, onFloat, showBcc, showCc, signatureHtml, subject, toList });
   const { bodyText, canSend, caretGoesTo, draftComposeWithAssist, draftNotes, draftWorking, draftingReply, flatBcc, flatCc, flatTo, hasRecipient, setCaretGoesTo, setDraftNotes, shortcuts, stopDraft } = useComposeDraftLife({ accounts, attachItems, attachmentsReady, bccList, body, ccList, draftDiscardedRef, draftKeyRef, draftReadyRef, draftSaveTimerRef, from, fromSettledRef, includeSignature, persistComposeDraft, replaceAttachments, replacesRef, seed, sending, setArmedSendAt, setBccList, setBody, setCcList, setEditingScheduled, setEditorKey, setFrom, setIncludeSignature, setShowBcc, setShowCc, setSigSettings, setSignatureHtml, setSubject, setToList, showBcc, showCc, sigTouchedRef, signatureHtml, subject, t, toList });
-  const { openInOutlook, send } = useComposeSend({ armedSendAt, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
+  const { openInOutlook, send } = useComposeSend({ armedSendAt, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, recordSentWatch, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
   const { cardH, cardShellRef, cardW, ccInputRef, focusBody, fromSelectRef, labelClass, onSubjectKeyDown, rowClass, startCardResize, subjectInputRef, toInputRef } = useComposeForm({ caretGoesTo, composeRef, editorKey, setCaretGoesTo, subject, zoom });
 
   return {
@@ -227,9 +229,7 @@ export function useComposeView(props: ComposeViewProps) {
     bccList,
     body,
     bodyText,
-    canOpenInOutlook,
-    canSend,
-    canSendLater,
+    canOpenInOutlook, canSend, canSendLater, canWatchWhilePaused,
     card,
     cardH,
     cardShellRef,
@@ -284,9 +284,7 @@ export function useComposeView(props: ComposeViewProps) {
     setSigDialogOpen,
     setSigSettings,
     setSignatureHtml,
-    setSubject,
-    setToList,
-    shortcuts,
+    setSubject, setToList, setWatchWhilePaused, shortcuts,
     showBcc,
     showCc,
     showPreview,
@@ -299,9 +297,7 @@ export function useComposeView(props: ComposeViewProps) {
     subject,
     subjectInputRef,
     t,
-    toInputRef,
-    toList,
-    zoom,
+    toInputRef, toList, watchWhilePaused, zoom,
   };
 }
 
@@ -932,6 +928,7 @@ export function useComposeSend({
   onUnfloat,
   outlookElsewhere,
   outlookTarget,
+  recordSentWatch,
   replacesRef,
   setHandingOver,
   shortcuts,
@@ -940,6 +937,7 @@ export function useComposeSend({
   subject,
 }: Pick<ReturnType<typeof useComposeFrom>, "canOpenInOutlook" | "from" | "handingOver" | "outlookElsewhere" | "outlookTarget" | "setHandingOver"> &
   Pick<ReturnType<typeof useComposeContent>, "attachmentPayload" | "attachmentsReady" | "body" | "composeRef" | "draftKeyRef" | "includeSignature" | "sigSettings" | "signatureHtml" | "subject"> &
+  Pick<ReturnType<typeof useComposePauseWatch>, "recordSentWatch"> &
   Pick<ReturnType<typeof useComposeDraft>, "armedSendAt" | "discardCompose" | "draftSaveTimerRef" | "floatCompose" | "replacesRef"> &
   Pick<ReturnType<typeof useComposeDraftLife>, "bodyText" | "canSend" | "flatBcc" | "flatCc" | "flatTo" | "shortcuts"> &
   { floating: ComposeViewProps["floating"]; onClose: ComposeViewProps["onClose"]; onFloat: ComposeViewProps["onFloat"]; onSending: ComposeViewProps["onSending"]; onSent: ComposeViewProps["onSent"]; onToggleFocus: ComposeViewProps["onToggleFocus"]; onUndoSend: ComposeViewProps["onUndoSend"]; onUnfloat: ComposeViewProps["onUnfloat"] }) {
@@ -1007,11 +1005,8 @@ export function useComposeSend({
           await takeOffScheduledOriginal(replacesRef.current);
           replacesRef.current = null;
         }
-        const res = await apiJson<{ queued?: boolean }>("/api/mail/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: payload,
-        });
+        const res = await apiJson<{ queued?: boolean; threadId?: string; rfcMessageId?: string }>("/api/mail/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload });
+        recordSentWatch({ account: from, threadId: res.threadId, rfcMessageId: res.rfcMessageId || rfcMessageId, subject: subject.trim(), to: flatTo.emails });
         // A message for later had its notice in the Undo pill: one is enough.
         if (pendingId) settlePendingScheduled(pendingId);
         if (!sendAt) {

@@ -13,6 +13,13 @@
  *   wait too, so they never reach the server before it.
  * - Refused for good, or gone: the rows go back as the action's `before`
  *   says, and the reader is told (`mail-sync-action-failed`).
+ * - An action that the server cannot do, while the server answers (`busy`,
+ *   or `transient` after the worker said the server answered): the flush
+ *   goes on with the other threads, the action is tried again less and
+ *   less often, and after about an hour it is given up as a refusal is.
+ *   Before, such an action kept its place for ever, was tried every 10
+ *   seconds, and nothing queued after it went out (2026-12-11: a "not
+ *   junk" that Graph could not do held eight actions for a day).
  * - A refused password (`stop`) stops the mailbox's queue until `resume`.
  * - A move that changed item ids is done, and those ids written into the
  *   later actions, in one store step (`actions.doneRenaming`).
@@ -27,11 +34,29 @@ import type { MailPendingAction } from "@/lib/mail/store/types";
 
 /**
  * What an error says. `transient`: nothing about the action; it waits and
- * the try is not counted. `gone`: what it was about is no longer there.
- * `refused`: the server's word on the action, counted. `stop`: the sign-in
- * was refused; the queue stops until the reader connects again.
+ * the try is not counted. `busy`: the server answered, and could not do it
+ * now (a server fault, a mailbox told to wait). `gone`: what it was about
+ * is no longer there. `refused`: the server's word on the action, counted.
+ * `stop`: the sign-in was refused; the queue stops until the reader
+ * connects again.
  */
-export type QueueFailure = "transient" | "gone" | "refused" | "stop";
+export type QueueFailure = "transient" | "busy" | "gone" | "refused" | "stop";
+
+/**
+ * How long an action waits for a server that answers and cannot do it:
+ * this many tries, over at least this long. Then it is given up.
+ */
+export const STUCK_TRIES = 12;
+export const STUCK_MS = 60 * 60_000;
+/** The wait before the next try of such an action: 10 seconds, doubled each time, to 5 minutes. */
+const STUCK_FIRST_WAIT_MS = 10_000;
+const STUCK_MAX_WAIT_MS = 5 * 60_000;
+export function stuckWaitMs(tries: number): number {
+  return Math.min(STUCK_FIRST_WAIT_MS * 2 ** Math.max(0, tries - 1), STUCK_MAX_WAIT_MS);
+}
+
+/** The clock, so a test can move it. */
+export const queueClock = { now: () => Date.now() };
 
 export type QueueDelivery = {
   /** Items to put back as they were, and why: `all`, or some by id. */
@@ -60,6 +85,11 @@ export type ActionQueue = {
   cancelInverse(account: string, threadId: string, kind: string, payload?: Record<string, unknown>): Promise<boolean>;
   /** Go on after a `stop`: a new connect. */
   resume(account: string): void;
+  /**
+   * The worker read the mailbox from the server just now. A `transient`
+   * failure after this is not the network's: it counts as `busy` does.
+   */
+  answered(account: string): void;
 };
 
 /** Each action and the one that takes it back. */
@@ -97,6 +127,41 @@ export function createActionQueue(provider: QueueProvider): ActionQueue {
   const inFlight = new Map<string, number>();
   /** Taken back while a flush that had already read the queue was running. */
   const cancelled = new Set<number>();
+  /** When each mailbox's server last answered its worker. */
+  const answeredAt = new Map<string, number>();
+  /**
+   * The actions that wait: when each last failed, and the tries (and the
+   * first of them) that failed while the server answered. Kept for this
+   * run of the app only: a new start gives an action a new hour.
+   */
+  const waiting = new Map<number, { lastAt: number; tries: number; since: number }>();
+
+  /**
+   * A try that says nothing about the action failed. `stop` when the
+   * server may not be there: the queue keeps its order. When the server
+   * answers, the thread's later actions wait, the others go on, and the
+   * action is given up after STUCK_TRIES over STUCK_MS.
+   */
+  async function waits(email: string, action: MailPendingAction, message: string, busy: boolean, held: Set<string>): Promise<"stop" | "next"> {
+    const now = queueClock.now();
+    const was = waiting.get(action.id);
+    const there = busy || (was != null && (answeredAt.get(email) ?? 0) > was.lastAt);
+    if (!there) {
+      waiting.set(action.id, { lastAt: now, tries: was?.tries ?? 0, since: was?.since ?? now });
+      return "stop";
+    }
+    const tries = (was?.tries ?? 0) + 1;
+    const since = was?.tries ? was.since : now;
+    if (tries >= STUCK_TRIES && now - since >= STUCK_MS) {
+      waiting.delete(action.id);
+      await mailStore().actions.done(action.id);
+      await putBack(email, action, "all", message);
+      return "next";
+    }
+    waiting.set(action.id, { lastAt: now, tries, since });
+    held.add(action.threadId);
+    return "next";
+  }
 
   async function putBack(email: string, action: MailPendingAction, ids: string[] | "all", error: string): Promise<void> {
     const before = (action.payload.before ?? {}) as Record<string, unknown>;
@@ -121,16 +186,20 @@ export function createActionQueue(provider: QueueProvider): ActionQueue {
         await store.actions.failed(action.id, message, true);
         throw err;
       case "transient":
+      case "busy":
         await store.actions.failed(action.id, message, true);
-        return "stop";
+        return waits(email, action, message, provider.classify(err) === "busy", held);
       case "gone":
+        waiting.delete(action.id);
         await store.actions.done(action.id);
         await putBack(email, action, "all", message);
         return "next";
       case "refused": {
         const { givenUp } = await store.actions.failed(action.id, message, false);
-        if (givenUp) await putBack(email, action, "all", message);
-        else held.add(action.threadId);
+        if (givenUp) {
+          waiting.delete(action.id);
+          await putBack(email, action, "all", message);
+        } else held.add(action.threadId);
         return "next";
       }
     }
@@ -163,9 +232,16 @@ export function createActionQueue(provider: QueueProvider): ActionQueue {
           continue;
         }
         if (held.has(action.threadId)) continue;
+        // Failed while the server answered: not again before its wait is over.
+        const wait = waiting.get(action.id);
+        if (wait?.tries && queueClock.now() < wait.lastAt + stuckWaitMs(wait.tries)) {
+          held.add(action.threadId);
+          continue;
+        }
         const result = await attempt(email, action, held);
         if (result === "stop") return;
         if (!result) continue;
+        waiting.delete(action.id);
         delivered = true;
         const newIds = result.newIds ?? {};
         if (Object.keys(newIds).length) {
@@ -211,6 +287,7 @@ export function createActionQueue(provider: QueueProvider): ActionQueue {
         cancelled.delete(last.id);
         return false;
       }
+      waiting.delete(last.id);
       invalidateInboxCache();
       notifySyncChanged(email);
       return true;
@@ -218,6 +295,10 @@ export function createActionQueue(provider: QueueProvider): ActionQueue {
 
     resume(account) {
       paused.delete(key(account));
+    },
+
+    answered(account) {
+      answeredAt.set(key(account), queueClock.now());
     },
   };
 }

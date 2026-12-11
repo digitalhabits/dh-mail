@@ -22,7 +22,7 @@ import { ChangeTimeMenu } from "@/components/mail/ScheduledMessageView";
 import { ScheduledActions } from "@/components/mail/scheduled-actions";
 import { ownMailIdentity } from "@/lib/own-addresses";
 import * as React from "react";
-import { Archive, ArchiveRestore, ChevronDown, Clock, Forward, Loader2, Pin, Printer, Reply, ReplyAll, ShieldCheck, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, BellRing, ChevronDown, Clock, Forward, Loader2, Pin, Printer, Reply, ReplyAll, ShieldCheck, Trash2, X } from "lucide-react";
 import { openThreadFullWindow } from "@/components/mail/thread-full-window";
 import { useReplyTrayDrag } from "@/components/mail/reply-tray-drag";
 import { TrashForeverIcon } from "@/components/mail/TrashForeverIcon";
@@ -59,6 +59,7 @@ import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import { cn } from "@/lib/utils";
 import { ThreadParticipants, participantsWithAddresses } from "@/components/mail/ThreadParticipants";
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
+import { PauseWatchBanner } from "@/components/mail/pause-watch-banner";
 import type { WindowStripParts } from "@/components/mail/thread-full-window-bar";
 import { ThreadZoomAndReader } from "@/components/mail/thread-strip-groups";
 import { ThreadAction } from "@/components/mail/ThreadAction";
@@ -968,6 +969,8 @@ function ThreadTitleBlock({
     partMenuOpen,
     setPartMenuOpen,
     t,
+    toggleWatchWhilePaused,
+    watchedWhilePaused,
   } = m;
   // The subject's size: large when it fits, smaller, then two lines.
   const titleRef = React.useRef<HTMLHeadingElement | null>(null);
@@ -1004,6 +1007,12 @@ function ThreadTitleBlock({
         >
           {headerTitle}
         </h2>
+        {watchedWhilePaused ? (
+          <PauseWatchBanner
+            compact={m.compactThreadActions || m.tightToolbar}
+            onStop={toggleWatchWhilePaused}
+          />
+        ) : null}
         {/* Its own colour, because the two themes want two answers —
             see `--mail-thread-meta`. Small type on cream needs the
             contrast; the same step on navy would make this line as loud
@@ -1089,6 +1098,7 @@ function ThreadActionStrip({
 }) {
   const {
     account,
+    canWatchWhilePaused,
     diaryBusy,
     folders,
     fromDrafts,
@@ -1120,9 +1130,11 @@ function ThreadActionStrip({
     t,
     threadId,
     tightToolbar,
+    toggleWatchWhilePaused,
     unread,
     updateRecordsFromThread,
     updatingRecords,
+    watchedWhilePaused,
   } = m;
   // Off for a mailbox whose owner keeps it private (Settings → Accounts).
   const assistOn = useAccountAssist(account);
@@ -1218,6 +1230,18 @@ function ThreadActionStrip({
               : undefined
           }
           onClick={onTogglePin}
+        />
+      ) : null}
+      {canWatchWhilePaused && !hidden.has("watch") ? (
+        <ThreadAction
+          label={t(watchedWhilePaused ? "stopWatchingWhilePaused" : "watchWhilePaused")}
+          icon={BellRing}
+          className={
+            watchedWhilePaused
+              ? "text-[var(--mail-accent)]"
+              : undefined
+          }
+          onClick={toggleWatchWhilePaused}
         />
       ) : null}
       <span
@@ -1364,6 +1388,7 @@ function ThreadStripEnd({
   const {
     account,
     adjustZoomFromControls,
+    canWatchWhilePaused,
     folders,
     here,
     hidden,
@@ -1386,9 +1411,11 @@ function ThreadStripEnd({
     snoozedUntil,
     t,
     threadId,
+    toggleWatchWhilePaused,
     unread,
     updateRecordsFromThread,
     updatingRecords,
+    watchedWhilePaused,
     zoom,
   } = m;
   return (
@@ -1402,6 +1429,8 @@ function ThreadStripEnd({
           onOpenReader={hidden.has("reader") ? openThreadFullWindow : undefined}
           pinned={pinned}
           onTogglePin={hidden.has("pin") ? onTogglePin : undefined}
+          watched={watchedWhilePaused}
+          onToggleWatch={canWatchWhilePaused && hidden.has("watch") ? toggleWatchWhilePaused : undefined}
           unread={unread}
           onToggleUnread={hidden.has("read") ? onToggleUnread : undefined}
           onSnooze={hidden.has("snooze") ? onSnooze : undefined}

@@ -140,8 +140,11 @@ export function SignatureMetaControls({
       </button>
     );
   }
+  // `max-w-full`: in the ··· menu the line is as wide as its words, and a
+  // long address pushed Remove out past the menu's edge. Now the address
+  // is cut short and the two buttons stay whole.
   return (
-    <span className={`flex min-w-0 items-center gap-2 ${className}`}>
+    <span className={`flex min-w-0 max-w-full items-center gap-2 ${className}`}>
       <span className="min-w-0 truncate">
         {/* The space is written, because JSX drops the one in the source
             when a newline goes with it — so it read "Signature:you@…". */}
@@ -150,14 +153,14 @@ export function SignatureMetaControls({
       </span>
       <button
         type="button"
-        className={SIGNATURE_META_BUTTON}
+        className={`shrink-0 ${SIGNATURE_META_BUTTON}`}
         onClick={onEdit}
       >
         {t("edit")}
       </button>
       <button
         type="button"
-        className={SIGNATURE_META_BUTTON}
+        className={`shrink-0 ${SIGNATURE_META_BUTTON}`}
         onClick={onRemove}
       >
         {t("remove")}

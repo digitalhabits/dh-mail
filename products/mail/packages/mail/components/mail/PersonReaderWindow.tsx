@@ -24,11 +24,13 @@ import { toast } from "@/lib/mail/toast";
 import { TeamLayerHost } from "@/components/mail/team-layer";
 import { PersonPane } from "@/components/mail/PersonPane";
 import { ThreadReaderWindow } from "@/components/mail/ThreadReaderWindow";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { useMailZoom } from "@/components/mail/use-mail-layout";
 import { useZoomKeys } from "@/components/mail/use-zoom-keys";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import type { PersonRow } from "@/lib/mail/person-participants";
 import { unpinMailThread } from "@/lib/mail/pins";
+import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import {
   readPersonHandoff,
   signalMailChanged,
@@ -176,7 +178,10 @@ export function PersonReaderWindow({
   };
 
   const archiveThreads = (targets: MailThreadSummary[]) =>
-    removeThreads(targets, "/api/mail/archive", "Couldn't archive");
+    removeThreads(targets, "/api/mail/archive", "Couldn't archive", (t) => {
+      const at = t.lastAt ? Date.parse(t.lastAt) : undefined;
+      for (const c of copiesOf(t)) noteWatchedThreadArchived(c.account, c.threadId, at);
+    });
 
   const trashThreads = (targets: MailThreadSummary[]) =>
     removeThreads(targets, "/api/mail/trash", "Couldn't delete", (t) => {
@@ -184,6 +189,7 @@ export function PersonReaderWindow({
       // the same as the list's own delete.
       for (const c of copiesOf(t)) {
         unpinMailThread(c.account, c.threadId);
+        unwatchThreadWhilePaused(c.account, c.threadId);
         invalidateCachedMailThread(c.account, c.threadId);
       }
     });
@@ -319,6 +325,7 @@ export function PersonReaderWindow({
           onTrashThread={(t) => void trashThreads([t])}
         />
       </div>
+      <UnpauseChallengeHost />
     </>
   );
 }

@@ -21,6 +21,7 @@ import * as React from "react";
 
 import { useMailFolders } from "@/components/mail/MailFolders";
 import { ThreadPane } from "@/components/mail/ThreadPane";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { useMailZoom } from "@/components/mail/use-mail-layout";
 import { useZoomKeys } from "@/components/mail/use-zoom-keys";
 import { useMailColorMode } from "@/lib/mail/theme";
@@ -115,6 +116,7 @@ export function ReplyReaderWindow({
         onUnfloatReply={closeSelf}
         onFloatReply={closeSelf}
       />
+      <UnpauseChallengeHost />
     </div>
   );
 }

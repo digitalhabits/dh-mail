@@ -17,7 +17,7 @@
 
 import { OUTLOOK_REREAD_KEY as REPAIR_KEY } from "@/lib/mail/storage-keys";
 import { removalsToApplyNow, settledOutlookMoves } from "@/lib/mail/outlook-moves";
-import { flushOutlookActions, replayOutlookActions } from "@/lib/mail/outlook-queue";
+import { flushOutlookActions, noteOutlookAnswered, replayOutlookActions } from "@/lib/mail/outlook-queue";
 import "server-only";
 
 import {
@@ -84,6 +84,12 @@ type Worker = {
   unlistenOnline: () => void;
 };
 const workers = new Map<string, Worker>();
+/**
+ * The mailboxes whose pass under way has written rows to the copy. The
+ * queue is put back on the copy after every pass, and the list is told
+ * only for a pass that is in here (`replayOutlookActions`).
+ */
+const wroteRows = new Set<string>();
 
 registerOutlookOutboxWake((email) => wakeOutlookSync(email, "sent"));
 
@@ -166,6 +172,7 @@ async function pass(email: string): Promise<void> {
   const worker = workers.get(email);
   if (!worker || worker.stop || worker.running) return;
   worker.running = true;
+  wroteRows.delete(email);
   const all = Date.now() - worker.lastAll >= ALL_EVERY_MS || !worker.folders;
   const wantSent = worker.sentSoon;
   worker.sentSoon = false;
@@ -182,6 +189,7 @@ async function pass(email: string): Promise<void> {
   let againFresh = false;
   try {
     await run;
+    noteOutlookAnswered(email);
     if (all) worker.lastAll = Date.now();
     worker.failures = 0;
     worker.triedFresh = false;
@@ -228,7 +236,7 @@ async function pass(email: string): Promise<void> {
     void runSoon(email, wait);
   } finally {
     // Also after a pass cut short: the pages it wrote are Graph's view.
-    await replayOutlookActions(email).catch((err: unknown) =>
+    await replayOutlookActions(email, wroteRows.has(email)).catch((err: unknown) =>
       console.warn(`[mail-sync] ${email}: the queued actions could not be put back on the copy:`, err)
     );
     worker.running = false;
@@ -411,6 +419,7 @@ async function repairPartialRows(email: string): Promise<void> {
 /** A page's rows and their bodies, written to the copy. */
 async function storePageRows(email: string, rows: MailStoredMessage[], bodies: PageBody[]): Promise<void> {
   const store = mailStore();
+  if (rows.length) wroteRows.add(email);
   await store.messages.upsertMany(email, rows);
   for (const b of bodies) {
     await store.messages.putBody(email, b.id, {
@@ -440,6 +449,7 @@ async function dropReplacedAndRemoved(
   // list never shows the mail twice and never shows it in no folder.
   const replaced = settledOutlookMoves(rows.map((r) => r.messageId));
   if (replaced.length) {
+    wroteRows.add(email);
     await store.messages.removeMessages(email, replaced);
     changed = true;
   }
@@ -452,6 +462,7 @@ async function dropReplacedAndRemoved(
       // Believed about this folder only. The report can come after the
       // folder the message went to has delivered it, and must not take
       // the row that stands there now.
+      wroteRows.add(email);
       await store.messages.removeMessages(email, now, { leftFolder: label ?? "" });
       changed = true;
     }

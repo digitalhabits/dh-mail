@@ -232,7 +232,7 @@ importers:
         version: 2.13.0
       '@types/node':
         specifier: ^22
-        version: 22.20.7
+        version: 22.20.8
       '@types/react':
         specifier: ^19.2.18
         version: 19.3.3
@@ -241,7 +241,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: ^6.3.0
-        version: 6.3.1(vite@8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7))
+        version: 6.3.1(vite@8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7))
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
@@ -262,7 +262,7 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^8.3.8
-        version: 8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7)
+        version: 8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7)
 
   apps/mail:
     dependencies:
@@ -323,7 +323,7 @@ importers:
         version: 2.13.0
       '@types/node':
         specifier: ^22
-        version: 22.20.7
+        version: 22.20.8
       '@types/react':
         specifier: ^19.2.18
         version: 19.3.3
@@ -332,7 +332,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: ^6.3.0
-        version: 6.3.1(vite@8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7))
+        version: 6.3.1(vite@8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7))
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
@@ -353,7 +353,7 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^8.3.8
-        version: 8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7)
+        version: 8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7)
 
   products/mail/packages/mail: {}
 
@@ -1221,8 +1221,8 @@ packages:
     engines: {node: '>= 10'}
     hasBin: true
 
-  '@types/node@22.20.7':
-    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
+  '@types/node@22.20.8':
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
   '@types/react-dom@19.3.0':
     resolution: {integrity: sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==}
@@ -1635,8 +1635,8 @@ packages:
       react: ^16 || ^17 || ^18 || ^19
       react-dom: ^16 || ^17 || ^18 || ^19
 
-  react-remove-scroll-bar@2.3.8:
-    resolution: {integrity: sha512-9r+yi9+mgU33AKcj6IbT9oRCO78WriSj6t/cF8DWBZJ9aOGPOTEDvdUDz1FwKim7QXWwmHqtdHnRJfhAxEG46Q==}
+  react-remove-scroll-bar@2.3.9:
+    resolution: {integrity: sha512-U6bw41y+wEfQ0cIkoAsQOjJh1X73O4QA9HukDUY3wFeFyFWfKMHt4P7l44hfM6WesWeOH3gR3zHyInHNvKKcXg==}
     engines: {node: '>=10'}
     peerDependencies:
       '@types/react': '*'
@@ -1834,8 +1834,8 @@ packages:
     resolution: {integrity: sha512-nt+N2dzIutVRxARx1nghPKGv1xHikU7HKdfafKkLNLindmPU/ch3U31NOCGGA/dmPcmb1VlofO0vnKAcsm0o/Q==}
     engines: {node: '>=12'}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2474,7 +2474,7 @@ snapshots:
       '@tauri-apps/cli-win32-ia32-msvc': 2.13.0
       '@tauri-apps/cli-win32-x64-msvc': 2.13.0
 
-  '@types/node@22.20.7':
+  '@types/node@22.20.8':
     dependencies:
       undici-types: 6.21.0
 
@@ -2490,12 +2490,12 @@ snapshots:
 
   '@types/ws@8.18.2':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
 
-  '@vitejs/plugin-react@6.3.1(vite@8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7))':
+  '@vitejs/plugin-react@6.3.1(vite@8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7))':
     dependencies:
       '@rolldown/pluginutils': 1.1.2
-      vite: 8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7)
+      vite: 8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7)
 
   any-promise@1.3.0: {}
 
@@ -2518,7 +2518,7 @@ snapshots:
 
   buffer-image-size@0.6.4:
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
 
   camelcase-css@2.0.1: {}
 
@@ -2626,13 +2626,13 @@ snapshots:
 
   happy-dom@21.0.4:
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
       '@types/whatwg-mimetype': 3.0.2
       '@types/ws': 8.18.2
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -2828,7 +2828,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  react-remove-scroll-bar@2.3.8(@types/react@19.3.3)(react@19.3.1):
+  react-remove-scroll-bar@2.3.9(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.1)
@@ -2839,7 +2839,7 @@ snapshots:
   react-remove-scroll@2.7.2(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
-      react-remove-scroll-bar: 2.3.8(@types/react@19.3.3)(react@19.3.1)
+      react-remove-scroll-bar: 2.3.9(@types/react@19.3.3)(react@19.3.1)
       react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.1)
       tslib: 2.9.1
       use-callback-ref: 1.3.3(@types/react@19.3.3)(react@19.3.1)
@@ -2999,7 +2999,7 @@ snapshots:
 
   util-deprecate@1.0.2: {}
 
-  vite@8.4.2(@types/node@22.20.7)(esbuild@0.25.12)(jiti@1.21.7):
+  vite@8.4.2(@types/node@22.20.8)(esbuild@0.25.12)(jiti@1.21.7):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -3007,7 +3007,7 @@ snapshots:
       rolldown: 1.4.0
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
       esbuild: 0.25.12
       fsevents: 2.3.3
       jiti: 1.21.7
@@ -3015,6 +3015,6 @@ snapshots:
 
   whatwg-mimetype@3.0.0: {}
 
-  ws@8.23.1: {}
+  ws@8.23.2: {}
 
   zod@4.6.7: {}

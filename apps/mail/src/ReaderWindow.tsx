@@ -13,6 +13,7 @@ import { ComposeDraftWindow } from "@/components/mail/ComposeDraftWindow";
 import { PersonReaderWindow } from "@/components/mail/PersonReaderWindow";
 import { ReplyReaderWindow } from "@/components/mail/ReplyReaderWindow";
 import { ThreadReaderWindow } from "@/components/mail/ThreadReaderWindow";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { mailStore } from "@/lib/mail/store";
 import type { MailStoreProvider } from "@/lib/mail/store/types";
 
@@ -107,37 +108,25 @@ export function ReaderWindow({
 
   if (accounts === null) return null;
 
-  if (draft) {
-    return (
-      <ComposeDraftWindow
-        draftKey={draft}
-        accounts={accounts.length ? accounts : account ? [account] : []}
-        subject={subject}
-      />
-    );
-  }
-
-  if (reply) {
-    return (
-      <ReplyReaderWindow
-        account={account}
-        threadId={threadId}
-        accounts={accounts.length ? accounts : [account]}
-        subject={subject}
-      />
-    );
-  }
-
-  if (person) {
-    return (
-      <PersonReaderWindow
-        personKey={person}
-        accounts={accounts.length ? accounts : account ? [account] : []}
-      />
-    );
-  }
-
-  return (
+  const content = draft ? (
+    <ComposeDraftWindow
+      draftKey={draft}
+      accounts={accounts.length ? accounts : account ? [account] : []}
+      subject={subject}
+    />
+  ) : reply ? (
+    <ReplyReaderWindow
+      account={account}
+      threadId={threadId}
+      accounts={accounts.length ? accounts : [account]}
+      subject={subject}
+    />
+  ) : person ? (
+    <PersonReaderWindow
+      personKey={person}
+      accounts={accounts.length ? accounts : account ? [account] : []}
+    />
+  ) : (
     <ThreadReaderWindow
       account={account}
       threadId={threadId}
@@ -146,5 +135,12 @@ export function ReaderWindow({
       email={email}
       subject={subject}
     />
+  );
+
+  return (
+    <>
+      {content}
+      <UnpauseChallengeHost />
+    </>
   );
 }

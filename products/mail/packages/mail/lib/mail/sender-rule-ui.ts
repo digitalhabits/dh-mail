@@ -23,9 +23,19 @@ export type SenderRuleState = {
   here: { sender: number; domain: number };
 };
 
-export async function readSenderRuleState(row: { account: string; threadId: string; fromEmail?: string }): Promise<SenderRuleState> {
+/**
+ * `counts: false` is the quick answer for a menu line: the sender and
+ * their rule, with both counts 0. The counts take a read of the inbox.
+ */
+export async function readSenderRuleState(row: {
+  account: string;
+  threadId: string;
+  fromEmail?: string;
+  counts?: boolean;
+}): Promise<SenderRuleState> {
   const params = new URLSearchParams({ account: row.account, threadId: row.threadId });
   if (row.fromEmail) params.set("from", row.fromEmail);
+  if (row.counts === false) params.set("counts", "0");
   const json = await mailApiJson<Partial<SenderRuleState>>(`/api/mail/rules/sender?${params.toString()}`);
   return {
     sender: json.sender ?? null,

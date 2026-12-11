@@ -53,10 +53,20 @@ export function SenderRulesRow({
   /** Where the panel sits against the menu: which side, and how far it is lifted to stay in the window. */
   const [place, setPlace] = React.useState<{ side: "right" | "left"; top: number } | null>(null);
 
+  /*
+    Two reads. The quick one (the sender and their rule) draws the line
+    and the panel. The whole one adds how much of their mail is in the
+    inbox, which only "More options…" shows. It reads the inbox and took
+    about half a second, and the line waited for it: it came that much
+    after the rest of the menu. Now the whole one starts when the panel
+    opens (the pointer is on the line), so most right-clicks never count.
+  */
+  const whole = React.useRef<Promise<SenderRuleState | null> | null>(null);
   React.useEffect(() => {
     let alive = true;
+    whole.current = null;
     if (!account || !threadId) return;
-    void readSenderRuleState({ account, threadId })
+    void readSenderRuleState({ account, threadId, counts: false })
       .then((next) => {
         if (alive) setState(next);
       })
@@ -65,6 +75,10 @@ export function SenderRulesRow({
       alive = false;
     };
   }, [account, threadId]);
+  React.useEffect(() => {
+    if (!open || !account || !threadId || whole.current) return;
+    whole.current = readSenderRuleState({ account, threadId }).catch(() => null);
+  }, [open, account, threadId]);
 
   React.useLayoutEffect(() => {
     if (!open) return;
@@ -99,7 +113,12 @@ export function SenderRulesRow({
 
   const dialog = (action?: SenderRuleAction) => {
     onDismiss();
-    openSenderRuleDialog({ account, state: { ...state, sender }, action });
+    // The dialog shows the counts: it opens with the whole answer, or with
+    // the quick one when the whole one could not be read.
+    void (whole.current ?? (threadId ? readSenderRuleState({ account, threadId }).catch(() => null) : Promise.resolve(null))).then((counted) => {
+      const full = counted?.sender ? counted : state;
+      openSenderRuleDialog({ account, state: { ...full, sender: full.sender ?? sender }, action });
+    });
   };
   const pick = (action: SenderRuleAction) => {
     // A folder is picked in the dialog.

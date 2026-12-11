@@ -22,6 +22,8 @@ import {
   hideKey,
   hideStep,
   mailboxHideVerdict,
+  markAfterShow,
+  markBeforeStep,
   MAILBOX_HIDE_DEFAULT,
   normaliseHideAgainMinutes,
   readHideState,
@@ -36,7 +38,7 @@ import {
   type MailboxHideVerdict,
   type ShownEarly,
 } from "@/lib/mail/mailbox-hide";
-import { loadSharedHide, saveSharedHide, sharedHideStep } from "@/lib/mail/mailbox-hide-shared";
+import { readSharedHide, saveSharedHide } from "@/lib/mail/mailbox-hide-shared";
 import { listHiddenMailboxes, setMailboxInMailTab } from "@/lib/mail/mailbox-visibility";
 import type { MailQuietWindow } from "@/lib/mail/quiet-hours";
 import { toast } from "@/lib/mail/toast";
@@ -72,14 +74,15 @@ function write(state: MailboxHideState): void {
  * window's goes there.
  */
 async function pullShared(): Promise<void> {
-  const shared = await loadSharedHide();
   let local: string | null = null;
-  try {
-    local = window.localStorage.getItem(KEY);
-  } catch {
-    /* private mode */
-  }
-  const step = sharedHideStep(shared, local);
+  const { step, shared } = await readSharedHide(() => {
+    try {
+      local = window.localStorage.getItem(KEY);
+    } catch {
+      /* private mode */
+    }
+    return local;
+  });
   if (step === "seed" && local != null) saveSharedHide(local);
   if (step !== "take" || shared == null) return;
   try {
@@ -270,6 +273,15 @@ export function useMailboxHide({
 
   // The clock: hide when a time or a window begins, show when it ends.
   const inFlight = React.useRef(new Set<string>());
+  /*
+    Mailboxes whose step was refused (no network after the computer wakes,
+    for one). They wait for the next look of the clock: a refusal puts the
+    page back as it was, which would start the same step again at once.
+  */
+  const refused = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    refused.current.clear();
+  }, [minute]);
   React.useEffect(() => {
     if (!pulled) return;
     const now = new Date(minute);
@@ -278,7 +290,7 @@ export function useMailboxHide({
     const steps: { key: string; email: string; show: boolean }[] = [];
     const adopted: { email: string; row: MailboxHide }[] = [];
     for (const [key, row] of Object.entries(state.accounts)) {
-      if (inFlight.current.has(key)) continue;
+      if (inFlight.current.has(key) || refused.current.has(key)) continue;
       if (!hiddenSet.has(key) && !shownSet.has(key)) continue; // not connected
       /*
         Hidden by hand before a hide by hand ended at the schedule, so
@@ -304,9 +316,23 @@ export function useMailboxHide({
       for (const { key, email, show } of steps) {
         if (inFlight.current.has(key)) continue;
         inFlight.current.add(key);
-        patchRow(email, (r) => ({ ...r, autoHidden: show ? undefined : true }));
+        /*
+          The mark that lets the clock show it again (`autoHidden`) is set
+          before a hide, and taken away only after a show was saved. It
+          was taken away before the show: when the show was refused, the
+          mailbox was hidden with no mark, which reads as hidden by hand,
+          and it stayed hidden until the schedule's next window (seen
+          2026-12-11: hidden at 17:00 on a Friday, until Monday 09:00).
+          With the mark kept, the next look of the clock tries again.
+        */
+        patchRow(email, (r) => markBeforeStep(r, show ? "show" : "hide"));
         void flip(email, show)
-          .catch(() => undefined)
+          .then(() => {
+            if (show) patchRow(email, markAfterShow);
+          })
+          .catch(() => {
+            refused.current.add(key);
+          })
           .finally(() => inFlight.current.delete(key));
       }
     }, 0);

@@ -25,6 +25,7 @@ import { useMailColorMode } from "@/lib/mail/theme";
 import { hostOsFromUserAgent, markPhoneForm } from "@/lib/mail/host-form";
 
 import { ChatPopout } from "@/components/mail/ChatPopout";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { openMailAccountsMenu } from "@/components/mail/MailPage";
 import { setMailApiTransport } from "@/lib/mail/api";
 import { setMailAvatars } from "@/lib/mail/team-avatars";
@@ -172,13 +173,16 @@ function Root() {
     );
   }
   return (
-    <ChatPopout
-      account={account}
-      threadId={threadId}
-      personName={params.get("name") ?? ""}
-      personEmail={params.get("email") ?? ""}
-      subject={params.get("subject") ?? ""}
-    />
+    <>
+      <ChatPopout
+        account={account}
+        threadId={threadId}
+        personName={params.get("name") ?? ""}
+        personEmail={params.get("email") ?? ""}
+        subject={params.get("subject") ?? ""}
+      />
+      <UnpauseChallengeHost />
+    </>
   );
 }
 

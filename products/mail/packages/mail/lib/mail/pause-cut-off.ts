@@ -21,6 +21,7 @@
  * The rules are pure; `pauseCutOff` reads the two settings it needs.
  */
 
+import { isThreadWatchedWhilePaused } from "@/lib/mail/pause-watch";
 import { mailPauseVerdictForAccount, readPauseState, type MailPauseState } from "@/lib/mail/quiet-hours";
 import { MAIL_LAST_LIVE_READ_KEY, MAIL_PAUSE_KEY } from "@/lib/mail/storage-keys";
 
@@ -84,6 +85,16 @@ export function pauseCutOff(account: string, now = new Date()): number | null {
   // Paused and never read live: from now on, this moment is its cut-off.
   writeLiveReads({ [account]: now.getTime() });
   return now.getTime();
+}
+
+/** The pause cut-off for one thread: null when the thread is allowed through the pause. */
+export function pauseCutOffForThread(
+  account: string,
+  threadId: string,
+  now = new Date()
+): number | null {
+  if (isThreadWatchedWhilePaused(account, threadId, now.getTime())) return null;
+  return pauseCutOff(account, now);
 }
 
 /** Whether a message is shown under a cut-off: from before it, or the reader's own. */

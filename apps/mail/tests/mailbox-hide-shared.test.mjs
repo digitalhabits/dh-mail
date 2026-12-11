@@ -4,7 +4,8 @@
  * own when it looks.
  */
 
-import { sharedHideStep } from "@/lib/mail/mailbox-hide-shared";
+import { readSharedHide, saveSharedHide, sharedHideStep } from "@/lib/mail/mailbox-hide-shared";
+import { setMailStore } from "@/lib/mail/store";
 
 import { check, suite } from "./harness.mjs";
 
@@ -17,4 +18,42 @@ suite(async () => {
   check("none in the store yet: this window's goes there", sharedHideStep(null, mine) === "seed");
   check("none anywhere: nothing to do", sharedHideStep(null, null) === "same");
   check("a store state and none here: the store's is taken", sharedHideStep(theirs, null) === "take");
+
+  // A store that answers when the test says so.
+  let stored = theirs;
+  const waiting = [];
+  const later = (run) => new Promise((resolve) => waiting.push(() => resolve(run())));
+  const answerAll = async () => {
+    while (waiting.length) waiting.shift()();
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  setMailStore({
+    settings: {
+      get: () => later(() => stored),
+      set: (_key, value) => later(() => void (stored = value)),
+    },
+  });
+
+  // A quiet look: the store's state is taken.
+  let look = readSharedHide(() => mine);
+  await answerAll();
+  check("a quiet look takes the store's state", (await look).step === "take");
+
+  // This window saves while the read is on its way: the answer is the
+  // older state, and it is not taken.
+  look = readSharedHide(() => mine);
+  saveSharedHide(mine);
+  waiting.shift()(); // the read answers first, with the old state
+  check("a save during the read: the old answer is not taken", (await look).step === "busy");
+
+  // The save is still not answered: a new look waits too.
+  look = readSharedHide(() => mine);
+  waiting.pop()(); // this read answers; the save has not
+  check("a save not answered yet: not taken", (await look).step === "busy");
+
+  // The save has landed: the two agree.
+  await answerAll();
+  look = readSharedHide(() => mine);
+  await answerAll();
+  check("after the save lands, the two are the same", (await look).step === "same", (await look).step);
 });

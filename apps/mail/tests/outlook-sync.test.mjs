@@ -235,6 +235,34 @@ suite(async () => {
   check("a message Graph reports gone leaves the copy", gone.ids.join(",") === "inbox-1", JSON.stringify(gone));
   check("and is taken out of the inbox only", gone.leftFolder === "INBOX", JSON.stringify(gone));
 
+  // An action that cannot go out waits in the queue, and each pass puts it
+  // back on the copy. A pass that wrote nothing must not tell the list: it
+  // did, every 10 seconds, and the list was read again each time (2026-12-11).
+  {
+    const told = [];
+    const quiet = globalThis.dispatchEvent;
+    globalThis.dispatchEvent = (event) => {
+      if (event.type === "redd-mail-sync-changed") told.push(event.detail?.account);
+      return true;
+    };
+    // Graph answers 500 to the delivery: the action keeps its place.
+    await queue.store.enqueue({ account: me, threadId: "c-waits", kind: "read", apply: false });
+    let callsBefore = deltaCalls.length;
+    wakeOutlookSync(me, "inbox");
+    await until(() => deltaCalls.length > callsBefore, "the pass with nothing new");
+    await new Promise((r) => setTimeout(r, 100));
+    check("the action still waits", queue.rows.length === 1, queue.rows);
+    check("a pass that wrote nothing does not tell the list", told.length === 0, told);
+    removeInboxOnce = true;
+    callsBefore = removals.length;
+    wakeOutlookSync(me, "inbox");
+    await until(() => removals.length > callsBefore, "the pass that writes");
+    await new Promise((r) => setTimeout(r, 100));
+    check("a pass that wrote rows tells the list after the queue is back on the copy", told.length === 2 && told.every((a) => a === me), told);
+    queue.rows.length = 0;
+    globalThis.dispatchEvent = quiet;
+  }
+
   // A change reported with the id alone: the whole message is asked for,
   // and the row keeps its subject, its sender and its conversation.
   partialInboxOnce = true;

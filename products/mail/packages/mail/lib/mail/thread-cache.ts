@@ -11,7 +11,8 @@
 import type { MailThreadDetail } from "@/lib/mail/types";
 import { isPendingLocalMessage } from "@/lib/mail/local-message";
 import { ownMailIdentity } from "@/lib/own-addresses";
-import { pauseCutOff } from "@/lib/mail/pause-cut-off";
+import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
+import { pauseCutOffForThread } from "@/lib/mail/pause-cut-off";
 
 export type MailThreadCacheEntry = {
   thread: MailThreadDetail;
@@ -98,8 +99,8 @@ function ownKey(): string {
   read during the pause was used as it was. Each entry keeps the cut-off it
   was read under, and one read under another is not used, as with `ownKey`.
 */
-function heldBackKey(account: string): string {
-  const cut = pauseCutOff(account);
+function heldBackKey(account: string, threadId: string): string {
+  const cut = pauseCutOffForThread(account, threadId);
   return cut == null ? "" : String(cut);
 }
 
@@ -170,6 +171,17 @@ function withoutPendingLocal(thread: MailThreadDetail): MailThreadDetail {
   return { ...thread, messages };
 }
 
+/**
+ * The thread as the cache may keep it and give it: with no message that
+ * is only waiting here to be sent, and with none that a paused mailbox
+ * holds back. The same object when there is nothing to take out.
+ */
+function forCache(thread: MailThreadDetail): MailThreadDetail {
+  const sent = withoutPendingLocal(thread);
+  const trimmed = detailWithoutHeldBack(sent);
+  return trimmed.held ? trimmed.detail : sent;
+}
+
 export function tipAtFromThread(thread: MailThreadDetail): string {
   for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
     if (!isPendingLocalMessage(thread.messages[i].id)) {
@@ -186,9 +198,9 @@ export function getCachedMailThread(
 ): MailThreadCacheEntry | null {
   const key = cacheKey(account, threadId);
   const entry = cache.get(key);
-  if (!entry || entry.own !== ownKey() || entry.heldBack !== heldBackKey(account)) return null;
+  if (!entry || entry.own !== ownKey() || entry.heldBack !== heldBackKey(account, threadId)) return null;
   touch(key);
-  const clean = withoutPendingLocal(entry.thread);
+  const clean = forCache(entry.thread);
   return clean === entry.thread ? entry : { ...entry, thread: clean, tipAt: tipAtFromThread(clean) };
 }
 
@@ -384,9 +396,9 @@ export async function loadCachedMailThread(
   // No `own` is an entry from before this check: worked out with unknown
   // addresses, so not used either.
   if (!stored || stored.own !== ownKey()) return null;
-  if ((stored.heldBack ?? "") !== heldBackKey(account)) return null;
+  if ((stored.heldBack ?? "") !== heldBackKey(account, threadId)) return null;
 
-  const clean = withoutPendingLocal(stored.thread);
+  const clean = forCache(stored.thread);
   const stripped = clean !== stored.thread;
   if (stripped && !clean.messages.length) {
     void idbDelete(key);
@@ -421,7 +433,7 @@ export function setCachedMailThread(
   thread: MailThreadDetail,
   tipAt?: string | null
 ): void {
-  const clean = withoutPendingLocal(thread);
+  const clean = forCache(thread);
   const stripped = clean !== thread;
   if (stripped && !clean.messages.length) return;
   const cleanTip = tipAtFromThread(clean);
@@ -430,7 +442,7 @@ export function setCachedMailThread(
       ? cleanTip
       : tipAt || cleanTip;
   const own = ownKey();
-  const heldBack = heldBackKey(account);
+  const heldBack = heldBackKey(account, threadId);
   const key = cacheKey(account, threadId);
   const prev = cache.get(key);
   // The open pane re-runs this on every render pass. Same object, same tip —

@@ -63,9 +63,22 @@ pub(crate) fn row_from(f: &Fetched, folder: &SyncFolder) -> Option<MessageRow> {
     has_attachments: mime == "multipart/mixed",
     unread: !flags.iter().any(|x| x.eq_ignore_ascii_case("\\Seen")),
     starred: flags.iter().any(|x| x.eq_ignore_ascii_case("\\Flagged")),
-    is_draft: flags.iter().any(|x| x.eq_ignore_ascii_case("\\Draft")),
+    is_draft: is_draft_by(&labels),
     labels,
   })
+}
+
+/// Whether a Gmail message is a draft, from its labels.
+///
+/// The label, not the `\Draft` flag alone. Gmail's IMAP side names a draft
+/// with the `\Draft` label in X-GM-LABELS, and in All Mail it does not
+/// send the flag. With the flag alone no Gmail draft was a draft to the
+/// store: Drafts listed it (that list reads the label), but the thread
+/// showed it as a sent message and the composer never got it back.
+/// `labels_from` adds the label when the flag is there, so this is true
+/// for a draft named by either one.
+pub fn is_draft_by(labels: &[String]) -> bool {
+  labels.iter().any(|l| l == DRAFT)
 }
 
 /// Gmail's labels as the store names them. System labels map to the

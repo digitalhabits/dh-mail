@@ -10,7 +10,8 @@
  */
 
 import { diagEvent, mailboxNumber } from "@/lib/mail/diagnostics";
-import { noteListRead, noteLiveRead, showsInbox, usePausedSnoozeWakes } from "@/components/mail/use-paused-snooze-wakes";
+import { noteListRead, noteLiveRead, showsInbox } from "@/components/mail/use-paused-snooze-wakes";
+import { usePausedInboxOverlays } from "@/components/mail/use-paused-watched-threads";
 import {
   SEARCH_HIDDEN_MAILBOXES_KEY as SEARCH_HIDDEN_KEY,
   MAIL_POPOUT_SENT_KEY,
@@ -152,15 +153,9 @@ export function useThreadListData(input: ThreadListDataInput) {
   const { loadThreads } = useListLoad({ activeFolder, appendListParams, debouncedSearch, folder, hiddenRowsRef, inFlightRef, listEmails, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, pastPause, pauseStateRef, reconcileSelection, reloadAfterRef, searchScopeKey, setListCursor, setListError, setLoadingList, setRefreshing, setResultsQuery, setSnoozedCount, setThreads, setUnreadable, threadsKeyRef, threadsRef, viewerId });
   const { loadMoreThreads, refreshSentForAccount, scheduleSentRefreshForAccount, shownListCursor } = useListMore({ accountEmails, activeFolder, appendListParams, folder, listCacheKey, listCursor, listQueryRef, loadingList, loadingMore, mailboxScopeEmails, refreshing, setListCursor, setLoadingMore, setSnoozedCount, setThreads, viewerId });
   useListPolls({ debouncedSearch, loadThreads, loadingListRef, mailSurfaceRef, pausedRef, refreshingRef, scheduleSentRefreshForAccount });
-  // A snooze is stronger than a pause: its threads come back on time.
-  usePausedSnoozeWakes({
-    inboxShown: showsInbox(debouncedSearch, activeFolder, folder),
-    listEmails,
-    pauseState,
-    setThreads,
-    viewerId,
-    listCacheKey,
-  });
+  // Snoozes waking on time and watched threads surface into a paused inbox
+  // without loading the rest of the paused mailbox.
+  usePausedInboxOverlays({ inboxShown: showsInbox(debouncedSearch, activeFolder, folder), listEmails, pauseState, threadsRef, setThreads, viewerId, listCacheKey });
 
   return {
     listCacheKey,

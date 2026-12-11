@@ -11,7 +11,7 @@
 import "server-only";
 
 import { localStoreComplete, queueLocalAction } from "@/lib/mail/local-store";
-import { pauseCutOff, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
+import { pauseCutOffForThread, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { isAppPasswordGmail } from "@/lib/gmail/accounts";
 import { mailStore } from "@/lib/mail/store";
@@ -91,14 +91,26 @@ function ownInMailbox(row: StoredWithBody, mailbox: string): boolean {
  */
 function withoutHeldBack(account: string, rows: StoredWithBody[]): StoredWithBody[] {
   const cuts = new Map<string, number | null>();
-  const cutFor = (mailbox: string) => {
-    const key = mailbox.toLowerCase();
-    if (!cuts.has(key)) cuts.set(key, pauseCutOff(mailbox));
+  const cutFor = (mailbox: string, tid: string) => {
+    const key = `${mailbox.toLowerCase()}|${tid}`;
+    if (!cuts.has(key)) cuts.set(key, pauseCutOffForThread(mailbox, tid));
     return cuts.get(key) ?? null;
   };
+  const openThreadId = rows.find((r) => !r.copy)?.threadId ?? rows[0]?.threadId ?? "";
+  const openCut = openThreadId ? cutFor(account, openThreadId) : null;
   return rows.filter((r) => {
     const owner = r.copy?.account ?? account;
-    return shownUnderCutOff({ sentAt: r.sentAt, own: ownInMailbox(r, owner) }, cutFor(owner));
+    const tid = r.copy?.threadId ?? r.threadId;
+    if (!shownUnderCutOff({ sentAt: r.sentAt, own: ownInMailbox(r, owner) }, cutFor(owner, tid))) {
+      return false;
+    }
+    if (openCut != null && normalizeEmail(owner) !== normalizeEmail(account)) {
+      const ownInOpen = normalizeEmail(r.fromEmail) === normalizeEmail(account);
+      if (!shownUnderCutOff({ sentAt: r.sentAt, own: ownInOpen }, openCut)) {
+        return false;
+      }
+    }
+    return true;
   });
 }
 
@@ -115,17 +127,25 @@ export function detailWithoutHeldBack(detail: MailThreadDetail): { detail: MailT
   const cuts = new Map<string, number | null>();
   const cutFor = (mailbox: string) => {
     const key = mailbox.toLowerCase();
-    if (!cuts.has(key)) cuts.set(key, pauseCutOff(mailbox));
+    if (!cuts.has(key)) cuts.set(key, pauseCutOffForThread(mailbox, detail.threadId));
     return cuts.get(key) ?? null;
   };
+  const openCut = cutFor(detail.account);
   const messages = detail.messages.filter((m) => {
     const owner = m.account ?? detail.account;
-    const cut = cutFor(owner);
-    if (cut == null) return true;
-    const own = normalizeEmail(m.fromEmail) === normalizeEmail(owner);
     // A message with no date cannot be placed: it is held back.
-    const sentAt = m.sentAt ? Date.parse(m.sentAt) : Infinity;
-    return shownUnderCutOff({ sentAt: Number.isFinite(sentAt) ? sentAt : Infinity, own }, cut);
+    const sentAtRaw = m.sentAt ? Date.parse(m.sentAt) : Infinity;
+    const sentAt = Number.isFinite(sentAtRaw) ? sentAtRaw : Infinity;
+    const ownerCut = cutFor(owner);
+    if (ownerCut != null) {
+      const own = normalizeEmail(m.fromEmail) === normalizeEmail(owner);
+      if (!shownUnderCutOff({ sentAt, own }, ownerCut)) return false;
+    }
+    if (openCut != null && normalizeEmail(owner) !== normalizeEmail(detail.account)) {
+      const ownInOpen = normalizeEmail(m.fromEmail) === normalizeEmail(detail.account);
+      if (!shownUnderCutOff({ sentAt, own: ownInOpen }, openCut)) return false;
+    }
+    return true;
   });
   const held = detail.messages.length - messages.length;
   if (!held) return { detail, held: 0 };
@@ -145,6 +165,7 @@ export function detailWithoutHeldBack(detail: MailThreadDetail): { detail: MailT
     held,
     detail: {
       ...detail,
+      ...(last?.subject ? { subject: last.subject } : null),
       messages,
       participants: participantNames(messages),
       ...(detail.totalMessageCount != null
@@ -387,9 +408,15 @@ export async function threadFromLocalStore(
   if (!rows.length) return null;
 
   // Drafts are the composer's, not the thread's; the newest is offered back.
-  const all = rows.filter((r) => !r.isDraft).sort((a, b) => a.sentAt - b.sentAt);
+  const sent = rows.filter((r) => !r.isDraft).sort((a, b) => a.sentAt - b.sentAt);
+  const all = sent.length ? sent : await draftOnlyRows(account, early, rows);
   if (!all.length) return null;
-  const draft = rows.filter((r) => r.isDraft).sort((a, b) => b.sentAt - a.sentAt)[0] ?? null;
+  // Not one that is in Trash: a draft the reader discarded keeps its mark
+  // until the server has removed it, and must not come back to the box.
+  // And none when the drafts are the thread (`draftOnlyRows`).
+  const draft = sent.length
+    ? (rows.filter((r) => r.isDraft && !r.labels?.includes("TRASH")).sort((a, b) => b.sentAt - a.sentAt)[0] ?? null)
+    : null;
   const limit = options?.limit ?? THREAD_PAGE_SIZE;
   const window = pickWindow(all, options, limit);
   if (!window) return emptyThreadDetail(account, threadId);
@@ -481,6 +508,27 @@ export async function threadFromLocalStore(
       ...(replyFrom ? { from: replyFrom } : null),
     },
   };
+}
+
+/**
+ * The rows to show for a Gmail thread that holds drafts and no other
+ * message: the drafts themselves, as messages.
+ *
+ * Such a draft is a new message that was written in Gmail, not a reply.
+ * It has no thread to put a reply box under, and this reader showed it
+ * as a message before Gmail drafts had the draft mark. It still does:
+ * with the drafts left out the thread was empty and the draft could not
+ * be read at all. Gmail only. The other kinds of mailbox had the mark
+ * from the start, and answer for such a thread as they did.
+ */
+async function draftOnlyRows(
+  account: string,
+  early: string | null,
+  rows: StoredWithBody[]
+): Promise<StoredWithBody[]> {
+  const provider = early ?? (await resolveMailProvider(account).catch(() => null));
+  if (provider !== "gmail") return [];
+  return rows.filter((r) => r.isDraft).sort((a, b) => a.sentAt - b.sentAt);
 }
 
 /**
@@ -588,7 +636,7 @@ async function markCopiesRead(all: StoredWithBody[], held: StoredWithBody[], acc
   for (const where of unreadIn.values()) {
     if (heldUnreadIn.has(key(where))) {
       await store.messages
-        .setUnread(where.account, where.threadId, false, pauseCutOff(where.account))
+        .setUnread(where.account, where.threadId, false, pauseCutOffForThread(where.account, where.threadId))
         .catch(() => undefined);
       continue;
     }

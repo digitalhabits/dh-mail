@@ -24,13 +24,23 @@ import { UnlockBox } from "@/components/mail/hours-editor-parts";
 import type { PauseControls } from "@/components/mail/account-hours-menu";
 import { MenuSelect } from "@/components/mail/menu-select";
 import { hideAgainLabel } from "@/components/mail/pause-panels";
+import { setMailWatchWords } from "@/components/mail/use-mail-pause";
 import type { MailboxHideControls } from "@/components/mail/use-mailbox-hide";
 import type { HoursTab } from "@/components/mail/use-hours-answers";
 import { useAccountMarks } from "@/lib/mail/account-mark";
 import { formatAccountChipLabel, type AccountChipLabel } from "@/lib/mail/account-labels";
 import { useMailT } from "@/lib/mail/i18n";
 import { HIDE_AGAIN_OPTIONS } from "@/lib/mail/mailbox-hide";
-import { mailPauseVerdictForAccount, unpauseWordsFor } from "@/lib/mail/quiet-hours";
+import {
+  DEFAULT_WATCH_WORDS,
+  WATCH_WORD_PRESETS,
+  effectiveWatchWordsFor,
+  mailPauseVerdictForAccount,
+  resolveWatchWords,
+  unpauseWordsFor,
+  watchWordsSettingFor,
+  type WatchWordsSetting,
+} from "@/lib/mail/quiet-hours";
 import { MAX_UNPAUSE_WORDS, unpauseMinutes } from "@/lib/mail/unpause-friction";
 import { mailProviderFor } from "@/lib/mail/use-outlook-accounts";
 
@@ -41,17 +51,22 @@ export function useFriction(tab: HoursTab, hide: MailboxHideControls, pause: Pau
   const words = (email: string | null) =>
     hiding ? (email ? hide.showWordsOf(email) : hide.showWords) : unpauseWordsFor(pause.state, email);
   const again = (email: string | null) => (email ? hide.hideAgainOf(email) : hide.hideAgainMinutes);
+  const watchEffective = (email: string | null) => effectiveWatchWordsFor(pause.state, email);
   /** "Type 20 words · hidden again after 15 minutes", "Nothing to type". */
   const summary = (email: string | null) => {
     const n = words(email);
-    if (n <= 0) return t("hoursMenuNothingToType");
+    if (n <= 0) {
+      const w = hiding ? 0 : watchEffective(email);
+      return w > 0 ? t("watchWordsSummary", { count: w }) : t("hoursMenuNothingToType");
+    }
     const parts = [t("hoursMenuTypeWords", { count: n })];
     if (hiding && again(email) > 0) parts.push(t("hoursMenuHiddenAgain", { time: hideAgainLabel(again(email), t) }));
     return parts.join(" · ");
   };
   /** Hidden or paused now, with words: a looser setting waits for them. */
   const locked = (email: string) => {
-    if (words(email) <= 0) return false;
+    const barrier = hiding ? words(email) : Math.max(words(email), watchEffective(email));
+    if (barrier <= 0) return false;
     if (hiding) {
       const status = hide.statusOf(email);
       return status.hidden && !status.byHand;
@@ -62,6 +77,7 @@ export function useFriction(tab: HoursTab, hide: MailboxHideControls, pause: Pau
     hiding,
     words,
     again,
+    watchEffective,
     summary,
     locked,
     /** Every account's summary, or "Differs per account" when they differ. */
@@ -75,8 +91,20 @@ export function useFriction(tab: HoursTab, hide: MailboxHideControls, pause: Pau
   };
 }
 
-/** A looser change waiting for the words: fewer words, a longer hide again. */
-type Held = { words?: number; again?: number };
+/** A looser change waiting for the words: fewer words, a longer hide again, or lighter conversation friction. */
+type Held = { words?: number; again?: number; watchWords?: WatchWordsSetting | "default" };
+
+function watchOptionValue(setting: WatchWordsSetting | "default" | undefined): string {
+  if (setting === undefined || setting === "default") return "default";
+  if (setting === "same") return "same";
+  return String(setting);
+}
+
+function parseWatchOption(raw: string): WatchWordsSetting | "default" {
+  if (raw === "default") return "default";
+  if (raw === "same") return "same";
+  return Number(raw);
+}
 
 export function HoursFrictionPage({
   tab,
@@ -117,7 +145,10 @@ export function HoursFrictionPage({
   const again = account ? f.again(account) : same(f.again);
   const locked = (account ? f.locked(account) : accounts.some(f.locked)) && !unlocked;
   /** The words a looser change waits behind: the ones in force now. */
-  const [barrier] = React.useState(() => (account ? f.words(account) : Math.max(0, ...accounts.map(f.words))));
+  const [barrier] = React.useState(() => {
+    const forEmail = (email: string) => (f.hiding ? f.words(email) : Math.max(f.words(email), f.watchEffective(email)));
+    return account ? forEmail(account) : Math.max(0, ...accounts.map(forEmail));
+  });
   /** Looser changes, shown at once and held until the words are typed. */
   const [pending, setPending] = React.useState<Held | null>(null);
   const hold = (change: Held) => setPending((p) => ({ ...p, ...change }));
@@ -126,10 +157,38 @@ export function HoursFrictionPage({
     setPending((p) => {
       if (!p) return p;
       const rest: Held = { ...p, [kind]: undefined };
-      return rest.words === undefined && rest.again === undefined ? null : rest;
+      return rest.words === undefined && rest.again === undefined && rest.watchWords === undefined ? null : rest;
     });
   const shownWords = pending?.words ?? words;
   const shownAgain = pending?.again ?? again;
+  const currentWatchSetting = account
+    ? watchWordsSettingFor(pause.state, account)
+    : (() => {
+        const values = new Set(accounts.map((email) => watchWordsSettingFor(pause.state, email)));
+        return values.size === 1 ? (values.values().next().value as WatchWordsSetting | undefined) : pause.state.watchWords;
+      })();
+  const shownWatchValue = watchOptionValue(
+    pending?.watchWords !== undefined ? pending.watchWords : currentWatchSetting
+  );
+  const defaultWatchCount = Math.min(DEFAULT_WATCH_WORDS, shownWords);
+  const watchOptions = React.useMemo(
+    () => [
+      {
+        value: "default",
+        label: t("watchWordsDefault", { count: defaultWatchCount }),
+      },
+      ...WATCH_WORD_PRESETS.map((preset) => ({
+        value: String(preset),
+        label:
+          preset === 0
+            ? t("pauseFrictionOff")
+            : preset === "same"
+              ? t("watchWordsSameAsInbox")
+              : t("watchWordsCount", { count: preset }),
+      })),
+    ],
+    [t, defaultWatchCount]
+  );
 
   return (
     <div>
@@ -229,6 +288,32 @@ export function HoursFrictionPage({
               className="shrink-0"
             />
           </div>
+        ) : shownWords > 0 ? (
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <span className="whitespace-nowrap text-sm text-stone-800">{t("watchWordsRow")}</span>
+            <MenuSelect
+              ariaLabel={t("watchWordsRow")}
+              value={shownWatchValue}
+              options={watchOptions}
+              onChange={(raw) => {
+                const next = parseWatchOption(raw);
+                const prevEffective = account
+                  ? f.watchEffective(account)
+                  : Math.max(0, ...accounts.map(f.watchEffective));
+                const nextEffective = resolveWatchWords(
+                  shownWords,
+                  next === "default" ? undefined : next
+                );
+                if (locked && nextEffective < prevEffective) {
+                  hold({ watchWords: next });
+                  return;
+                }
+                setMailWatchWords(next, account);
+                drop("watchWords");
+              }}
+              className="shrink-0"
+            />
+          </div>
         ) : null}
         {pending ? (
           <UnlockBox
@@ -236,6 +321,7 @@ export function HoursFrictionPage({
             onUnlocked={() => {
               if (pending.words !== undefined) f.setWords(account, pending.words);
               if (pending.again !== undefined) f.setAgain(account, pending.again);
+              if (pending.watchWords !== undefined) setMailWatchWords(pending.watchWords, account);
               setPending(null);
               onUnlock?.();
             }}

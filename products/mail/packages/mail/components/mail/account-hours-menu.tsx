@@ -160,7 +160,7 @@ export function AccountHoursMenu({
 
   if (page.kind === "friction") {
     return (
-      <PointerMenu key={`friction-${page.account ?? "all"}`} x={x} y={y} onDismiss={onDismiss} backdrop className="w-[24rem] max-w-[calc(100vw-16px)] py-0">
+      <PointerMenu key={`friction-${page.account ?? "all"}`} x={x} y={y} onDismiss={onDismiss} backdrop className="w-[26rem] max-w-[calc(100vw-16px)] py-0">
         <HoursFrictionPage
           tab={tab}
           account={page.account}

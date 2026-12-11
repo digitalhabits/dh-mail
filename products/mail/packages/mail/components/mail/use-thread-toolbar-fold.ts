@@ -21,6 +21,7 @@ export const THREAD_TOOLBAR_SLOTS = [
   "print",
   "popOut",
   "reader",
+  "watch",
   "pin",
   "move",
   "records",

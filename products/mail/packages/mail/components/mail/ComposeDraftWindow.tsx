@@ -17,6 +17,7 @@
 import * as React from "react";
 
 import { ComposeView } from "@/components/mail/ComposeView";
+import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
 import { useMailZoom } from "@/components/mail/use-mail-layout";
 import { useZoomKeys } from "@/components/mail/use-zoom-keys";
 import { useMailT } from "@/lib/mail/i18n";
@@ -99,6 +100,7 @@ export function ComposeDraftWindow({
           seed={{ to: [], subject: "", continuedFromLabel: "", draftKey }}
         />
       )}
+      <UnpauseChallengeHost />
     </div>
   );
 }

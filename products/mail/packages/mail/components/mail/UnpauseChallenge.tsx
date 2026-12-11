@@ -9,10 +9,11 @@
  * pasting and dropping are refused, the part typed right is marked, and the
  * first wrong letter is shown in red.
  *
- * `requestUnpauseChallenge(count)` asks, and answers true once the words are
- * typed, false when the reader cancels. `UnpauseChallengeHost`, mounted once
- * in MailPage, draws the dialog. With no host mounted (a bug, not a choice)
- * the answer is true: a pause must never become impossible to end.
+ * `requestUnpauseChallenge(count)` asks, and returns true once the words are
+ * typed, or false when the reader cancels. `UnpauseChallengeHost`, mounted in
+ * each window that can ask for words, draws the dialog. Without a mounted host,
+ * `requestUnpauseChallenge` returns false so friction cannot bypass when words
+ * are required.
  */
 
 import * as React from "react";
@@ -30,16 +31,17 @@ import {
 } from "@/lib/mail/unpause-friction";
 
 /** The dialog's words: ending a pause early, unless the caller says otherwise. */
-export type ChallengeCopy = { title: string; lead: string; confirm: string };
+export type ChallengeCopy = { title: string; lead: string; confirm: string; hint?: string };
 
 type Ask = (count: number, copy?: ChallengeCopy) => Promise<boolean>;
-let host: Ask | null = null;
+const hosts: Ask[] = [];
 
-/** True once the reader has typed `count` random words; false on cancel. */
+/** True once the reader has typed `count` random words; false on cancel or when no host is mounted. */
 export function requestUnpauseChallenge(count: number, copy?: ChallengeCopy): Promise<boolean> {
   if (normaliseUnpauseWords(count) === 0) return Promise.resolve(true);
-  if (!host) return Promise.resolve(true);
-  return host(count, copy);
+  const active = hosts[hosts.length - 1];
+  if (!active) return Promise.resolve(false);
+  return active(count, copy);
 }
 
 type Pending = { target: string; copy?: ChallengeCopy; resolve: (ok: boolean) => void };
@@ -49,9 +51,33 @@ export function UnpauseChallengeHost() {
   const colorMode = useMailColorMode();
   const [pending, setPending] = React.useState<Pending | null>(null);
   const [typed, setTyped] = React.useState("");
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+
+  // When opened from a popover or context menu, focus the textarea after the
+  // menu closes and hold it there so macOS WebKit does not return focus to the trigger.
+  React.useEffect(() => {
+    if (!pending) return;
+    const claim = () => {
+      const box = inputRef.current;
+      if (!box) return;
+      const active = document.activeElement;
+      if (active && contentRef.current?.contains(active)) return;
+      box.focus();
+    };
+    claim();
+    const raf = requestAnimationFrame(() => claim());
+    const t1 = window.setTimeout(claim, 40);
+    const t2 = window.setTimeout(claim, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [pending]);
 
   React.useEffect(() => {
-    host = (count, copy) =>
+    const ask: Ask = (count, copy) =>
       new Promise<boolean>((resolve) => {
         setTyped("");
         setPending((prior) => {
@@ -60,8 +86,10 @@ export function UnpauseChallengeHost() {
           return { target: randomUnpauseWords(count), copy, resolve };
         });
       });
+    hosts.push(ask);
     return () => {
-      host = null;
+      const idx = hosts.lastIndexOf(ask);
+      if (idx >= 0) hosts.splice(idx, 1);
     };
   }, []);
 
@@ -84,8 +112,13 @@ export function UnpauseChallengeHost() {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-[2200] bg-[#1b3d4a]/20" />
         <DialogPrimitive.Content
+          ref={contentRef}
           // The shell's colours, which the portal on <body> leaves behind: as MenuShell.
           data-theme={colorMode}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            inputRef.current?.focus();
+          }}
           className="mail-shell mail-popover fixed left-1/2 top-1/2 z-[2201] w-[calc(100%-3rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-dialog border border-stone-200 bg-white p-5 shadow-xl"
         >
           <DialogPrimitive.Title className="text-base font-semibold text-stone-900">
@@ -95,6 +128,7 @@ export function UnpauseChallengeHost() {
             {pending?.copy?.lead ?? t("unpauseLead")}
           </DialogPrimitive.Description>
           <ChallengeTyping
+            inputRef={inputRef}
             target={target}
             typed={typed}
             onTyped={setTyped}
@@ -103,6 +137,9 @@ export function UnpauseChallengeHost() {
               if (done) finish(true);
             }}
           />
+          {pending?.copy?.hint ? (
+            <p className="mt-3 text-xs text-stone-500">{pending.copy.hint}</p>
+          ) : null}
           <div className="mt-5 flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => finish(false)}>
               {t("cancel")}
@@ -142,6 +179,7 @@ function scrollWordsTo(box: HTMLElement, contentY: number): void {
  * hundred words stood as a wall taller than the menu around them.
  */
 export function ChallengeTyping({
+  inputRef,
   target,
   typed,
   onTyped,
@@ -149,6 +187,7 @@ export function ChallengeTyping({
   onEnter,
   rows = 3,
 }: {
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   target: string;
   typed: string;
   onTyped: (value: string) => void;
@@ -208,6 +247,7 @@ export function ChallengeTyping({
         )}
       </div>
       <textarea
+        ref={inputRef}
         autoFocus
         rows={rows}
         spellCheck={false}

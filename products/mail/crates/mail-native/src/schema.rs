@@ -139,7 +139,7 @@ const CORE_TABLES: &str = r#"
   CREATE INDEX IF NOT EXISTS chat_message_ids_chat_idx ON chat_message_ids (chat_id);"#;
 
 /// The number of the last upgrade step. A store at this number is current.
-pub const VERSION: i32 = 2;
+pub const VERSION: i32 = 3;
 
 type Step = fn(&Connection) -> DbResult<()>;
 
@@ -147,6 +147,7 @@ type Step = fn(&Connection) -> DbResult<()>;
 const STEPS: &[(i32, Step)] = &[
   (1, columns_added_before_versions),
   (2, crate::outbox::add_columns_v2),
+  (3, mark_gmail_drafts),
 ];
 
 /// Make the tables, and bring an older store up to date.
@@ -171,8 +172,8 @@ pub fn stored_version(conn: &Connection) -> DbResult<i32> {
 pub(crate) fn upgrade(conn: &Connection) -> DbResult<()> {
   let at = stored_version(conn)?;
   if at > VERSION {
-    // A newer build made this store. Its steps only added columns, so
-    // this build can use the store as it is.
+    // A newer build made this store. Its steps only added columns or
+    // corrected values, so this build can use the store as it is.
     log::warn!("[mail-db] the store is at upgrade step {at}, and this build knows {VERSION}");
     return Ok(());
   }
@@ -217,5 +218,26 @@ fn columns_added_before_versions(conn: &Connection) -> DbResult<()> {
   crate::outbox::add_columns(conn)?;
   crate::messages::add_columns(conn)?;
   crate::scheduled_sends::add_columns(conn)?;
+  Ok(())
+}
+
+/// Step 3: mark the Gmail drafts that the store holds as drafts.
+///
+/// Before this step a Gmail message was a draft only when the server sent
+/// the `\Draft` flag, and Gmail sends the label in its place (see
+/// `sync::is_draft_by`). Rows read before the correction have the label
+/// and not the mark. Gmail mailboxes only: the other kinds set the mark
+/// themselves. This step adds no column, so an older build can still use
+/// the store.
+fn mark_gmail_drafts(conn: &Connection) -> DbResult<()> {
+  conn.execute(
+    "UPDATE messages SET is_draft = 1
+      WHERE is_draft = 0
+        AND lower(account_email) IN (SELECT lower(email) FROM accounts WHERE provider = 'gmail')
+        AND EXISTS (SELECT 1 FROM message_labels l
+          WHERE l.account_email = messages.account_email
+            AND l.message_id = messages.message_id AND l.label = 'DRAFT')",
+    [],
+  )?;
   Ok(())
 }

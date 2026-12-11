@@ -6,6 +6,8 @@
 import {
   handHideRow,
   hideStep,
+  markAfterShow,
+  markBeforeStep,
   nextScheduleStart,
   strandedHandHide,
   mailboxHideVerdict,
@@ -159,4 +161,26 @@ suite(async () => {
   check("and one the clock hid already", strandedHandHide({ ...evenings, autoHidden: true }, false, at(12)) === null);
   check("byHandUntil is read back from storage",
     readHideState({ accounts: { "a@x.example": { ...evenings, byHandUntil: 5, autoHidden: true } } }).accounts["a@x.example"].byHandUntil === 5);
+
+  // Hidden by hand at 07:00, half an hour before the schedule's window
+  // (07:30 to 15:00). At 15:00 the mailbox shows again.
+  {
+    const hours = [{ start: "07:30", end: "15:00", days: [0, 1, 2, 3, 4] }];
+    const byHand = handHideRow({ hours }, at(7));
+    check("by hand before a window: until the window begins", byHand.byHandUntil === at(7, 30).getTime() && byHand.autoHidden === true);
+    check("in the window, the schedule hides it", mailboxHideVerdict(byHand, at(12)).reason === "schedule");
+    check("nothing to do in the window", hideStep(byHand, false, at(12)) === null && strandedHandHide(byHand, false, at(12)) === null);
+    check("at the window's end the clock shows it", hideStep(byHand, false, at(15, 1)) === "show");
+
+    // The show is refused (no network after the computer wakes). The mark
+    // stays, so the next look of the clock tries again.
+    const refused = markBeforeStep(byHand, "show");
+    check("a show that is not saved yet keeps the mark", refused.autoHidden === true);
+    check("so the clock tries again", hideStep(refused, false, at(15, 2)) === "show");
+    check("and it is not taken as hidden by hand", strandedHandHide(refused, false, at(15, 2)) === null);
+    // Saved: the mark goes, and nothing more is done.
+    const shown = markAfterShow(refused);
+    check("a saved show takes the mark away", shown.autoHidden === undefined && hideStep(shown, true, at(15, 3)) === null);
+    check("a hide sets the mark first", markBeforeStep({ hours }, "hide").autoHidden === true);
+  }
 });

@@ -89,16 +89,20 @@ export async function queueOutlookAction(
 
 /**
  * What a failure says. `transient`: nothing about the action — no network,
- * a busy server, a sign-in to renew. The queue waits and keeps its order,
- * and the try is not counted. `gone`: the mail is no longer there.
- * `refused`: Graph's word on the action, counted toward the tries.
+ * a sign-in to renew. The queue waits and keeps its order, and the try is
+ * not counted. `busy`: Graph answered that it cannot now — a server fault,
+ * a mailbox told to wait. The other threads go on, and an action that
+ * Graph can never do is given up after an hour (action-queue.ts).
+ * `gone`: the mail is no longer there. `refused`: Graph's word on the
+ * action, counted toward the tries.
  */
 export function outlookFailure(err: unknown): QueueFailure {
   const message = err instanceof Error ? err.message : String(err);
   const status = (err as { status?: number } | null)?.status;
   if (/invalid_grant|reconnect|AADSTS/i.test(message)) return "transient";
   if (status == null) return "transient";
-  if (status === 401 || status === 408 || status === 429 || status >= 500) return "transient";
+  if (status === 401) return "transient";
+  if (status === 408 || status === 429 || status >= 500) return "busy";
   if (status === 404) return "gone";
   return "refused";
 }
@@ -125,15 +129,28 @@ async function deliver(email: string, action: MailPendingAction): Promise<QueueD
 
 const queue = createActionQueue({ name: "outlook", kinds: KINDS, deliver, classify: outlookFailure });
 
+/** A pass of the worker read the mailbox from Graph: Graph answers. */
+export function noteOutlookAnswered(account: string): void {
+  queue.answered(account);
+}
+
 /** Carry the mailbox's queue to Graph, in order. */
 export function flushOutlookActions(account: string): Promise<void> {
   return queue.flush(account);
 }
 
-/** Put the queue back on top of the copy, after a pass wrote Graph's view. */
-export async function replayOutlookActions(account: string): Promise<void> {
+/**
+ * Put the queue back on top of the copy, after a pass wrote Graph's view.
+ *
+ * `wrote`: the pass wrote rows. A pass that wrote nothing left the copy as
+ * the queue had made it, and the list is not told. The worker runs every
+ * 10 seconds. With one action that could not go out, each pass told the
+ * list, and the list was read again twice every 10 seconds for as long as
+ * the action waited (Ulrik, 2026-12-11: the rows flickered).
+ */
+export async function replayOutlookActions(account: string, wrote = true): Promise<void> {
   const email = account.trim().toLowerCase();
-  if ((await mailStore().actions.replay(email)) > 0) {
+  if ((await mailStore().actions.replay(email)) > 0 && wrote) {
     invalidateInboxCache();
     notifySyncChanged(email);
   }

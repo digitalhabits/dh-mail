@@ -41,12 +41,42 @@ export async function loadSharedHide(): Promise<string | null> {
   }
 }
 
+// Saves begun by this window, and how many the store has not answered yet.
+let saves = 0;
+let unsettled = 0;
+
 export function saveSharedHide(json: string): void {
   try {
+    saves += 1;
+    unsettled += 1;
     void mailStore()
       .settings.set(SHARED_HIDE_KEY, json)
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        unsettled -= 1;
+      });
   } catch {
     /* no store here (a test page): this window's storage holds it */
+    unsettled -= 1;
   }
+}
+
+/**
+ * Read the store's state, and say what to do with it (`sharedHideStep`).
+ * `local` is read after the store answers: it is this window's state then.
+ *
+ * `busy`: this window saved while the read was on its way, or a save of
+ * its own is not answered yet. Then the store's answer can be older than
+ * this window's state, and it is not taken; the next look decides. Without
+ * this, a change made at the half-minute look (the clock hides or shows a
+ * mailbox on that same look) was undone here for half a minute, and a
+ * change made from that older state in the meantime overwrote it for good.
+ */
+export async function readSharedHide(
+  local: () => string | null
+): Promise<{ step: "take" | "seed" | "same" | "busy"; shared: string | null }> {
+  const before = saves;
+  const shared = await loadSharedHide();
+  if (unsettled > 0 || saves !== before) return { step: "busy", shared };
+  return { step: sharedHideStep(shared, local()), shared };
 }
