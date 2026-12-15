@@ -14,6 +14,10 @@
  *
  * The panel is inside the menu's own box, so a click in it is a click in
  * the menu (MenuShell closes on a click outside).
+ *
+ * The reader's Move to folder menu has the same line at its foot
+ * (`foot`), since the reader has no row menu: rules there are a way to
+ * file all of a sender's mail, next to filing this one conversation.
  */
 
 import * as React from "react";
@@ -39,11 +43,14 @@ export function SenderRulesRow({
   account,
   threadId,
   onDismiss,
+  foot = false,
 }: {
   /** Absent on a menu that is not for one conversation: nothing is drawn. */
   account?: string;
   threadId?: string;
   onDismiss: () => void;
+  /** At the foot of the Move to folder menu: a ruled-off strip of its own, not a menu line. */
+  foot?: boolean;
 }) {
   const t = useMailT();
   const [state, setState] = React.useState<SenderRuleState | null>(null);
@@ -84,7 +91,7 @@ export function SenderRulesRow({
     if (!open) return;
     const row = rowRef.current;
     const panel = panelRef.current;
-    const menu = row?.closest("[role=menu]");
+    const menu = row?.closest("[role=menu], [data-mail-move-menu]");
     if (!row || !panel || !menu) return;
     const box = menu.getBoundingClientRect();
     const height = panel.getBoundingClientRect().height;
@@ -138,9 +145,7 @@ export function SenderRulesRow({
     if (rule) void removeSenderRuleFromUi(rule.id);
   };
 
-  return (
-    <>
-      <div className="my-1 border-t border-stone-200" role="separator" />
+  const line = (
       <button
         ref={rowRef}
         type="button"
@@ -157,6 +162,17 @@ export function SenderRulesRow({
         <span className="max-w-[16rem] truncate">{t("rulesFor", { name: sender.name })}</span>
         <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-stone-400" aria-hidden />
       </button>
+  );
+  return (
+    <>
+      {foot ? (
+        <div className="shrink-0 border-t border-stone-100 p-1">{line}</div>
+      ) : (
+        <>
+          <div className="my-1 border-t border-stone-200" role="separator" />
+          {line}
+        </>
+      )}
       {open ? (
         <div
           ref={panelRef}

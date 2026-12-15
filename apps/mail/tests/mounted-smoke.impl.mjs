@@ -212,58 +212,39 @@ async function main() {
     await sleep(100);
     pass("with a thread open, Command+Plus zooms the thread and Option+Command+Plus the app");
 
-    clickEl(byTitle(/hide the mail list/i));
-    await sleep(700);
+    // The title bar has no button for the list (2026-12-13): the thread's
+    // own toggle (Option+Command+T) puts the list away and brings it back.
+    assert(!document.querySelector(".mail-titlebar-list-toggle"), "no list button in the title bar");
+    assert(!byTitle(/hide the mail list|show mail list|keep the mail list shown/i), "and no button that hides or keeps the list");
+    const toggleList = () => press("†", { metaKey: true, altKey: true, code: "KeyT" });
     const listShown = () => Boolean(document.querySelector("[data-list-expanded]"));
+    toggleList();
+    await sleep(700);
     assert(!listShown(), "the list has left");
-    pass("the list's own button puts it away");
+    pass("the thread's toggle puts the list away");
 
-    // The pointer on the edge it went into brings it out, with a pin.
+    // The pointer on the edge it went into brings it out, and it goes again
+    // when the pointer goes away.
     const edge = document.querySelector("[data-mail-list-edge]");
     assert(edge, "its edge waits for the pointer");
     edge.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
     await sleep(100);
     assert(listShown(), "the pointer on the edge brings it out");
-    clickEl(byTitle(/keep the mail list shown/i));
-    await sleep(700);
-    assert(listShown() && byTitle(/hide the mail list/i), "the pin keeps it");
-    assert(!document.querySelector("[data-mail-list-edge]"), "and the edge stands down");
-    pass("the edge brings it out, and the pin keeps it shown");
-
-    // The button stands in the title bar, before New email. The pointer
-    // on it brings the list out, as the edge does, and a click keeps it.
-    const toggle = byTitle(/hide the mail list/i);
-    assert(toggle.closest(".mail-titlebar"), "the list's button stands in the title bar");
-    const newEmail = byTitle(/^new email/i);
-    assert(
-      toggle.compareDocumentPosition(newEmail) & Node.DOCUMENT_POSITION_FOLLOWING,
-      "before New email"
-    );
-    clickEl(toggle);
-    await sleep(700);
-    assert(!listShown(), "it puts the list away");
-    const show = byTitle(/show mail list/i);
-    assert(show, "and then offers to show it");
-    show.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
-    await sleep(100);
-    assert(listShown(), "the pointer on the button brings the list out");
     document.body.dispatchEvent(
       new MouseEvent("pointermove", { bubbles: true, clientX: 900, clientY: 600 })
     );
     await sleep(100);
     assert(!listShown(), "and it goes again when the pointer goes away");
-    byTitle(/show mail list/i).dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
-    await sleep(100);
-    assert(listShown(), "out again from the button");
-    clickEl(byTitle(/keep the mail list shown/i));
+    toggleList();
     await sleep(700);
-    assert(listShown() && byTitle(/hide the mail list/i), "a click keeps it");
-    pass("the title bar's button brings the list out on hover, and a click keeps it");
+    assert(listShown(), "the toggle brings it back");
+    assert(!document.querySelector("[data-mail-list-edge]"), "and the edge stands down");
+    pass("the edge brings the list out for a moment, and the toggle brings it back");
 
     /*
-      A search brings a hidden list out, since its answers are in the list.
-      Its button is then the pin: the list is hidden, out only for now.
-      Hidden during a search, it still comes out from the edge.
+      A search brings a hidden list out, since its answers are in the list,
+      and it goes again when the search is cleared. Hidden during a search,
+      it still comes out from the edge.
     */
     const searchBox = document.querySelector('input[type="search"]');
     assert(searchBox, "the title bar has the search box");
@@ -272,20 +253,15 @@ async function main() {
       setter.call(searchBox, value);
       searchBox.dispatchEvent(new window.Event("input", { bubbles: true }));
     };
-    clickEl(byTitle(/hide the mail list/i));
+    toggleList();
     await sleep(700);
     assert(!listShown(), "the list is put away again");
     search("choir");
     await sleep(900);
     assert(listShown(), "a search brings it out");
-    assert(byTitle(/keep the mail list shown/i), "with the pin");
-    assert(!byTitle(/hide the mail list/i), "and no hide button");
-    pass("a search brings a hidden list out, with the pin");
+    pass("a search brings a hidden list out");
 
-    clickEl(byTitle(/keep the mail list shown/i));
-    await sleep(700);
-    assert(listShown() && byTitle(/hide the mail list/i), "the pin keeps it");
-    clickEl(byTitle(/hide the mail list/i));
+    toggleList();
     await sleep(700);
     assert(!listShown(), "hidden during the search, it goes");
     const searchEdge = document.querySelector("[data-mail-list-edge]");
@@ -293,13 +269,12 @@ async function main() {
     searchEdge.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
     await sleep(100);
     assert(listShown(), "the edge brings it out during the search");
-    clickEl(byTitle(/keep the mail list shown/i));
-    await sleep(700);
-    assert(listShown() && byTitle(/hide the mail list/i), "and the pin keeps it");
     search("");
     await sleep(700);
-    assert(listShown(), "kept, it stays when the search is cleared");
-    pass("hidden during a search, the list comes out from the edge and can be pinned");
+    toggleList();
+    await sleep(700);
+    assert(listShown(), "the toggle brings it back once the search is cleared");
+    pass("hidden during a search, the list comes out from the edge");
 
     // The list's own expand has no button any more; its shortcut stays.
     const expanded = () => document.querySelector("[data-list-expanded]")?.getAttribute("data-list-expanded");

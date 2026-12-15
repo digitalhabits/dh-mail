@@ -10,14 +10,13 @@
 
 import * as React from "react";
 import { isInteractiveDoubleClickTarget, MAX_CONTROLS_WIDTH, MAX_LIST_ARIA, MIN_CONTROLS_WIDTH, MIN_LIST_HEIGHT, NARROW_LIST_WIDTH } from "@/components/mail/use-mail-layout";
-import { ArrowLeft, PanelLeft, PanelRight, Pause, Pin } from "lucide-react";
-import { beginNativeWindowDragOnMove } from "@/lib/native-shell";
+import { ArrowLeft, Pause } from "lucide-react";
 import { useMailT } from "@/lib/mail/i18n";
 import { usePageAccounts, usePageLayout, usePageList, usePageSync } from "@/components/mail/mail-page-slices";
 import { cn } from "@/lib/utils";
 import { SyncIcon } from "@/components/mail/MailListControls";
 import { listBoxStyle, listInnerStyle } from "@/components/mail/list-box-style";
-import { pinListInPlace, type ListPeek } from "@/components/mail/use-list-peek";
+import { type ListPeek } from "@/components/mail/use-list-peek";
 import { UndoSlotFoot } from "@/components/mail/undo-slot-row";
 
 /** The reading pane's frame: it holds the pane through the expand sweep. */
@@ -393,74 +392,6 @@ export function ListPaneFrame({
         />
       ) : null}
     </>
-  );
-}
-
-/**
- * The list's own way to be put away, and back, as a sidebar can be. In the
- * title bar, before New email, as the sidebar button of a desktop app
- * stands beside the window's own buttons.
- *
- * - Shown: it puts the list away.
- * - Put away: the pointer on it brings the list out, as the edge does
- *   (use-list-peek), and a click keeps it out.
- * - Out from the edge or for a search: it is the pin.
- */
-export function ListHideButton({ peek }: { peek: ListPeek }) {
-  const { chromeIconBtn, hideList, listExpanded, listFirst, listOutForSearch, listSliding, listVertical, phone, setListCollapsed } = usePageLayout();
-  const t = useMailT();
-  if (phone || listExpanded || listVertical) return null;
-  // The pin, the show and the hide are one button, so the pointer on it
-  // stays on it when it changes from one to the next.
-  const className = cn(chromeIconBtn, "mail-titlebar-list-toggle shrink-0");
-  if ((peek.on || listOutForSearch) && !listSliding) {
-    return (
-      <button
-        type="button"
-        title={t("keepMailListShown")}
-        aria-label={t("keepMailListShown")}
-        // Part of what came out: the pointer on it keeps the list out.
-        data-mail-peek={peek.on ? "" : undefined}
-        className={className}
-        onPointerDown={beginNativeWindowDragOnMove}
-        onClick={() => {
-          // Out for a search, it is already in its place: no slide to skip.
-          if (peek.on) pinListInPlace();
-          setListCollapsed(false);
-          peek.unpeek();
-        }}
-      >
-        <Pin className="h-4 w-4" />
-      </button>
-    );
-  }
-  if (hideList) {
-    return (
-      <button
-        type="button"
-        title={t("showMailList")}
-        aria-label={t("showMailList")}
-        className={className}
-        // Not while the list is still going: it would come out at once.
-        onPointerEnter={listSliding ? undefined : peek.peek}
-        onPointerDown={beginNativeWindowDragOnMove}
-        onClick={() => setListCollapsed(false)}
-      >
-        {listFirst ? <PanelLeft className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      title={t("hideMailList")}
-      aria-label={t("hideMailList")}
-      className={className}
-      onPointerDown={beginNativeWindowDragOnMove}
-      onClick={() => setListCollapsed(true)}
-    >
-      {listFirst ? <PanelLeft className="h-4 w-4" /> : <PanelRight className="h-4 w-4" />}
-    </button>
   );
 }
 

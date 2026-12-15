@@ -42,6 +42,7 @@ export function ThreadToolbarOverflow({
   snoozedUntil,
   folders,
   account,
+  threadId,
   onMoveToFolder,
   onMoveToJunk,
   onMoveToInbox,
@@ -73,6 +74,8 @@ export function ThreadToolbarOverflow({
   folders: MailFolder[];
   /** The conversation's mailbox: only its folders are offered. */
   account?: string;
+  /** The conversation, for the "Rules for …" line at the foot of the move menu. */
+  threadId?: string;
   onMoveToFolder?: (folderName: string, create: boolean) => Promise<void>;
   /** Junk is a move, so it is pinned above the folders — not its own row. */
   onMoveToJunk?: () => void;
@@ -235,6 +238,7 @@ export function ThreadToolbarOverflow({
                 : undefined,
             }}
             here={here}
+            rulesFor={account && threadId ? { account, threadId } : undefined}
             title={t("moveToFolder")}
             trigger={
               <button type="button" className={row}>

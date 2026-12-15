@@ -1,5 +1,9 @@
 ## What is new
 
+**Rules from the reader, and a simpler title bar in 0.14.8**
+- You can now make a rule for a sender from the open conversation. Open "Move to folder" and use "Rules for" at the bottom of the menu. Before, rules were only in the menu that opens when you right-click a conversation.
+- The button that hid the mail list is gone from the title bar. To read a conversation across the whole window, use the full-window button in the conversation. Option+Command+T still hides and shows the list.
+
 **One conversation while paused, and fixes in 0.14.7**
 - You can let the replies in one conversation come through while new mail is paused. Use "Let replies come through while paused" in a conversation's menu, or tick it before you send a reply or a new email. It ends by itself after 7 days. When the mailbox is paused, Mail asks you to type some words first. You set how many in the mailbox's hours menu.
 - A new email now has its signature options in the "…" menu beside the bin, as a reply has. The line under the new email is gone.

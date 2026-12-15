@@ -517,12 +517,10 @@ async function toastUndoTakesBackItsOwn() {
 async function archiveWithTheListAway() {
   await mount();
   await open(CHOIR);
-  const hide = [...document.querySelectorAll("button")].find((b) =>
-    ((b.getAttribute("aria-label") || b.getAttribute("title") || "")).startsWith("Hide the mail list")
-  );
-  assert(hide, "the list has a button that puts it away");
-  clickEl(hide);
-  await sleep(400);
+  // The thread's own toggle (Option+Command+T) puts the list away.
+  press("†", { metaKey: true, altKey: true, code: "KeyT" });
+  await sleep(700);
+  assert(!document.querySelector("[data-list-expanded]"), "the list is put away");
   clickEl(paneAction("Archive"));
   await sleep(600);
   assert.equal(listSlots().length, 0, "nothing stands at the foot of a list that is put away");

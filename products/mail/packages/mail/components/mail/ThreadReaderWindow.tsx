@@ -22,6 +22,7 @@ import { toast } from "@/lib/mail/toast";
 
 import { TeamLayerHost } from "@/components/mail/team-layer";
 import { UnpauseChallengeHost } from "@/components/mail/UnpauseChallenge";
+import { SenderRuleDialogHost } from "@/components/mail/SenderRuleDialog";
 import { useMailFolders } from "@/components/mail/MailFolders";
 import { ThreadPane } from "@/components/mail/ThreadPane";
 import { useOwnWindowTop } from "@/components/mail/reader-window-strip";
@@ -339,6 +340,8 @@ export function ThreadReaderWindow({
         />
       )}
       <UnpauseChallengeHost />
+      {/* The rule dialog that the move menu's "Rules for …" opens. */}
+      <SenderRuleDialogHost />
     </div>
   );
 }

@@ -1278,8 +1278,6 @@ export const da: Record<keyof typeof en, string> = {
   view: "Vis",
   stillPreparingAttachments: "Forbereder stadig de vedhæftede filer…",
   showMailList: "Vis postlisten",
-  hideMailList: "Skjul postlisten (før markøren til kanten for at vise den)",
-  keepMailListShown: "Bliv ved med at vise postlisten",
   showThread: "Vis samtalen",
   focusMode: "Fokustilstand",
   earlier: "Tidligere",

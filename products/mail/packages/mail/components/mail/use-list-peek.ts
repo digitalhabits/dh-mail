@@ -169,19 +169,3 @@ export function useListPeek(hidden: boolean): ListPeek {
 
   return { on: on && hidden, peek, unpeek };
 }
-
-/*
-  Pinned from the edge: the list is already out, over the reader, so it
-  takes its place in the row without a slide. A slide brings it in from
-  nothing, though it was on screen a moment before: put away, then out again.
-  Set by the pin; the list's sweep reads it once (use-mail-pane-geometry).
-*/
-let pinnedInPlace = false;
-export function pinListInPlace(): void {
-  pinnedInPlace = true;
-}
-export function takePinnedInPlace(): boolean {
-  const was = pinnedInPlace;
-  pinnedInPlace = false;
-  return was;
-}

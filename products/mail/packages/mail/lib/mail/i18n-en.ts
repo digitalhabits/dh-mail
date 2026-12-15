@@ -1290,8 +1290,6 @@ export const en = {
   view: "View",
   stillPreparingAttachments: "Still preparing attachments…",
   showMailList: "Show mail list",
-  hideMailList: "Hide the mail list (bring the pointer to the edge to show it)",
-  keepMailListShown: "Keep the mail list shown",
   showThread: "Show thread",
   focusMode: "Focus mode",
   earlier: "Earlier",

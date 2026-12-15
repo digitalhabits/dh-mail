@@ -1274,10 +1274,9 @@ function ThreadActionStrip({
               : () => onTrash({ account, threadId }),
           }}
           here={here}
+          rulesFor={account && threadId ? { account, threadId } : undefined}
           openSignal={moveMenuSignal}
-          title={`${t("moveToFolder")} (${formatShortcut(
-            shortcuts.moveToFolder
-          )})`}
+          title={`${t("moveToFolder")} (${formatShortcut(shortcuts.moveToFolder)})`}
         />
       )}
       {/* Already in the bin: the useful action is getting it out again.
@@ -1438,6 +1437,7 @@ function ThreadStripEnd({
           snoozedUntil={snoozedUntil}
           folders={folders}
           account={account}
+          threadId={threadId}
           onMoveToFolder={hidden.has("move") ? onMoveToFolder : undefined}
           onMoveToJunk={onJunk}
           onMoveToInbox={onMoveToInbox}

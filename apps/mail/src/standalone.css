@@ -101,13 +101,10 @@ html[data-dh-os="windows"] .mail-titlebar-search {
   order: -1;
 }
 
-/* The button that hides the list stands at the window's left edge, there
-   whatever the folders are doing: no traffic lights here to keep out from
-   under. The row starts over the list column, as on a Mac, and keeps clear
-   of the button (12px, its 28px, and 8px). */
+/* No traffic lights here to keep out from under: the row starts over the
+   list column, as on a Mac, and at least 12px from the window's edge. */
 html[data-dh-os="windows"] .mail-shell {
-  --mail-titlebar-toggle-left: 12px;
-  --mail-titlebar-left: max(var(--mail-list-controls-left, 12px), 48px);
+  --mail-titlebar-left: max(var(--mail-list-controls-left, 12px), 12px);
 }
 
 /* The row follows the list at the speed of the rail, rather than jumping

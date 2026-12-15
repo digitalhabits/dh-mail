@@ -63,10 +63,6 @@ const text = () => document.body.textContent || "";
 const buttons = () => [...document.querySelectorAll("button")];
 const byLabel = (label) => buttons().find((b) => b.getAttribute("aria-label") === label);
 const byText = (words) => buttons().find((b) => (b.textContent || "").trim() === words);
-// The button's words, as the app has them (hideMailList and the others).
-const HIDE = "Hide the mail list (bring the pointer to the edge to show it)";
-const SHOW = "Show mail list";
-const KEEP = "Keep the mail list shown";
 const RUNA_ROW = "The ferry times for the spring";
 const ODD_ROW = "Paint for the boat shed";
 const listed = (subject) =>
@@ -162,24 +158,11 @@ async function foldersButton() {
   pass("a conversation dragged over Folders opens the rail, and nothing else does");
 }
 
-async function listButton() {
-  assert(byLabel(HIDE), "the list's button says it hides the list");
-  clickEl(byLabel(HIDE));
-  await waitFor(() => byLabel(SHOW));
-  clickEl(byLabel(SHOW));
-  await waitFor(() => byLabel(HIDE));
-  pass("the list's button hides the list and shows it again");
-
-  clickEl(byLabel(HIDE));
-  await waitFor(() => byLabel(SHOW));
-  // The pointer on the button brings the list out over the reader.
-  await sleep(600);
-  byLabel(SHOW).dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
-  byLabel(SHOW).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-  await waitFor(() => byLabel(KEEP));
-  clickEl(byLabel(KEEP));
-  await waitFor(() => byLabel(HIDE));
-  pass("out on the pointer, the list's button pins the list in place");
+async function noListButton() {
+  // Taken out 2026-12-13: the thread's own toggle puts the list away.
+  assert(!document.querySelector(".mail-titlebar-list-toggle"), "no list button in the title bar");
+  assert(!buttons().some((b) => /mail list/i.test(b.getAttribute("aria-label") || "")), "and none that hides or shows the list");
+  pass("the title bar has no button that hides the list");
 }
 
 async function resizeHandle() {
@@ -221,7 +204,7 @@ async function main() {
     await mailboxTabsSelect();
     await mailboxTabDrag();
     await foldersButton();
-    await listButton();
+    await noListButton();
     await resizeHandle();
     await syncButton();
     await displayMenu();

@@ -39,6 +39,7 @@ import {
   folderNamesOn,
   useDismissFolderPopover,
 } from "@/components/mail/MailFolders";
+import { SenderRulesRow } from "@/components/mail/sender-rule-menu";
 
 /** Type-ahead move-to picker next to archive/delete. */
 /** Where a conversation is now, so the menu can say so. */
@@ -84,6 +85,7 @@ export function MoveToFolderMenu({
   onClosed,
   trigger,
   title = "Move to folder",
+  rulesFor,
 }: {
   folders: MailFolder[];
   /**
@@ -123,6 +125,12 @@ export function MoveToFolderMenu({
    * only its author will ever press.
    */
   title?: string;
+  /**
+   * The conversation whose sender the "Rules for …" line at the foot is
+   * for. The reader passes it: it has no row menu, where that line is. The
+   * row menu, which has the line already, leaves it out.
+   */
+  rulesFor?: { account: string; threadId: string };
 }) {
   const t = useMailT();
   const [open, setOpen] = React.useState(false);
@@ -279,7 +287,8 @@ export function MoveToFolderMenu({
            a row low in the window, a long list ran off the top of the
            window, with the box and Inbox out of sight (2026-11-12). */
         collisionPadding={8}
-        className="flex max-h-[var(--radix-popover-content-available-height)] w-72 flex-col p-0"
+        /* `relative`: the rules panel stands beside this box (sender-rule-menu). */
+        className="relative flex max-h-[var(--radix-popover-content-available-height)] w-72 flex-col p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onPointerDownOutside={dismissMenu}
         onFocusOutside={dismissMenu}
@@ -440,6 +449,14 @@ export function MoveToFolderMenu({
             onClick={startNaming}
             onHover={() => setHighlight(NO_HIGHLIGHT)}
             disabled={busy}
+          />
+        )}
+        {naming || !rulesFor ? null : (
+          <SenderRulesRow
+            account={rulesFor.account}
+            threadId={rulesFor.threadId}
+            onDismiss={dismissMenu}
+            foot
           />
         )}
       </MailPopoverContent>

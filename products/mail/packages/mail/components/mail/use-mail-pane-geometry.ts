@@ -19,7 +19,6 @@ import {
 } from "@/lib/mail/pane-slide";
 import { usePaneSweep } from "@/lib/mail/use-pane-sweep";
 import { useUiScale, windowChromeScale } from "@/lib/mail/use-ui-scale";
-import { takePinnedInPlace } from "@/components/mail/use-list-peek";
 import {
   MIN_LIST_WIDTH,
   MIN_READER_WIDTH,
@@ -158,11 +157,7 @@ export function useMailPaneGeometry(input: {
     at: listOpen,
     sliding: listSliding,
     mounted: listMounted,
-  } = usePaneSweep(!hideList, {
-    flag: true,
-    // Pinned from the edge: it is out already. See pinListInPlace.
-    snapWhen: (next) => next && takePinnedInPlace(),
-  });
+  } = usePaneSweep(!hideList, { flag: true });
   /*
     Expanding the list moves at the same tempo as putting it away — the
     same gesture at two speeds would read as two different gestures. For
@@ -457,9 +452,7 @@ export function useMailPaneGeometry(input: {
    * Where the title bar's row begins: over the list column, so that New
    * email stands over the folders' button, the first thing in the tab row,
    * and moves over with it when the folders come out. It stood over the
-   * first mailbox tab, past that button (Ulrik, 2026-12-04). The list's own button is not in the row: it stands
-   * just after the window's buttons whatever the folders are doing
-   * (`titlebarToggleLeft`), and the row keeps clear of it.
+   * first mailbox tab, past that button (Ulrik, 2026-12-04).
    *
    * Never behind the traffic lights: they are the window's, and how far
    * they reach into this page depends on what the shell has to the left
@@ -469,22 +462,19 @@ export function useMailPaneGeometry(input: {
    * A shell can still put the row somewhere else through the variable —
    * see `--mail-titlebar-left` in apps/mail/src/standalone.css.
    */
-  /** The list's button (28px) and the gap after it, which the row keeps clear of. */
-  const LIST_TOGGLE_ROOM = 36;
   // The lights stay put on the screen while the app is drawn smaller or
   // larger (Settings > Text size): at 80% the button ran into them.
   const lightsFloor = Math.max(0, TRAFFIC_LIGHTS_RIGHT / windowChromeScale(uiScale) - paneLeft) + 4;
   // New email's edge on the folders' button's edge: `+ 4` answers the
   // row's own -4px.
-  const titlebarLeft = `var(--mail-titlebar-left, max(${listControlsLeft + 4}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
-  const titlebarToggleLeft = `var(--mail-titlebar-toggle-left, ${lightsFloor}px)`;
+  const titlebarLeft = `var(--mail-titlebar-left, max(${listControlsLeft + 4}px, ${lightsFloor}px))`;
   /**
    * The same, while the list put away is out on hover (use-list-peek): it
    * stands over the reader just after the folders, if they are out, and
    * New email moves over with it as it does for the list kept out.
    */
   const peekListControlsLeft = (railShowing && !railOnRight ? railInset + RAIL_GUTTER : 0) + LIST_COLUMN_PAD;
-  const peekTitlebarLeft = `var(--mail-titlebar-left, max(${peekListControlsLeft + 4}px, ${lightsFloor + LIST_TOGGLE_ROOM}px))`;
+  const peekTitlebarLeft = `var(--mail-titlebar-left, max(${peekListControlsLeft + 4}px, ${lightsFloor}px))`;
   const listBorderClass =
     listPlacement === "left"
       ? "border-r"
@@ -529,7 +519,6 @@ export function useMailPaneGeometry(input: {
     railOnRight,
     listControlsLeft,
     titlebarLeft,
-    titlebarToggleLeft,
     peekListControlsLeft,
     peekTitlebarLeft,
     listBorderClass,

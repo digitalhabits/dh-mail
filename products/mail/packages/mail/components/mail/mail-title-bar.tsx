@@ -26,19 +26,16 @@ import { TriageButton } from "@/components/mail/team-layer";
 /** The row the window is dragged by: search, sync, pause and the view controls. */
 export function MailTitleBar({
   layoutMenu,
-  listToggle,
   listOut = false,
 }: {
   /** The list put away is out on hover: the row moves over with it. */
   listOut?: boolean;
   layoutMenu: React.ReactNode;
-  /** The button that hides and shows the list (ListHideButton). */
-  listToggle: React.ReactNode;
 }) {
   const t = useMailT();
   const pageReader = usePageReader();
   const { activeCustomList, activeFolder, search, searchDeleted, hiddenSearch, searchFocused, searchInputRef, setSearch, setSearchDeleted, setSearchFocused, tab } = usePageList();
-  const { chromeDark, titlebarLeft, titlebarToggleLeft, peekTitlebarLeft } = usePageLayout();
+  const { chromeDark, titlebarLeft, peekTitlebarLeft } = usePageLayout();
   const { startCompose } = usePageCompose();
   // Hidden accounts' hits are in the list: the field says so.
   const chipShown = hiddenSearchChipShown(search, hiddenSearch);
@@ -74,21 +71,11 @@ export function MailTitleBar({
           transitionDuration: "var(--mail-rail-slide)",
         }}
       >
-        {/* The list's button, New email, Sync with its pause menu, then settings,
+        {/* New email, Sync with its pause menu, then settings,
             then search takes the rest — the whole row standing over the
             list column. A shell can put the search first instead
             — see the standalone app's Windows window in
             apps/mail/src/standalone.css. */}
-        {/* The list's button: next to the traffic lights, as a sidebar
-            button is, and there whatever the folders are doing — so it is
-            always where the hand goes for it. Out of the row, which moves
-            over with the list. The -4px answers the row's own. */}
-        <div
-          className="absolute top-1/2 -translate-y-1/2"
-          style={{ left: `calc(${titlebarToggleLeft} - 4px)` }}
-        >
-          {listToggle}
-        </div>
         {/* The whole row: the search takes what the buttons leave (20c). */}
         <div
           ref={controlsRef}

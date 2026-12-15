@@ -13,7 +13,7 @@
  * there shows it to everyone again.
  */
 import * as React from "react";
-import { ChevronsUpDown, Folder, GalleryVerticalEnd, PanelLeft, Users } from "lucide-react";
+import { ChevronsUpDown, Folder, GalleryVerticalEnd, Users } from "lucide-react";
 
 import { useMailViewMode } from "@/components/mail/mail-list-state";
 import { LANGUAGE_NATIVE_LABELS, useMailLang, useMailT, type MailLang, type MailStringKey } from "@/lib/mail/i18n";
@@ -32,8 +32,6 @@ import type { MailQuietWindow } from "@/lib/mail/quiet-hours";
 
 import aroundStartDarkUrl from "../docs/screenshots/around-start.png";
 import aroundStartLightUrl from "../docs/screenshots/around-start-light.png";
-import aroundHideDarkUrl from "../docs/screenshots/around-hide.png";
-import aroundHideLightUrl from "../docs/screenshots/around-hide-light.png";
 import aroundFoldersDarkUrl from "../docs/screenshots/around-folders.png";
 import aroundFoldersLightUrl from "../docs/screenshots/around-folders-light.png";
 import aroundContactsDarkUrl from "../docs/screenshots/around-contacts.png";
@@ -100,9 +98,6 @@ const COPY: Record<MailLang, Record<string, string>> = {
     stacksSwitchLabel: "Stacks",
     aroundTitle: "Find your way around",
     aroundTry: "Click a name to see what its button does.",
-    hideListTitle: "Hide the mail list",
-    hideListBody:
-      "Then you see only the email you read. Bring the pointer to the left edge, and the list comes back.",
     foldersTitle: "Folders",
     foldersBody: "Click to show the folders of all your mailboxes.",
     filterTitle: "Filters",
@@ -162,9 +157,6 @@ const COPY: Record<MailLang, Record<string, string>> = {
     stacksSwitchLabel: "Stakke",
     aroundTitle: "Sådan finder du rundt",
     aroundTry: "Klik på et navn for at se, hvad knappen gør.",
-    hideListTitle: "Skjul postlisten",
-    hideListBody:
-      "Så ser du kun den e-mail, du læser. Før markøren til venstre kant, så kommer listen frem igen.",
     foldersTitle: "Mapper",
     foldersBody: "Klik for at vise mapperne fra alle dine postkasser.",
     filterTitle: "Filtre",
@@ -327,21 +319,19 @@ function ThemeChoice({ t }: { t: Record<string, string> }) {
 type Spot = { x: number; y: number };
 type Arrow = { d: string; head: string };
 
-type AroundState = "start" | "hide" | "folders" | "contacts";
+type AroundState = "start" | "folders" | "contacts";
 
-/** The four pictures of the window's left, in light and dark (mail-readme-screenshots.mjs). */
+/** The three pictures of the window's left, in light and dark (mail-readme-screenshots.mjs). */
 const AROUND_PICTURES: Record<AroundState, { light: string; dark: string }> = {
   start: { light: aroundStartLightUrl, dark: aroundStartDarkUrl },
-  hide: { light: aroundHideLightUrl, dark: aroundHideDarkUrl },
   folders: { light: aroundFoldersLightUrl, dark: aroundFoldersDarkUrl },
   contacts: { light: aroundContactsLightUrl, dark: aroundContactsDarkUrl },
 };
 
 /**
- * Find your way around: the three buttons in a row of columns, and under
+ * Find your way around: the two buttons in a row of columns, and under
  * them a picture of the window. Each column is a button: pressed, the
- * picture shows what the button does (the list hidden, the folders, In
- * Contacts), and pressed again it shows the window as it was. While none
+ * picture shows what the button does (the folders, In Contacts), and pressed again it shows the window as it was. While none
  * is pressed, an arrow goes from each column down to its button.
  * around-states-spots.json, written with the pictures by
  * scripts/mail-readme-screenshots.mjs, says where the buttons are. The
@@ -367,9 +357,8 @@ function AroundStep({ t, dark }: { t: Record<string, string>; dark: boolean }) {
     from: "top" | "side";
   }[] = [
     // In the order the buttons stand in the window, left to right, so no
-    // arrow crosses another: the folders' button, then the list's.
+    // arrow crosses another: the folders' button, then the list's tabs.
     { state: "folders", icon: Folder, title: t.foldersTitle, body: t.foldersBody, spot: spots.folders, from: "top" },
-    { state: "hide", icon: PanelLeft, title: t.hideListTitle, body: t.hideListBody, spot: spots.hideList, from: "top" },
     // The list's tabs: the arrow ends just over the right end of In
     // Contacts, in the gap above the tabs, so it crosses no words.
     {

@@ -36,6 +36,7 @@ export function ThreadFullWindowMore({ m }: { m: ThreadPaneModel }) {
       snoozedUntil={m.snoozedUntil}
       folders={m.folders}
       account={account}
+      threadId={threadId}
       onMoveToFolder={ifFolded("move", m.onMoveToFolder)}
       onMoveToJunk={m.onJunk}
       onMoveToInbox={m.onMoveToInbox}

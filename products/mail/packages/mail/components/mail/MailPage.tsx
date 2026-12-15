@@ -16,7 +16,7 @@ import { useMailPage, type MailPageProps } from "@/components/mail/use-mail-page
 import { MailPageSlices } from "@/components/mail/mail-page-slices";
 import { useMailT } from "@/lib/mail/i18n";
 import { MissedScheduledDialog } from "@/components/mail/MissedScheduledDialog";
-import { ReadingPaneFrame, ListResizeHandle, ListPaneFrame, ListHideButton } from "@/components/mail/mail-pane-frames";
+import { ReadingPaneFrame, ListResizeHandle, ListPaneFrame } from "@/components/mail/mail-pane-frames";
 import { MailTitleBar } from "@/components/mail/mail-title-bar";
 import { FloatingCards } from "@/components/mail/mail-floating-cards";
 import { ReadingPaneContent } from "@/components/mail/mail-reading-pane";
@@ -373,7 +373,7 @@ export function MailPage(props: MailPageProps) {
         } as React.CSSProperties
       }
     >
-      <MailTitleBar layoutMenu={layoutMenu} listOut={listOut} listToggle={<ListHideButton peek={listPeek} />} />
+      <MailTitleBar layoutMenu={layoutMenu} listOut={listOut} />
       {/* Scheduled mail that missed its hour: asked about once. */}
       <MissedScheduledDialog />
 

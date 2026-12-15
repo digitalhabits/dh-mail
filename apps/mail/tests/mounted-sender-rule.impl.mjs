@@ -8,6 +8,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 
 import { MenuShell } from "@/components/mail/MenuShell";
+import { MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
 import { SenderRuleDialogHost } from "@/components/mail/SenderRuleDialog";
 import { SenderRulesRow } from "@/components/mail/sender-rule-menu";
 import { setMailApiTransport } from "@/lib/mail/api";
@@ -94,6 +95,65 @@ async function openMenu() {
   await sleep(80);
 }
 
+/**
+ * The reader's Move to folder menu, opened, as its toolbar button opens
+ * it. `rules`: with the "Rules for …" line at its foot, as the reader asks.
+ */
+let moveClosed = 0;
+async function openMoveMenu({ rules }) {
+  root?.unmount();
+  document.body.innerHTML = '<div id="root"></div>';
+  moveClosed = 0;
+  root = createRoot(document.getElementById("root"));
+  root.render(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(MoveToFolderMenu, {
+        folders: [{ account: ACCOUNT, name: "Garden", count: 5 }],
+        account: ACCOUNT,
+        onMoved: async () => {},
+        openSignal: 1,
+        onClosed: () => {
+          moveClosed += 1;
+        },
+        rulesFor: rules ? { account: ACCOUNT, threadId: "t1" } : undefined,
+      }),
+      React.createElement(SenderRuleDialogHost)
+    )
+  );
+  await sleep(120);
+}
+
+async function moveMenuRules() {
+  senderState = { sender: SENDER, domain: "college.example", rule: null, here: { sender: 1, domain: 3 } };
+  await openMoveMenu({ rules: false });
+  await waitFor(() => document.querySelector("[data-mail-move-menu]"));
+  await sleep(150);
+  assert(!item("Rules for"), "without a conversation for it, the move menu has no rules line");
+  pass("the row menu's move menu has no second rules line");
+
+  const before = saved.length;
+  await openMoveMenu({ rules: true });
+  const menu = await waitFor(() => document.querySelector("[data-mail-move-menu]"));
+  const line = await waitFor(() => item("Rules for Help Desk"));
+  assert(menu.contains(line), "the line is in the move menu");
+  const garden = byText("button", "Garden");
+  assert(
+    garden && garden.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    "at its foot, after the folders"
+  );
+  clickEl(line);
+  const junk = await waitFor(() => item("Always move to Junk"));
+  assert(menu.contains(junk), "the panel is part of the menu, so a click in it is no click outside");
+  clickEl(junk);
+  await waitFor(() => saved.length === before + 1);
+  assert.equal(saved.at(-1).action, "junk");
+  assert.equal(saved.at(-1).value, SENDER.email);
+  await waitFor(() => moveClosed > 0);
+  pass("the reader's move menu has the rules line at its foot, and a choice keeps the rule and closes the menu");
+}
+
 async function main() {
   // No sender: no line.
   senderState = { sender: null, domain: "", rule: null, here: { sender: 0, domain: 0 } };
@@ -178,6 +238,8 @@ async function main() {
   await waitFor(() => removed.length === 1);
   assert.equal(removed[0], "r1");
   pass("a sender's rule is shown, and can be removed");
+
+  await moveMenuRules();
 }
 
 main().then(
