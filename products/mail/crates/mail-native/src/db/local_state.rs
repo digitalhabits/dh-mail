@@ -180,8 +180,9 @@ impl MailDb {
     )?;
     let rows = stmt.query_map(params![now], |r| r.get::<_, String>(0))?;
     let mut n = 0i64;
+    let wanted: Vec<String> = accounts.iter().map(|a| a.to_lowercase()).collect();
     for row in rows {
-      if accounts.contains(&row?) {
+      if wanted.contains(&row?.to_lowercase()) {
         n += 1;
       }
     }
@@ -216,7 +217,7 @@ impl MailDb {
     let thread_id = str_arg(args, "threadId")?;
     let conn = self.conn_mut();
     conn.execute(
-      "DELETE FROM snoozes WHERE account_email = ?1 AND thread_id = ?2",
+      "DELETE FROM snoozes WHERE LOWER(account_email) = LOWER(?1) AND thread_id = ?2",
       params![account, thread_id],
     )?;
     Ok(Value::Null)

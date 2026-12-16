@@ -13,7 +13,9 @@
 import * as React from "react";
 
 import { patchCachedThreads } from "@/components/mail/mail-list-state";
+import { MAIL_THREADS_GONE_EVENT } from "@/components/mail/use-thread-removal";
 import { mailApiJson } from "@/lib/mail/api";
+import { summaryIsHidden, type HiddenRows } from "@/lib/mail/hidden-rows";
 import { mailPauseVerdictForAccount, type MailPauseState } from "@/lib/mail/quiet-hours";
 import {
   nextWakeWhilePaused,
@@ -85,6 +87,8 @@ export function usePausedSnoozeWakes({
   setThreads,
   viewerId,
   listCacheKey,
+  hiddenRowsRef,
+  listViewIdRef,
 }: {
   /** The inbox is the list on screen: not a folder, not a search. */
   inboxShown: boolean;
@@ -93,8 +97,34 @@ export function usePausedSnoozeWakes({
   setThreads: React.Dispatch<React.SetStateAction<MailThreadSummary[]>>;
   viewerId: string;
   listCacheKey: string;
+  hiddenRowsRef?: React.RefObject<HiddenRows>;
+  listViewIdRef?: React.RefObject<string>;
 }) {
   const emailsKey = listEmails.join("|");
+  /**
+   * Thread keys removed by the reader, mapped to when they left.
+   *
+   * A snooze that had already woken before the thread was deleted or archived
+   * must never be put back into a paused inbox by a later reread. A new
+   * snooze set after that moment wakes at a later time (`wakeAt > dismissedAt`)
+   * and still comes back on time.
+   */
+  const dismissedRef = React.useRef<Map<string, number>>(new Map());
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onGone = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (!Array.isArray(detail)) return;
+      const now = Date.now();
+      for (const key of detail) {
+        if (typeof key === "string" && key) dismissedRef.current.set(key, now);
+      }
+    };
+    window.addEventListener(MAIL_THREADS_GONE_EVENT, onGone);
+    return () => window.removeEventListener(MAIL_THREADS_GONE_EVENT, onGone);
+  }, []);
+
   React.useEffect(() => {
     if (!inboxShown) return;
     const paused = () =>
@@ -105,8 +135,22 @@ export function usePausedSnoozeWakes({
     let timer = 0;
     let snoozed: MailThreadSummary[] = [];
 
+    const rowAllowed = (row: MailThreadSummary, now: number): boolean => {
+      if (hiddenRowsRef?.current && listViewIdRef?.current) {
+        if (summaryIsHidden(hiddenRowsRef.current, row, listViewIdRef.current, now)) return false;
+      }
+      const dismissedAt = dismissedRef.current.get(threadKey(row));
+      if (dismissedAt != null && row.snoozedUntil) {
+        const wakeAt = Date.parse(row.snoozedUntil);
+        if (Number.isFinite(wakeAt) && wakeAt <= dismissedAt) return false;
+      }
+      return true;
+    };
+
     const wake = () => {
-      const woken = wokenWhilePaused(snoozed, paused(), Date.now());
+      const now = Date.now();
+      const eligible = snoozed.filter((row) => rowAllowed(row, now));
+      const woken = wokenWhilePaused(eligible, paused(), now);
       if (!woken.length) return;
       const keys = new Set(woken.map(threadKey));
       snoozed = snoozed.filter((row) => !keys.has(threadKey(row)));

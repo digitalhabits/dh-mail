@@ -9,7 +9,6 @@ import { createRoot } from "react-dom/client";
 
 import { setMailApiTransport } from "@/lib/mail/api";
 import { MailBubble } from "@/components/mail/MailBubble";
-import { ReaderLinesSetting } from "@/components/mail/reader-lines-setting";
 
 import { waitFor } from "./mounted-dom.mjs";
 
@@ -60,6 +59,7 @@ const FORWARD = {
 
 let root;
 const reader = () => document.querySelector("[data-mail-reader]");
+const backButton = (scope) => scope?.querySelector("[data-reader-back]");
 const readerButton = () => document.querySelector("[data-reader-button]");
 const buttonByText = (scope, label) =>
   [...scope.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === label);
@@ -75,18 +75,10 @@ async function draw(props) {
         defaultAllowImages: false,
         onPreviewAttachment: () => {},
         ...props,
-      }),
-      React.createElement(ReaderLinesSetting)
+      })
     )
   );
   await sleep(150);
-}
-
-function setCutoff(value) {
-  const input = document.querySelector("[data-reader-lines]");
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  setter.call(input, String(value));
-  input.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 
 function pressEscape() {
@@ -99,22 +91,11 @@ async function main() {
     root = createRoot(document.getElementById("r"));
 
     await draw({ message: SHORT });
-    assert(!readerButton(), "a short message has no Reader button");
+    assert(await waitFor(readerButton), "a short message also has the Reader button");
+    assert.equal(readerButton().getAttribute("aria-label"), "Open in the Reader");
     await draw({ message: LONG });
     assert(await waitFor(readerButton), "a long message has the Reader button");
-    // In the bubble's hover controls, under Reply: an icon with a name.
-    assert.equal(readerButton().getAttribute("aria-label"), "Open in the Reader");
-    pass("the Reader button shows on a long message and not on a short one");
-
-    setCutoff(40);
-    assert(await waitFor(() => !readerButton()), "over 40 lines, a 17-line message has no button");
-    setCutoff(5);
-    assert(await waitFor(readerButton), "over 5 lines, it has the button again");
-    setCutoff(1);
-    await draw({ message: SHORT });
-    assert(!readerButton(), "a one-line message is not over a cutoff of one line");
-    setCutoff(10);
-    pass("the cutoff in Settings > Reading moves the button");
+    pass("the Reader button shows on both short and long messages");
 
     let replies = 0;
     let forwards = 0;
@@ -129,7 +110,9 @@ async function main() {
     const meta = r.querySelector("[data-reader-meta]").textContent;
     assert.match(meta, /10/, `with the date and time: ${meta}`);
     assert.match(r.querySelector("[data-reader-text]").textContent, /dry weather before we can paint/, "the message's words are there");
-    assert.equal(document.activeElement, buttonByText(r, "Back to threadEsc"), "focus moves to Back to thread");
+    assert.equal(document.activeElement, backButton(r), "focus moves to the Back button");
+    assert.equal(backButton(r).getAttribute("aria-label"), "Back to thread (Esc)", "Back button carries the accessible label");
+    assert.ok(r.querySelector("[data-reader-topbar]").className.includes("absolute"), "top controls float over the scrolling message");
     pass("the Reader opens with the sender label, the date and the words, and takes focus");
 
     /* The edges set the column's width, both sides at once. */
@@ -152,7 +135,7 @@ async function main() {
     assert(document.activeElement?.classList.contains("mail-bubble-column"), "focus goes back to the bubble");
     readerButton().click();
     await waitFor(reader);
-    buttonByText(reader(), "Back to threadEsc").click();
+    backButton(reader()).click();
     assert(await waitFor(() => !reader()), "Back to thread closes the Reader");
     pass("Esc and Back to thread return to the thread");
 

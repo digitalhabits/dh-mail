@@ -16,6 +16,7 @@
  */
 
 import { invalidateMailCaches, listUnifiedInbox } from "@/lib/mail/inbox";
+import { handleStandaloneMailApi } from "../src/standalone-api";
 import { forgetSyncStates } from "@/lib/mail/local-store";
 import { fakeMailStore, GMAIL, OUTLOOK, OWNER } from "./fake-mail.mjs";
 import { check, suite } from "./harness.mjs";
@@ -125,4 +126,45 @@ suite(async () => {
   check("the Outlook inbox lists from the copy", inboxLists.length === 1 && lists.every((l) => l.view === "inbox" || l.limit === 1), JSON.stringify(lists));
   check("with its thread", inbox.threads.some((t) => t.subject === "Allotment rota"), inbox.threads.map((t) => t.subject).join(" | "));
   check("and no request to Microsoft", !network.some((u) => u.includes("graph.microsoft.com") || u.includes("login.microsoftonline.com")), network.join(" "));
+
+  // ---- Search cache keys separate includeDeleted and folderScoped -------------
+  const liveRow = { ...stored, threadId: "c-live", subject: "Nora in inbox", labels: ["INBOX"] };
+  const trashRow = { ...stored, threadId: "c-trash", subject: "Nora in trash", labels: ["TRASH"] };
+  const archRow = { ...stored, threadId: "c-arch", subject: "Nora in archive", labels: [] };
+  searches.length = 0;
+  globalThis.window.__TAURI__.core.invoke = async (cmd, args) => {
+    if (cmd === "mail_store_call" && args.op === "sync.list") return [pausedOffline];
+    if (cmd === "mail_store_call" && args.op === "messages.search") {
+      searches.push(args.args);
+      const view = args.args.view;
+      if (view === "trash") return { threads: [trashRow], handled: true };
+      if (view === "archived") return { threads: [archRow], handled: true };
+      if (args.args.includeDeleted) return { threads: [liveRow, archRow, trashRow], handled: true };
+      return { threads: [liveRow, archRow], handled: true };
+    }
+    return inner(cmd, args);
+  };
+  forgetSyncStates();
+  invalidateMailCaches();
+
+  const defaultRes = await (await handleStandaloneMailApi(`/api/mail/threads?account=${encodeURIComponent(GMAIL)}&q=nora`)).json();
+  const withDeletedRes = await (await handleStandaloneMailApi(`/api/mail/threads?account=${encodeURIComponent(GMAIL)}&q=nora&includeDeleted=1`)).json();
+  const archivedRes = await (await handleStandaloneMailApi(`/api/mail/threads?account=${encodeURIComponent(GMAIL)}&q=nora&folder=archived&folderScoped=1`)).json();
+  const trashRes = await (await handleStandaloneMailApi(`/api/mail/threads?account=${encodeURIComponent(GMAIL)}&q=nora&folder=trash&folderScoped=1`)).json();
+
+  check(
+    "toggling includeDeleted bypasses the non-deleted cache and returns deleted mail too",
+    defaultRes.threads.length === 2 && withDeletedRes.threads.length === 3 && withDeletedRes.threads.some((t) => t.threadId === "c-trash"),
+    JSON.stringify({ default: defaultRes.threads.map((t) => t.threadId), withDeleted: withDeletedRes.threads.map((t) => t.threadId) })
+  );
+  check(
+    "folderScoped archived search returns only archived rows",
+    archivedRes.threads.length === 1 && archivedRes.threads[0].threadId === "c-arch",
+    JSON.stringify(archivedRes.threads.map((t) => t.threadId))
+  );
+  check(
+    "folderScoped trash search returns only trash rows even when includeDeleted is off",
+    trashRes.threads.length === 1 && trashRes.threads[0].threadId === "c-trash",
+    JSON.stringify(trashRes.threads.map((t) => t.threadId))
+  );
 });

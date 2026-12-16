@@ -322,6 +322,47 @@ suite(async () => {
     check("a copy with no link in it is left to the browser", !plain.taken && Object.keys(plain.put).length === 0);
   }
 
+  // --- Fluid image probe during narrowest measurement ------------------------------
+
+  {
+    const f = frame(
+      '<p>Two bits of good news.</p>' +
+        '<img id="fluid" src="data:image/png;base64,iVBORw0KGgo=" width="1400">' +
+        '<img id="fixed-max" src="data:image/png;base64,iVBORw0KGgo=" style="max-width:none;width:800px">' +
+        '<img id="fixed-min" src="data:image/png;base64,iVBORw0KGgo=" style="min-width:600px">',
+      "<style>img{max-width:100%;height:auto}</style>"
+    );
+    const seenDuringProbe = [];
+    const origGetRect = f.doc.body.getBoundingClientRect.bind(f.doc.body);
+    f.doc.body.getBoundingClientRect = () => {
+      if (f.doc.body.style.width === "min-content") {
+        seenDuringProbe.push({
+          fluid: f.doc.getElementById("fluid").getAttribute("data-dh-fluid-img"),
+          fixedMax: f.doc.getElementById("fixed-max").getAttribute("data-dh-fluid-img"),
+          fixedMin: f.doc.getElementById("fixed-min").getAttribute("data-dh-fluid-img"),
+          probeCss: [...f.doc.querySelectorAll("style[data-dh-probe]")].map((s) => s.textContent).join("\n"),
+        });
+      }
+      return origGetRect();
+    };
+    f.fromPage({ type: "config", zoom: 1, dark: false, terms: [] });
+    const snap = seenDuringProbe[0];
+    check(
+      "fluid images are marked during the min-content probe while non-shrinkable images stay untouched",
+      Boolean(snap && snap.fluid === "1" && snap.fixedMax === null && snap.fixedMin === null),
+      JSON.stringify(snap)
+    );
+    check(
+      "the narrowest probe CSS collapses marked fluid images",
+      Boolean(snap && snap.probeCss.includes("img[data-dh-fluid-img]{width:0!important;max-width:0!important;min-width:0!important}")),
+      snap?.probeCss
+    );
+    check(
+      "fluid image probe attributes are cleaned up after measurement",
+      f.doc.querySelectorAll("[data-dh-fluid-img]").length === 0
+    );
+  }
+
   // --- The page side ---------------------------------------------------------------
 
   {

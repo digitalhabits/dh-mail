@@ -359,7 +359,13 @@ fn snoozes_order_expire_and_keep_the_tip() {
     json!(0)
   );
 
-  db.call("snoozes.remove", &json!({"accountEmail": "a@b", "threadId": "soon"}))
+  assert_eq!(
+    db.call("snoozes.countActive", &json!({"now": now, "accounts": ["A@B"]})).unwrap(),
+    json!(2),
+    "account matching in countActive ignores case"
+  );
+
+  db.call("snoozes.remove", &json!({"accountEmail": "A@B", "threadId": "soon"}))
     .unwrap();
   let active = db.call("snoozes.listActive", &json!({"now": now})).unwrap();
   assert_eq!(active.as_array().unwrap().len(), 1);

@@ -16,7 +16,7 @@
 import { invalidateConnectedMailAccountsCache } from "@/lib/mail/connected-accounts-cache";
 import { wakeExchangeSnoozes } from "@/lib/mail/exchange-snooze";
 import { listMailFolders } from "@/lib/mail/folders";
-import { snoozeMailThread, unsnoozeMailThread } from "@/lib/mail/inbox";
+import { snoozeMailThread, trashMailThread, unsnoozeMailThread } from "@/lib/mail/inbox";
 import { exchangeSnoozedRow } from "@/lib/mail/inbox-snoozed";
 
 import { fakeActionQueue } from "./fake-action-queue.mjs";
@@ -202,6 +202,28 @@ suite(async () => {
   moveDelay = 0;
   check("an unsnooze at once leaves no snooze behind", !snoozes.some((s) => s.threadId === "conv-7"));
   check("and the thread is in the inbox", labelsOf("conv-7") === "INBOX", labelsOf("conv-7"));
+
+  // ---- Deleting or archiving a woken snooze keeps it out of snoozed reads ------------
+  const pastWake = new Date(Date.now() - 60_000).toISOString();
+  const emptyClassifier = { contacts: new Map(), domains: new Map() };
+  const wokenInbox = await exchangeSnoozedRow(EX, "conv-1", pastWake, emptyClassifier);
+  check("a woken snooze still in the inbox is returned", wokenInbox?.threadId === "conv-1");
+  await trashMailThread(EX, "conv-1");
+  check(
+    "trashing an Exchange thread removes its snooze record",
+    !snoozes.some((s) => s.threadId === "conv-1")
+  );
+  const wokenTrashed = await exchangeSnoozedRow(EX, "conv-1", pastWake, emptyClassifier);
+  check(
+    "a woken snooze moved to Trash is omitted even if a stale snooze row remained",
+    wokenTrashed === null
+  );
+  rows.push(row("i8", "conv-8", [], 8000));
+  const wokenArchived = await exchangeSnoozedRow(EX, "conv-8", pastWake, emptyClassifier);
+  check(
+    "a woken snooze that was archived out of Inbox is omitted",
+    wokenArchived === null
+  );
 
   // ---- A failed move ----------------------------------------------------------------
   rows.push(row("i5", "conv-5", ["INBOX"], 5000));

@@ -14,8 +14,8 @@ import {
   CornerUpLeft,
   Download,
   Forward,
+  Glasses,
   Info,
-  Maximize2,
   MoreHorizontal,
   Printer,
   ReplyAll,
@@ -69,7 +69,7 @@ export function MessageHoverActions({
   onReact?: (emoji: string) => void;
   onReplyTo?: () => void;
   onReplyAll?: () => void;
-  /** Open the thread in the Reader at this message. Only on a long message. */
+  /** Open this message in the Reader. */
   onOpenReader?: () => void;
   onForward?: () => void;
   onEditAsNew?: () => void;
@@ -169,7 +169,7 @@ export function MessageHoverActions({
           className={item}
           onClick={onOpenReader}
         >
-          <Maximize2 className="h-4 w-4" />
+          <Glasses className="h-4 w-4" />
         </button>
       ) : null}
       {hasMenu ? (

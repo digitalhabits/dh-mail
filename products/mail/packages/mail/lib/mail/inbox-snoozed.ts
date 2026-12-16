@@ -10,6 +10,8 @@ import "server-only";
 
 import { highlightRanges, searchHighlightTerms } from "@/lib/mail/search-highlight";
 import { getThreadMetadata, type GmailMessage } from "@/lib/gmail/api";
+import { EXCHANGE_SNOOZE_FOLDER } from "@/lib/mail/exchange-snooze";
+import { localStoreServes } from "@/lib/mail/local-store";
 import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
 import { pauseCutOff, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
 import {
@@ -26,6 +28,29 @@ import { type Classifier, classifyThread, recordLogoFor, recordNameFor, displayN
 import { METADATA_HEADERS, getClassifier, mapWithConcurrency, messageDate, summarizeGmailThread } from "@/lib/mail/inbox-gmail-common";
 
 /**
+ * Whether stored messages still belong in the snooze list (or waking into a
+ * paused inbox). A deleted or junked thread never belongs. A woken snooze
+ * belongs only while the thread is still in the inbox (or Exchange's Snoozed
+ * folder before the worker moves it back), so archiving, deleting, or filing
+ * a woken thread never brings it back while paused.
+ */
+function storedSnoozeStillEligible(
+  rows: readonly MailStoredMessage[],
+  woken: boolean,
+  allowExchangeSnoozeFolder: boolean
+): boolean {
+  const nonDraft = rows.filter((r) => !r.isDraft);
+  if (!nonDraft.length) return false;
+  const hasLabel = (r: MailStoredMessage, label: string) => r.labels?.includes(label) === true;
+  const inInboxOrSnooze = nonDraft.some(
+    (r) => hasLabel(r, "INBOX") || (allowExchangeSnoozeFolder && hasLabel(r, EXCHANGE_SNOOZE_FOLDER))
+  );
+  if (woken) return inInboxOrSnooze;
+  const inTrashOrSpam = nonDraft.some((r) => hasLabel(r, "TRASH") || hasLabel(r, "SPAM"));
+  return !inTrashOrSpam || inInboxOrSnooze;
+}
+
+/**
  * A snoozed Exchange thread's row, from the local copy (section 16.3), as
  * the Outlook branch builds one from Graph. No call to the server.
  */
@@ -35,9 +60,13 @@ export async function exchangeSnoozedRow(
   snoozedUntil: string,
   classifier: Classifier
 ): Promise<MailThreadSummary | null> {
+  const allRows = (await mailStore().messages.thread(accountEmail, threadId)) as MailStoredMessage[];
+  const wakeAt = Date.parse(snoozedUntil);
+  const woken = Number.isFinite(wakeAt) && wakeAt <= Date.now();
+  if (!storedSnoozeStillEligible(allRows, woken, true)) return null;
   // In a paused mailbox, the row as the pause found it: see `heldBackFrom`.
   const cut = pauseCutOff(accountEmail);
-  const rows = ((await mailStore().messages.thread(accountEmail, threadId)) as MailStoredMessage[]).filter((r) =>
+  const rows = allRows.filter((r) =>
     shownUnderCutOff({ sentAt: r.sentAt, own: r.isDraft || r.labels?.includes("SENT") === true }, cut)
   );
   const latest = rows.filter((r) => !r.isDraft).sort((a, b) => b.sentAt - a.sentAt)[0];
@@ -136,12 +165,18 @@ export async function listSnoozedThreads(options: {
       const snoozedUntil = row.snoozedUntil;
       const provider = providerByEmail.get(accountEmail) ?? "gmail";
       try {
+        const wakeAt = Date.parse(snoozedUntil);
+        const woken = Number.isFinite(wakeAt) && wakeAt <= Date.now();
         // From the local copy: never a Gmail or Graph read for Exchange.
         // Nor for a Gmail on an app password, which Google's API does not take.
         if (provider === "exchange" || (provider === "gmail" && (await isAppPasswordGmail(accountEmail)))) {
           return await exchangeSnoozedRow(accountEmail, threadId, snoozedUntil, classifier);
         }
         if (provider === "outlook") {
+          if (await localStoreServes(accountEmail)) {
+            const localRows = (await mailStore().messages.thread(accountEmail, threadId).catch(() => [])) as MailStoredMessage[];
+            if (localRows.length && !storedSnoozeStillEligible(localRows, woken, false)) return null;
+          }
           // One message is enough for a row. The list rule runs on that
           // message's envelope, the same rule the inbox applies to Graph's
           // newest message.
@@ -197,10 +232,14 @@ export async function listSnoozedThreads(options: {
         // The same row the inbox builds, minus the invite probe: a snoozed
         // row is a reminder, and the chip is not worth a payload per thread.
         const token = await accessTokenFor(accountEmail);
-        const thread = heldBackFrom(
-          await getThreadMetadata(token, threadId, METADATA_HEADERS),
-          pauseCutOff(accountEmail)
+        const rawThread = await getThreadMetadata(token, threadId, METADATA_HEADERS);
+        const rawMsgs = rawThread.messages ?? [];
+        const inInbox = rawMsgs.some((m) => m.labelIds?.includes("INBOX"));
+        const inTrashOrSpam = rawMsgs.some(
+          (m) => m.labelIds?.includes("TRASH") || m.labelIds?.includes("SPAM")
         );
+        if (woken ? !inInbox : inTrashOrSpam && !inInbox) return null;
+        const thread = heldBackFrom(rawThread, pauseCutOff(accountEmail));
         if (!thread) return null;
         const built = await summarizeGmailThread({
           token,

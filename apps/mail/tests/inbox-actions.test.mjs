@@ -10,7 +10,13 @@
  * The mailboxes and threads are the invented ones in fake-mail.mjs.
  */
 
-import { archiveMailThread, invalidateMailCaches, trashMailThread } from "@/lib/mail/inbox";
+import {
+  archiveMailThread,
+  deleteMailThreadForever,
+  invalidateMailCaches,
+  markMailThreadJunk,
+  trashMailThread,
+} from "@/lib/mail/inbox";
 import { fakeMailProviders, fakeMailStore, GMAIL, OWNER } from "./fake-mail.mjs";
 import { check, suite } from "./harness.mjs";
 
@@ -38,7 +44,7 @@ function withStoredPage() {
 }
 
 suite(async () => {
-  fakeMailStore();
+  let { calls } = fakeMailStore();
   let { requests } = fakeMailProviders();
   let saved = withStoredPage();
 
@@ -56,7 +62,13 @@ suite(async () => {
       saved[0].entry.historyId === "7",
     JSON.stringify(saved.map((s) => s.entry.rows))
   );
+  check(
+    "and archive clears any snooze record for the thread",
+    calls.some((c) => c.op === "snoozes.remove" && c.args.accountEmail === GMAIL && c.args.threadId === "g1"),
+    JSON.stringify(calls.filter((c) => c.op === "snoozes.remove"))
+  );
 
+  ({ calls } = fakeMailStore());
   ({ requests } = fakeMailProviders());
   saved = withStoredPage();
   await trashMailThread(GMAIL, "g2", OWNER);
@@ -70,8 +82,31 @@ suite(async () => {
     saved.length === 1 && saved[0].entry.rows.map((r) => r.threadId).join(",") === "g1",
     JSON.stringify(saved.map((s) => s.entry.rows))
   );
+  check(
+    "and trash clears any snooze record for the thread",
+    calls.some((c) => c.op === "snoozes.remove" && c.args.accountEmail === GMAIL && c.args.threadId === "g2"),
+    JSON.stringify(calls.filter((c) => c.op === "snoozes.remove"))
+  );
 
-  const { calls } = fakeMailStore();
+  ({ calls } = fakeMailStore());
+  ({ requests } = fakeMailProviders());
+  await markMailThreadJunk(GMAIL, "g1");
+  check(
+    "junk clears any snooze record for the thread",
+    calls.some((c) => c.op === "snoozes.remove" && c.args.accountEmail === GMAIL && c.args.threadId === "g1"),
+    JSON.stringify(calls.filter((c) => c.op === "snoozes.remove"))
+  );
+
+  ({ calls } = fakeMailStore());
+  ({ requests } = fakeMailProviders());
+  await deleteMailThreadForever(GMAIL, "g2", "trash");
+  check(
+    "delete forever clears any snooze record for the thread",
+    calls.some((c) => c.op === "snoozes.remove" && c.args.accountEmail === GMAIL && c.args.threadId === "g2"),
+    JSON.stringify(calls.filter((c) => c.op === "snoozes.remove"))
+  );
+
+  ({ calls } = fakeMailStore());
   invalidateMailCaches();
   await new Promise((r) => setTimeout(r, 0));
   check(

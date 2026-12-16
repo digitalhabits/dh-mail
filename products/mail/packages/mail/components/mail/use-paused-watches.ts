@@ -8,18 +8,28 @@ import { mailSay } from "@/lib/mail/i18n";
 import { sayDone } from "@/lib/mail/undo-slot";
 import {
   accountHasPauseControl,
+  isPersonWatchedWhilePaused,
   isThreadWatchedWhilePaused,
+  listPausedPersonWatches,
   listPausedWatches,
+  subscribePausedPersonWatches,
   subscribePausedWatches,
+  unwatchPersonWhilePaused,
   unwatchThreadWhilePaused,
+  watchPersonWhilePaused,
   watchThreadWhilePaused,
+  type PausedPersonTarget,
+  type PausedPersonWatch,
   type PausedThreadWatch,
 } from "@/lib/mail/pause-watch";
 import { mailPauseVerdictForAccount, watchWordsForPrompt } from "@/lib/mail/quiet-hours";
 
 const EMPTY_WATCHES: PausedThreadWatch[] = [];
+const EMPTY_PERSON_WATCHES: PausedPersonWatch[] = [];
 const getSnapshot = () => listPausedWatches();
 const getServerSnapshot = () => EMPTY_WATCHES;
+const getPeopleSnapshot = () => listPausedPersonWatches();
+const getPeopleServerSnapshot = () => EMPTY_PERSON_WATCHES;
 
 /** React hook returning the current list of active watched threads. */
 export function usePausedWatches(): PausedThreadWatch[] {
@@ -27,6 +37,15 @@ export function usePausedWatches(): PausedThreadWatch[] {
     subscribePausedWatches,
     getSnapshot,
     getServerSnapshot
+  );
+}
+
+/** React hook returning the current list of active watched people and groups. */
+export function usePausedPersonWatches(): PausedPersonWatch[] {
+  return React.useSyncExternalStore(
+    subscribePausedPersonWatches,
+    getPeopleSnapshot,
+    getPeopleServerSnapshot
   );
 }
 
@@ -67,6 +86,61 @@ export async function toggleThreadWatchWithChallenge(
   if (!ok) return false;
   watchThreadWhilePaused({ account, threadId });
   sayDone(mailSay("watchWhilePausedEnabled"));
+  return true;
+}
+
+/**
+ * Ask for the configured friction words before turning on a person or group
+ * pause watch when any involved mailbox is currently paused.
+ */
+export function requestPersonWatchWhilePaused(
+  target: Pick<PausedPersonTarget, "name" | "isGroup" | "accounts">
+): Promise<boolean> {
+  const state = readMailPauseState();
+  const now = new Date();
+  let maxWords = 0;
+  let paused = false;
+  for (const account of target.accounts) {
+    const words = watchWordsForPrompt(state, account, now);
+    if (words > maxWords) maxWords = words;
+    if (mailPauseVerdictForAccount(state, account, now).paused) paused = true;
+  }
+  if (maxWords <= 0) return Promise.resolve(true);
+  const menuItem = mailSay(paused ? "hoursStatusGetEarlyTakes" : "hoursMenuToGetEarly");
+  return requestUnpauseChallenge(maxWords, {
+    title: mailSay(target.isGroup ? "watchGroupChallengeTitle" : "watchPersonChallengeTitle"),
+    lead: target.isGroup
+      ? mailSay("watchGroupChallengeLead")
+      : mailSay("watchPersonChallengeLead", { name: target.name }),
+    confirm: mailSay("watchPeopleChallengeConfirm"),
+    hint: mailSay("watchChallengeHint", { item: menuItem }),
+  });
+}
+
+/**
+ * Toggle allowing a person or group through while paused.
+ * Turning off is always immediate; turning on while paused runs the friction gate first.
+ */
+export async function togglePersonWatchWithChallenge(
+  target: PausedPersonTarget
+): Promise<boolean> {
+  if (isPersonWatchedWhilePaused(target.key)) {
+    unwatchPersonWhilePaused(target.key);
+    sayDone(
+      target.isGroup
+        ? mailSay("watchGroupWhilePausedDisabled")
+        : mailSay("watchPersonWhilePausedDisabled", { name: target.name })
+    );
+    return false;
+  }
+  const ok = await requestPersonWatchWhilePaused(target);
+  if (!ok) return false;
+  watchPersonWhilePaused(target);
+  sayDone(
+    target.isGroup
+      ? mailSay("watchGroupWhilePausedEnabled")
+      : mailSay("watchPersonWhilePausedEnabled", { name: target.name })
+  );
   return true;
 }
 

@@ -58,6 +58,25 @@ impl View {
   fn shows_hidden(&self) -> bool {
     matches!(self, View::Trash | View::Junk)
   }
+
+  fn hidden_mode(&self) -> HiddenMode {
+    match self {
+      View::Trash => HiddenMode::Only(TRASH),
+      View::Junk => HiddenMode::Only(SPAM),
+      _ => HiddenMode::Exclude,
+    }
+  }
+}
+
+/// Which Trash / Spam messages `load_threads` keeps when building thread rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HiddenMode {
+  /// Drop TRASH and SPAM messages (normal browse and default search).
+  Exclude,
+  /// Keep only messages carrying this hidden label (Trash or Junk view).
+  Only(&'static str),
+  /// Keep both ordinary messages and TRASH/SPAM messages ("Include deleted mail in search").
+  IncludeAll,
 }
 
 /// A thread as the list draws it: its newest message and what the others add.
@@ -128,7 +147,7 @@ impl MailDb {
     for account in &accounts {
       let candidates = candidate_threads(&conn, account, &view, before, limit)?;
       let ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
-      let mut loaded = load_threads(&conn, account, &ids, &view, as_of, &except)?;
+      let mut loaded = load_threads(&conn, account, &ids, &view, view.hidden_mode(), as_of, &except)?;
       // The forward arrow of a row. Not under a pause: a forward sent during
       // the pause is mail the pause holds back.
       if as_of.is_none() {
@@ -400,12 +419,18 @@ impl MailDb {
     for (_score, account, thread_id, message_id) in hits {
       best.entry((account, thread_id)).or_insert(message_id);
     }
-    // `in:trash` and `in:spam` show the rows that are hidden everywhere else.
-    let view = match plan.hidden {
-      Some(HiddenPlace::Trash) => View::Trash,
-      Some(HiddenPlace::Spam) => View::Junk,
-      None if include_hidden => View::Trash,
-      None => View::All,
+    // `in:trash` and `in:spam` (or searching inside Trash / Junk) show only
+    // that hidden folder. "Include deleted mail in search" keeps both ordinary
+    // mail and Trash/Spam together instead of filtering to Trash alone.
+    let hidden_mode = match plan.hidden {
+      Some(HiddenPlace::Trash) => HiddenMode::Only(TRASH),
+      Some(HiddenPlace::Spam) => HiddenMode::Only(SPAM),
+      None => match &within {
+        Some(View::Trash) => HiddenMode::Only(TRASH),
+        Some(View::Junk) => HiddenMode::Only(SPAM),
+        _ if include_hidden => HiddenMode::IncludeAll,
+        _ => HiddenMode::Exclude,
+      },
     };
     let mut by_account: HashMap<String, Vec<String>> = HashMap::new();
     for ((account, thread_id), _) in &best {
@@ -414,7 +439,7 @@ impl MailDb {
     let mut out: Vec<ThreadRow> = Vec::new();
     for (account, ids) in by_account {
       for chunk in ids.chunks(400) {
-        let mut rows = load_threads(&conn, &account, chunk, &view, as_of, &except)?;
+        let mut rows = load_threads(&conn, &account, chunk, &View::All, hidden_mode, as_of, &except)?;
         for row in rows.iter_mut() {
           if let Some(message_id) = best.get(&(account.clone(), row.thread_id.clone())) {
             row.focus_message_id = Some(message_id.clone());
@@ -887,6 +912,7 @@ pub(super) fn load_threads(
   account: &str,
   thread_ids: &[String],
   view: &View,
+  hidden_mode: HiddenMode,
   as_of: Option<i64>,
   except: &HashSet<&str>,
 ) -> DbResult<Vec<ThreadRow>> {
@@ -895,20 +921,15 @@ pub(super) fn load_threads(
   for m in messages {
     by_thread.entry(m.row.thread_id.clone()).or_default().push(m);
   }
-  let hidden_ok = view.shows_hidden();
-  let only_label = if hidden_ok { view.member_label() } else { None };
   let mut out = Vec::new();
   for (thread_id, list) in by_thread {
     let visible: Vec<&StoredMessage> = list
       .iter()
       .filter(|m| before_cut_off(m, as_of, except))
-      .filter(|m| {
-        let hidden = m.row.labels.iter().any(|l| l == TRASH || l == SPAM);
-        if let Some(only) = &only_label {
-          m.row.labels.iter().any(|l| l == only)
-        } else {
-          !hidden
-        }
+      .filter(|m| match hidden_mode {
+        HiddenMode::Exclude => !m.row.labels.iter().any(|l| l == TRASH || l == SPAM),
+        HiddenMode::Only(only) => m.row.labels.iter().any(|l| l == only),
+        HiddenMode::IncludeAll => true,
       })
       .collect();
     let Some(latest) = visible.last() else {
@@ -1006,7 +1027,7 @@ fn thread_in_view(t: &ThreadRow, view: &View) -> bool {
     View::Starred => has(STARRED),
     View::Trash => has(TRASH),
     View::Junk => has(SPAM),
-    View::Archived => !has(INBOX) && !has(DRAFT),
+    View::Archived => !has(INBOX) && !has(DRAFT) && !has(TRASH) && !has(SPAM),
     View::All => true,
     View::Label(l) => has(l),
   }

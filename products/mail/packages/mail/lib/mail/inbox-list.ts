@@ -15,7 +15,12 @@ import { outlookListTarget } from "@/lib/mail/outlook-folders";
 
 import { localStoreComplete, localStoreServes, localStoreServesFolder } from "@/lib/mail/local-store";
 import { pauseCutOff } from "@/lib/mail/pause-cut-off";
-import { isThreadWatchedWhilePaused, watchedThreadIdsFor } from "@/lib/mail/pause-watch";
+import {
+  isThreadSummaryWatchedByPerson,
+  isThreadWatchedWhilePaused,
+  listPausedPersonWatches,
+  watchedThreadIdsFor,
+} from "@/lib/mail/pause-watch";
 import { readsUpTo } from "@/lib/mail/live-read";
 import type { MailStoredThread, MailStoredView } from "@/lib/mail/store/types";
 import { decodeSnippet, getThreadMetadata, gmailLabelSearchQuery, listGmailHistory, listRecentMessages, listRecentThreads } from "@/lib/gmail/api";
@@ -101,7 +106,8 @@ function dropHeldBack(summaries: SummaryEntry[], accountEmail: string, folder?: 
     if (
       row.account.toLowerCase() === account &&
       Date.parse(row.lastAt) >= cutOff &&
-      !isThreadWatchedWhilePaused(row.account, row.threadId)
+      !isThreadWatchedWhilePaused(row.account, row.threadId) &&
+      !isThreadSummaryWatchedByPerson(row)
     ) {
       summaries.splice(i, 1);
     }
@@ -115,6 +121,7 @@ async function listFromLocalStore(input: {
   q?: string;
   folderScoped: boolean;
   includeDeleted: boolean;
+  watchBypass?: boolean;
   pageToken?: string;
   classifier: Classifier;
 }): Promise<{ summaries: SummaryEntry[]; nextPageToken?: string } | null> {
@@ -139,8 +146,10 @@ async function listFromLocalStore(input: {
       within = { view };
     }
     // A paused mailbox is searched as it was when the pause began, except
-    // conversations explicitly allowed through the pause.
-    const asOf = pauseCutOff(accountEmail);
+    // conversations explicitly allowed through the pause. When `watchBypass`
+    // is set for an active person/group watch poll, search without `asOf` and
+    // filter strictly to watched threads/people via `dropHeldBack`.
+    const asOf = input.watchBypass ? null : pauseCutOff(accountEmail);
     const exceptThreadIds = asOf != null ? watchedThreadIdsFor(accountEmail) : [];
     const { threads, handled } = await store.search({
       accounts: [accountEmail],
@@ -156,7 +165,9 @@ async function listFromLocalStore(input: {
     // when a query asks something only the provider knows, such as
     // in:anywhere or larger:. That one goes out.
     if (handled === false) return null;
-    return { summaries: threads.map((t) => summaryFromStored(t, classifier)) };
+    const summaries = threads.map((t) => summaryFromStored(t, classifier));
+    if (input.watchBypass) dropHeldBack(summaries, accountEmail, undefined);
+    return { summaries };
   }
   const view: MailStoredView | null = input.label ? "label" : viewForFolder(input.folder);
   if (!view) return null;
@@ -291,6 +302,29 @@ export function decodeMailListCursor(
   }
 }
 
+function inboxListCacheKey(input: {
+  clerkUserId: string;
+  label: string;
+  folder: string;
+  accountEmails: readonly string[];
+  q?: string;
+  folderScoped?: boolean;
+  includeDeleted?: boolean;
+  includeHidden?: boolean;
+  watchBypass: boolean;
+}): string {
+  const flags = [
+    input.folderScoped ? "scoped" : "",
+    input.includeDeleted ? "deleted" : "",
+    input.includeHidden ? "hidden" : "",
+    input.watchBypass ? "watch" : "",
+  ]
+    .filter(Boolean)
+    .join(",");
+  const place = input.label ? `label:${input.label}` : input.folder;
+  return `${input.clerkUserId}|${place}|${input.accountEmails.join(",")}|${input.q ?? ""}${flags ? `|${flags}` : ""}`;
+}
+
 export async function listUnifiedInbox(options: {
   /** Skip the server-side cache (manual refresh). */
   fresh?: boolean;
@@ -328,6 +362,12 @@ export async function listUnifiedInbox(options: {
   includeDeleted?: boolean;
   /** Let a search reach the hidden mailboxes as well. Ignored while browsing. */
   includeHidden?: boolean;
+  /**
+   * Internal poll for active person/group pause watches: search past `asOf`
+   * and return only rows matching active pause watches. Ignored without `q`
+   * or active person/group watches.
+   */
+  watchBypass?: boolean;
   /**
    * Continue a previous list page. Opaque cursor from `nextCursor`; when set,
    * only accounts with remaining pages are fetched (no full re-list).
@@ -379,12 +419,27 @@ export async function listUnifiedInbox(options: {
   const label = options.label?.trim() || "";
   const pageTokens = decodeMailListCursor(options.cursor);
   const isContinuation = pageTokens != null;
+  const watchBypass = Boolean(
+    options.watchBypass && hasSearchQuery && listPausedPersonWatches().length > 0
+  );
   // Include clerkUserId so two admins who share mailboxes never reuse each
   // other's first-page / prior-history state on the same Node process.
-  const cacheKey = `${options.clerkUserId}|${label ? `label:${label}` : folder}|${accountEmails.join(",")}|${options.q ?? ""}`;
+  // Include search scope flags so toggling deleted/hidden/folder-scoped search
+  // never hits a cached answer built with the opposite options.
+  const cacheKey = inboxListCacheKey({
+    clerkUserId: options.clerkUserId,
+    label,
+    folder,
+    accountEmails,
+    q: options.q,
+    folderScoped: options.folderScoped,
+    includeDeleted: options.includeDeleted,
+    includeHidden: options.includeHidden,
+    watchBypass,
+  });
   // Only the first page is cached; later pages are fetched on demand.
   const cached =
-    options.fresh || isContinuation ? undefined : inboxCache.get(cacheKey);
+    options.fresh || isContinuation || watchBypass ? undefined : inboxCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return {
       accounts: allAccounts.map((a) => a.email),
@@ -503,6 +558,7 @@ export async function listUnifiedInbox(options: {
           q: rawQ || undefined,
           folderScoped: Boolean(options.folderScoped),
           includeDeleted: Boolean(options.includeDeleted),
+          watchBypass,
           pageToken: pageTokens?.[accountEmail],
           classifier,
         });
@@ -857,7 +913,7 @@ async function rememberPriorPages({
   q: string;
   summaries: SummaryEntry[];
 }) {
-  if (!isContinuation) {
+  if (!isContinuation && !options.watchBypass) {
     inboxCache.set(cacheKey, {
       value: { threads: collapsed, nextCursor },
       expiresAt: Date.now() + 30 * 1000,

@@ -11,14 +11,50 @@ import { HiddenAccountMark } from "@/components/mail/hidden-account-mark";
 import { TeamRowCommentMark, TeamRowMark } from "@/components/mail/team-layer";
 import { ForwardedRowMark } from "@/components/mail/thread-forward-mark";
 import { useMailT } from "@/lib/mail/i18n";
-import { isThreadWatchedWhilePaused } from "@/lib/mail/pause-watch";
-import { usePausedWatches } from "@/components/mail/use-paused-watches";
+import {
+  isPersonWatchedWhilePaused,
+  isThreadWatchedWhilePaused,
+} from "@/lib/mail/pause-watch";
+import {
+  usePausedPersonWatches,
+  usePausedWatches,
+} from "@/components/mail/use-paused-watches";
 
 function WatchedRowMark({ account, threadId }: { account: string; threadId: string }) {
   const watches = usePausedWatches();
   const t = useMailT();
   if (!watches.length || !isThreadWatchedWhilePaused(account, threadId)) return null;
   const title = t("watchingWhilePaused");
+  return (
+    <span className="mr-1.5 inline-flex shrink-0 align-[-2px]" title={title}>
+      <BellRing className="h-3.5 w-3.5 stroke-[1.75] text-[var(--mail-accent)]" aria-label={title} />
+    </span>
+  );
+}
+
+/** Accent bell before the date on a person or group row allowed through pauses. */
+export function WatchedPersonMark({
+  personKey,
+  isGroup,
+  threads,
+}: {
+  personKey: string;
+  isGroup: boolean;
+  threads?: readonly { account: string; threadId: string }[];
+}) {
+  const peopleWatches = usePausedPersonWatches();
+  const threadWatches = usePausedWatches();
+  const t = useMailT();
+  const personWatched = Boolean(peopleWatches.length && isPersonWatchedWhilePaused(personKey));
+  const threadWatched = Boolean(
+    !personWatched &&
+      threadWatches.length &&
+      threads?.some((th) => isThreadWatchedWhilePaused(th.account, th.threadId))
+  );
+  if (!personWatched && !threadWatched) return null;
+  const title = personWatched
+    ? t(isGroup ? "watchingGroupWhilePaused" : "watchingPersonWhilePaused")
+    : t("watchingWhilePaused");
   return (
     <span className="mr-1.5 inline-flex shrink-0 align-[-2px]" title={title}>
       <BellRing className="h-3.5 w-3.5 stroke-[1.75] text-[var(--mail-accent)]" aria-label={title} />

@@ -1,5 +1,15 @@
 ## What is new
 
+**Pause watches, Reader view, and search fixes in 0.14.9**
+- You can now let mail from a person or group come through while new mail is paused. The right-click option always appears on stacks and conversations.
+- The bell button in the conversation toolbar appears only while new mail is paused.
+- When you delete or archive a message in a paused inbox, it no longer comes back after the list reloads.
+- Every message now shows a glasses button to open that message in the full-window reader view.
+- The single-message reader view fills the full height of the window, with Back and text-size buttons at the top.
+- Wide images in a message no longer shrink the surrounding text. Quoted replies with Polish and other European headers now fold cleanly, and normal messages no longer hide behind the dots button.
+- When you switch between Inbox, Snoozed, Archived, and Trash during a search, Mail now shows the results for that folder.
+- When you turn "Include deleted mails in search" on or off, Mail updates the results immediately and includes normal mail with Trash and Spam.
+
 **Rules from the reader, and a simpler title bar in 0.14.8**
 - You can now make a rule for a sender from the open conversation. Open "Move to folder" and use "Rules for" at the bottom of the menu. Before, rules were only in the menu that opens when you right-click a conversation.
 - The button that hid the mail list is gone from the title bar. To read a conversation across the whole window, use the full-window button in the conversation. Option+Command+T still hides and shows the list.

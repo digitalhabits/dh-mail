@@ -218,6 +218,8 @@ async function threads({ q }: RouteContext): Promise<Response> {
     folder: asMailFolderView(q.get("folder")),
     label: q.get("label") ?? undefined,
     q: q.get("q") ?? undefined,
+    folderScoped: q.get("folderScoped") === "1",
+    watchBypass: q.get("watchBypass") === "1",
     includeDeleted: q.get("includeDeleted") === "1",
     includeHidden: q.get("includeHidden") === "1",
     cursor: q.get("cursor") ?? undefined,

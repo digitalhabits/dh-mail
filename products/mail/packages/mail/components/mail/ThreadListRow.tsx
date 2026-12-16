@@ -22,12 +22,8 @@ import type { MailFolder } from "@/lib/mail/folder-types";
 import { getThreadDraftKeysSnapshot, subscribeMailDrafts, threadDraftKey } from "@/lib/mail/local-drafts";
 import { threadKey } from "@/lib/mail/thread-copies";
 import { useMailT } from "@/lib/mail/i18n";
-import {
-  accountHasPauseControl,
-  isThreadWatchedWhilePaused,
-} from "@/lib/mail/pause-watch";
-import { toggleThreadWatchWithChallenge, usePausedWatches } from "@/components/mail/use-paused-watches";
-import { useMailPauseState } from "@/components/mail/use-mail-pause";
+import { isPersonWatchedWhilePaused, isThreadWatchedWhilePaused, type PausedPersonTarget } from "@/lib/mail/pause-watch";
+import { togglePersonWatchWithChallenge, toggleThreadWatchWithChallenge, usePausedPersonWatches, usePausedWatches } from "@/components/mail/use-paused-watches";
 import type { MoveMenuHere } from "@/components/mail/MoveToFolderMenu";
 import type { MailThreadAction, MailThreadSummary } from "@/lib/mail/types";
 import { getPopoutKeysServerSnapshot, getPopoutKeysSnapshot, popoutThreadKey, subscribeMailPopouts } from "@/lib/mail/popout";
@@ -187,14 +183,8 @@ export function ThreadRowMenu({
   const item = ROW_MENU_ITEM;
   const icon = ROW_MENU_ICON;
   const pausedWatches = usePausedWatches();
-  const pauseState = useMailPauseState();
   const watchedWhilePaused = Boolean(
     account && threadId && pausedWatches.length && isThreadWatchedWhilePaused(account, threadId)
-  );
-  const canWatchWhilePaused = Boolean(
-    account &&
-      threadId &&
-      (watchedWhilePaused || accountHasPauseControl(pauseState, account))
   );
   const run = (fn?: () => void) => () => {
     onDismiss();
@@ -313,7 +303,7 @@ export function ThreadRowMenu({
         <Pin className={icon} aria-hidden />
         {pinned ? t("unpin") : t("pinToTop")}
       </button>
-      {canWatchWhilePaused && account && threadId ? (
+      {account && threadId ? (
         <button
           type="button"
           role="menuitem"
@@ -427,8 +417,10 @@ export function PersonRowMenu({
   onDeleteForever,
   onDismiss,
   rulesFor,
+  watchPerson,
 }: {
   rulesFor?: { account: string; threadId: string };
+  watchPerson?: PausedPersonTarget;
   x: number;
   y: number;
   name: string;
@@ -453,6 +445,10 @@ export function PersonRowMenu({
   const t = useMailT();
   const item = ROW_MENU_ITEM;
   const icon = ROW_MENU_ICON;
+  const pausedPersonWatches = usePausedPersonWatches();
+  const watchedPerson = Boolean(
+    watchPerson && pausedPersonWatches.length && isPersonWatchedWhilePaused(watchPerson.key)
+  );
   const run = (fn?: () => void) => () => {
     onDismiss();
     fn?.();
@@ -479,6 +475,12 @@ export function PersonRowMenu({
         <Pin className={icon} aria-hidden />
         {pinned ? t("unpin") : t("pinToTop")}
       </button>
+      {watchPerson && watchPerson.emails.length > 0 ? (
+        <button type="button" role="menuitem" className={item} onClick={run(() => void togglePersonWatchWithChallenge(watchPerson))}>
+          <BellRing className={cn(icon, watchedPerson && "text-[var(--mail-accent)]")} aria-hidden />
+          {t(watchPerson.isGroup ? (watchedPerson ? "stopWatchingGroupWhilePaused" : "watchGroupWhilePaused") : watchedPerson ? "stopWatchingPersonWhilePaused" : "watchPersonWhilePaused")}
+        </button>
+      ) : null}
       <button type="button" role="menuitem" className={item} onClick={run(onPopOut)}>
         <MessagesSquare className={icon} aria-hidden />
         {t("popOutChat")}

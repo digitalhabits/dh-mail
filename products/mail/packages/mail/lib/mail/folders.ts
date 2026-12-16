@@ -40,6 +40,7 @@ import {
   invalidateInboxCache,
   registerInboxListCacheClear,
 } from "@/lib/mail/inbox-cache";
+import { clearSnoozeForThread } from "@/lib/mail/inbox-actions";
 import { accessTokenFor } from "@/lib/mail/mail-gmail-token";
 import {
   deleteOutlookFolder,
@@ -610,6 +611,7 @@ export async function moveMailThreadToFolder(input: {
     await ensureExchangeFolder(input.account, name);
   }
   if (await runIfExchange(input.account, input.threadId, "move", { label: name, create: Boolean(input.create) })) {
+    await clearSnoozeForThread(input.account, input.threadId);
     invalidateInboxCache();
     return { folderName: name, movedOut: true };
   }
@@ -620,6 +622,7 @@ export async function moveMailThreadToFolder(input: {
       create: Boolean(input.create),
     })
   ) {
+    await clearSnoozeForThread(input.account, input.threadId);
     invalidateInboxCache();
     return { folderName: name, movedOut: false };
   }
@@ -648,6 +651,7 @@ export async function moveMailThreadToFolder(input: {
       await applyLocalAction(input.account, input.threadId, "move", { label: folder.path });
     }
     wakeOutlookSync(input.account);
+    await clearSnoozeForThread(input.account, input.threadId);
     invalidateInboxCache();
     return { folderName: folder.path, movedOut: true };
   }
@@ -667,6 +671,7 @@ export async function moveMailThreadToFolder(input: {
   } catch (err) {
     translateGmailError(err, input.account);
   }
+  await clearSnoozeForThread(input.account, input.threadId);
   invalidateInboxCache();
   return { folderName: label.name, movedOut: false };
 }

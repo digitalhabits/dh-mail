@@ -420,7 +420,6 @@ function linkifyBareLinksInRoot(root: HTMLElement, doc: Document) {
  */
 const QUOTE_CONTAINER_SELECTORS = [
   "#divRplyFwdMsg", // Outlook reply/forward header
-  "#appendonsend",
   "#mail-editor-reference-message-container",
   ".gmail_quote_container",
   "div.gmail_quote",
@@ -429,13 +428,14 @@ const QUOTE_CONTAINER_SELECTORS = [
   ".yahoo_quoted",
 ];
 
-const FROM_LABEL_RE = /^\s*(From|Fra|Von|Van|De)\s*:/i;
-const SUBJECT_LABEL_RE = /\b(Subject|Emne|Betreff|Onderwerp|Objet|Asunto)\s*:/i;
+const FROM_LABEL_RE = /^\s*(From|Fra|Från|Von|Van|De|Da|Od)\s*:/i;
+const SUBJECT_LABEL_RE =
+  /(?:^|[\s\n])(Subject|Emne|Ämne|Betreff|Onderwerp|Objet|Asunto|Assunto|Oggetto|Temat)\s*:/i;
 const DIVIDER_TEXT_RE =
-  /^-{2,}\s*(Original Message|Forwarded message|Oprindelig meddelelse|Videresendt meddelelse)\s*-{2,}/i;
+  /^-{2,}\s*(Original Message|Forwarded message|Oprindelig meddelelse|Videresendt meddelelse|Oryginalna wiadomość|Wiadomość przekazana dalej|Przekazana wiadomość)\s*-{2,}/i;
 /** The line a forward starts with, in the clients and languages we meet. */
 export const FORWARD_LINE_RE =
-  /^(-{2,}\s*(Forwarded message|Videresendt meddelelse|Weitergeleitete Nachricht|Message transféré)\s*-{2,}|Begin forwarded message:|Start på videresendt besked:)/i;
+  /^(-{2,}\s*(Forwarded message|Videresendt meddelelse|Weitergeleitete Nachricht|Message transféré|Wiadomość przekazana dalej|Przekazana wiadomość)\s*-{2,}|Begin forwarded message:|Start på videresendt besked:)/i;
 
 /**
  * The header of a forward, when the quote that starts at `marker` is one:
@@ -449,13 +449,16 @@ export function forwardHeader(marker: Element): Element | null {
 }
 
 /** Attribution line right above a quote ("On 24 Jul 2026 … wrote:"). */
-const WROTE_LINE_RE = /(wrote|skrev|schrieb|a écrit)\s*:?\s*$/i;
+const WROTE_LINE_RE =
+  /(wrote|skrev|schrieb|schreef|a écrit|escribió|escreveu|ha scritto|napisał(?:\(a\)|a|o)?)\s*:?\s*$/i;
+
+const BLOCK_BREAK_TAGS = new Set(["P", "DIV", "TR", "LI", "HR"]);
 
 /**
- * The text of an element, with a line break for each <br>.
+ * The text of an element, with a line break for each <br> and block boundary.
  *
  * textContent joins the lines of a pasted header with nothing between
- * them when the HTML has no space after each <br>: "Monday<br>Subject:"
+ * them when the HTML has no space after each <br> or <p>: "Monday<br>Subject:"
  * reads "MondaySubject:", and the label is not found at a word start.
  */
 function textWithBreaks(el: Element): string {
@@ -463,10 +466,57 @@ function textWithBreaks(el: Element): string {
   const walk = (node: Node) => {
     if (node.nodeType === 3) out += node.nodeValue ?? "";
     else if (node.nodeName === "BR") out += "\n";
-    else node.childNodes.forEach(walk);
+    else {
+      const isBlock = BLOCK_BREAK_TAGS.has(node.nodeName);
+      if (isBlock && out && !out.endsWith("\n")) out += "\n";
+      node.childNodes.forEach(walk);
+      if (isBlock && out && !out.endsWith("\n")) out += "\n";
+    }
   };
   walk(el);
   return out;
+}
+
+/** True when a short "From:" line is followed by a "Subject:" header sibling. */
+function hasSiblingSubjectHeader(el: Element): boolean {
+  let next = el.nextElementSibling;
+  for (let steps = 0; next && steps < 4; steps += 1, next = next.nextElementSibling) {
+    const t = textWithBreaks(next).trim();
+    if (!t) continue;
+    if (SUBJECT_LABEL_RE.test(t.slice(0, 400))) return true;
+    if (t.length >= 400) return false;
+  }
+  return false;
+}
+
+function isQuotedHeaderBlock(el: Element, text: string): boolean {
+  if (DIVIDER_TEXT_RE.test(text)) return true;
+  if (!FROM_LABEL_RE.test(text)) return false;
+  if (SUBJECT_LABEL_RE.test(text.slice(0, 800))) return true;
+  return text.length < 300 && hasSiblingSubjectHeader(el);
+}
+
+/**
+ * Outlook places an empty `#appendonsend` marker inside newly composed and
+ * re-sent messages too, not only replies. Treat it as a quote boundary only
+ * when what follows it is actually a separator or quoted header.
+ */
+function appendOnSendStartsQuote(el: Element): boolean {
+  let next = el.nextElementSibling;
+  while (next && next.tagName !== "HR" && !(next.textContent ?? "").trim() && !next.querySelector("img")) {
+    next = next.nextElementSibling;
+  }
+  if (!next) return false;
+  if (next.tagName === "HR" || next.tagName === "BLOCKQUOTE") return true;
+  if (
+    next.matches(
+      "#divRplyFwdMsg, #mail-editor-reference-message-container, .gmail_quote, .gmail_quote_container, .yahoo_quoted"
+    )
+  ) {
+    return true;
+  }
+  const text = textWithBreaks(next).trim();
+  return Boolean(text && (isQuotedHeaderBlock(next, text) || WROTE_LINE_RE.test(text)));
 }
 
 /**
@@ -486,6 +536,10 @@ export function findQuoteStart(doc: Document, after?: Element | null): Element |
     const el = [...doc.querySelectorAll(selector)].find(counts);
     if (el) candidates.push(el);
   }
+  const appendOnSend = [...doc.querySelectorAll("#appendonsend")].find(
+    (el) => counts(el) && appendOnSendStartsQuote(el)
+  );
+  if (appendOnSend) candidates.push(appendOnSend);
 
   // Header block a client pasted as plain markup: an element whose text
   // starts with "From:" (any common language) and lists a Subject soon after,
@@ -494,10 +548,7 @@ export function findQuoteStart(doc: Document, after?: Element | null): Element |
     if (!counts(el)) continue;
     const text = textWithBreaks(el).trim();
     if (!text) continue;
-    if (
-      DIVIDER_TEXT_RE.test(text) ||
-      (FROM_LABEL_RE.test(text) && SUBJECT_LABEL_RE.test(text.slice(0, 800)))
-    ) {
+    if (isQuotedHeaderBlock(el, text)) {
       candidates.push(el);
       break; // document order: the first hit is the outermost/earliest
     }

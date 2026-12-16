@@ -254,7 +254,7 @@ export function useThreadPane(props: ThreadPaneProps) {
   onDraftDiscarded,
   draftRef,
 } = props;
-  const { canWatchWhilePaused, chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, toggleWatchWhilePaused, updatingRecords, watchedWhilePaused } = useThreadPaneSetup({ account, onRecordsChanged, threadId });
+  const { canWatchWhilePaused, chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, toggleWatchWhilePaused, updatingRecords, watchActionLabel, watchBannerLabel, watchedWhilePaused } = useThreadPaneSetup({ account, onRecordsChanged, threadId });
   const { actOnScheduled, actOnThreadOutbox, canOpenInOutlook, canSendLater, ccList, composer, confirmDiscard, editRecipients, editorKey, fromAccount, includeSignature, loadScheduled, mode, outlookElsewhere, outlookTarget, quoteMessageId, reply, replyFocus, scheduled, setCcList, setConfirmDiscard, setEditRecipients, setFromAccount, setIncludeSignature, setQuoteMessageId, setReply, setReplyFocus, setShowCc, setShowPreview, setSigDialogOpen, setSigSettings, setSubjectDraft, setSubjectOpen, setToList, showCc, showPreview, sigDialogOpen, sigSettings, subjectDraft, subjectOpen, threadOutbox, toList, updateRecordsAfterSend } = useReplyState({ account, setThread, threadId });
   const { addAttachFiles, addressMenu, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachTotalBytes, attachmentPayload, attachmentPreview, attachmentsReady, beginForwardFiles, ccInputRef, clearAttachments, composerColumnRef, composerHeight, composerHeightSet, composerWidthPct, resetComposerWidth, draftPreviewId, forwardFiles, forwardFilesBusy, forwarding, openAddressMenu, originalOf, recipientInputRef, removeAttach, replaceAttachments, replyBandRef, replyBandRestRef, replyEditorHandle, replyFocusSliding, replyGrown, replyRef, restoreForwardBoxes, scrollComposerFromBand, scrollRef, setAttachmentPreview, setDraftPreviewId, setForwardIncludeFiles, setOriginalOf, setScrollNode, startComposerHeightResize, startComposerResize, streamNode } = useReplySpace({ account, mode, replyFocus, thread });
   const { adjustZoomFromControls, awayFromLatest, canLoadOlderAcrossParts, closeComposer, composerSnapshotRef, discardedKeyRef, focusReply, goToLatestMessage, handOverComposer, headHasOlderInPart, importedDraftRef, importedForThreadRef, loadNewerMessages, loadOlderMessages, openComposer, pinchRef, replaceWords, restoreComposer, skipOpenPinRef } = useComposerAndStream({ account, attachItems, clearAttachments, composer, focusMessageId, messageCount, onZoomAdjust, refreshToken, replaceAttachments, replyEditorHandle, replyFloating, replyFocus, replyRef, scrollRef, stream, streamNode, thread, threadId, zoom });
@@ -287,6 +287,8 @@ export function useThreadPane(props: ThreadPaneProps) {
     canLoadOlderAcrossParts,
     canOpenInOutlook,
     canWatchWhilePaused,
+    watchActionLabel,
+    watchBannerLabel,
     armedSendAt, setArmedSendAt, editingScheduled,
     canSendLater,
     cancelOutboxSend,

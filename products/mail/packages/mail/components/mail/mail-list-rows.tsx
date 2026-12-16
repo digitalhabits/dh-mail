@@ -24,7 +24,9 @@ import { isPendingScheduledId } from "@/lib/mail/scheduled-events";
 import { openScheduledMessage, useOpenScheduledMessage } from "@/components/mail/ScheduledMessageView";
 import { missedWhen } from "@/components/mail/MissedScheduledDialog";
 import { HiddenAccountMark } from "@/components/mail/hidden-account-mark";
+import { WatchedPersonMark } from "@/components/mail/row-date-marks";
 import { PersonForwardedMark } from "@/components/mail/thread-forward-mark";
+import { personRowWatchTarget } from "@/lib/mail/pause-watch";
 import { isScheduledDraftId } from "@/lib/mail/scheduled-drafts";
 import * as React from "react";
 
@@ -475,6 +477,7 @@ export function PeopleRows() {
               onDismiss={close}
               // The rules for the sender of the pile's newest conversation.
               rulesFor={newest}
+              watchPerson={personRowWatchTarget(row)}
             />
           );
         })()}
@@ -563,6 +566,19 @@ function personRowLayout({ narrow, wide, compact }: { narrow: boolean; wide: boo
     actionsTop: wide ? "top-[18px]" : "top-5",
     nameLeft: STACK_NAME_LEFT,
   };
+}
+
+/** The small marks before the date on a person or group row. */
+function PersonTimeMarks({ row }: { row: PersonRow }) {
+  return (
+    <>
+      <WatchedPersonMark personKey={row.key} isGroup={row.isGroup} threads={row.threads} />
+      <HiddenAccountMark accounts={row.threads.map((th) => th.account)} />
+      <TeamStackMark threads={row.threads} />
+      <TeamStackCommentMark threads={row.threads} />
+      <PersonForwardedMark threads={row.threads} />
+    </>
+  );
 }
 
 /** One person in the people view: the stack of their conversations, and the row that opens them. */
@@ -718,10 +734,7 @@ function PersonListRow({
                   onNavy={chromeDark}
                   time={
                     <>
-                      <HiddenAccountMark accounts={row.threads.map((th) => th.account)} />
-                      <TeamStackMark threads={row.threads} />
-                      <TeamStackCommentMark threads={row.threads} />
-                      <PersonForwardedMark threads={row.threads} />{rowTime(row.lastAt, { withYear: Boolean(debouncedSearch) })}
+                      <PersonTimeMarks row={row} />{rowTime(row.lastAt, { withYear: Boolean(debouncedSearch) })}
                     </>
                   }
                 />
@@ -765,10 +778,7 @@ function PersonListRow({
                         the actions float over it (PersonRowActions), so
                         nothing in the row moves when they show. */}
                     <span className={cn("min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums group-hover:invisible", timeClass)}>
-                      <HiddenAccountMark accounts={row.threads.map((th) => th.account)} />
-                      <TeamStackMark threads={row.threads} />
-                      <TeamStackCommentMark threads={row.threads} />
-                      <PersonForwardedMark threads={row.threads} />{rowTime(row.lastAt, {
+                      <PersonTimeMarks row={row} />{rowTime(row.lastAt, {
                         withYear: Boolean(debouncedSearch),
                       })}
                     </span>
@@ -811,10 +821,7 @@ function PersonListRow({
                         was the room the name needed (2026-11-27). */}
                     <span className="flex shrink-0 items-center justify-end gap-2 group-hover:invisible">
                       <span className={cn("text-xs", timeClass)}>
-                        <HiddenAccountMark accounts={row.threads.map((th) => th.account)} />
-                        <TeamStackMark threads={row.threads} />
-                      <TeamStackCommentMark threads={row.threads} />
-                        <PersonForwardedMark threads={row.threads} />{rowTime(row.lastAt, {
+                        <PersonTimeMarks row={row} />{rowTime(row.lastAt, {
                           withYear: Boolean(debouncedSearch),
                         })}
                       </span>

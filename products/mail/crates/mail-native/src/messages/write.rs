@@ -1,7 +1,7 @@
 //! Writing to the local copy: the sync worker's side.
 
 use super::*;
-use super::read::load_threads;
+use super::read::{load_threads, HiddenMode};
 use super::text::{snippet_of, squash};
 
 // ---------------------------------------------------------------------------
@@ -214,7 +214,7 @@ impl MailDb {
     let mut out: Vec<ThreadRow> = Vec::new();
     for chunk in ids.chunks(400) {
       let empty_except = HashSet::new();
-      out.extend(load_threads(&conn, account, chunk, &View::All, as_of, &empty_except)?);
+      out.extend(load_threads(&conn, account, chunk, &View::All, HiddenMode::Exclude, as_of, &empty_except)?);
     }
     for row in out.iter_mut() {
       row.focus_message_id = best.get(&row.thread_id).map(|(_, id)| id.clone());

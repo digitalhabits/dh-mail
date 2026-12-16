@@ -31,11 +31,18 @@ import {
 } from "@/lib/mail/attachment-text";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import {
-  accountHasPauseControl,
+  findMatchingPersonWatchForDetail,
   isThreadWatchedWhilePaused,
+  unwatchPersonWhilePaused,
 } from "@/lib/mail/pause-watch";
-import { toggleThreadWatchWithChallenge, usePausedWatches } from "@/components/mail/use-paused-watches";
-import { useMailPauseState } from "@/components/mail/use-mail-pause";
+import {
+  toggleThreadWatchWithChallenge,
+  usePausedPersonWatches,
+  usePausedWatches,
+} from "@/components/mail/use-paused-watches";
+import { useMailPause } from "@/components/mail/use-mail-pause";
+import { mailPauseVerdictForAccount } from "@/lib/mail/quiet-hours";
+import { sayDone } from "@/lib/mail/undo-slot";
 import type { MailMessage, MailScheduledMessage } from "@/lib/mail/types";
 import { useMailT } from "@/lib/mail/i18n";
 import { useFloatingCard } from "@/components/mail/floating-card";
@@ -105,18 +112,44 @@ export function useThreadPaneSetup({
   const [moveMenuSignal, setMoveMenuSignal] = React.useState(0);
   const [partMenuOpen, setPartMenuOpen] = React.useState(false);
   const pausedWatches = usePausedWatches();
-  const pauseState = useMailPauseState();
-  const watchedWhilePaused = React.useMemo(
+  const pausedPersonWatches = usePausedPersonWatches();
+  const { state: pauseState, now: pauseNow } = useMailPause();
+  const threadWatched = React.useMemo(
     () => isThreadWatchedWhilePaused(account, threadId),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pausedWatches, account, threadId]
   );
-  const canWatchWhilePaused =
-    watchedWhilePaused || accountHasPauseControl(pauseState, account);
+  const matchingPersonWatch = React.useMemo(
+    () => (thread ? findMatchingPersonWatchForDetail(thread) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pausedPersonWatches, thread]
+  );
+  const watchedWhilePaused = threadWatched || Boolean(matchingPersonWatch);
+  // The toolbar bell action shows only while this mailbox is paused; right-click always offers it.
+  const canWatchWhilePaused = mailPauseVerdictForAccount(pauseState, account, pauseNow).paused;
+  const watchBannerLabel = threadWatched
+    ? t("watchingWhilePaused")
+    : matchingPersonWatch
+      ? t(matchingPersonWatch.isGroup ? "watchingGroupWhilePaused" : "watchingPersonWhilePaused")
+      : t("watchingWhilePaused");
+  const watchActionLabel = threadWatched
+    ? t("stopWatchingWhilePaused")
+    : matchingPersonWatch
+      ? t(matchingPersonWatch.isGroup ? "stopWatchingGroupWhilePaused" : "stopWatchingPersonWhilePaused")
+      : t("watchWhilePaused");
   const toggleWatchWhilePaused = React.useCallback(() => {
+    if (!threadWatched && matchingPersonWatch) {
+      unwatchPersonWhilePaused(matchingPersonWatch.key);
+      sayDone(
+        matchingPersonWatch.isGroup
+          ? t("watchGroupWhilePausedDisabled")
+          : t("watchPersonWhilePausedDisabled", { name: matchingPersonWatch.name })
+      );
+      return;
+    }
     void toggleThreadWatchWithChallenge(account, threadId);
-  }, [account, threadId]);
-  return { canWatchWhilePaused, chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, toggleWatchWhilePaused, updatingRecords, watchedWhilePaused };
+  }, [account, matchingPersonWatch, t, threadId, threadWatched]);
+  return { canWatchWhilePaused, chatParts, error, highlightMessageId, loadImagesByDefault, loadingNewer, loadingOlder, moveMenuSignal, olderParts, partMenuOpen, readableAttachments, recordsChanged, setMoveMenuSignal, setPartMenuOpen, setSnoozeMenuSignal, setThread, shortcuts, snoozeMenuSignal, stream, t, thread, toggleWatchWhilePaused, updatingRecords, watchActionLabel, watchBannerLabel, watchedWhilePaused };
 }
 
 /** The floating card, the pane's width, and the toolbar's fold. */

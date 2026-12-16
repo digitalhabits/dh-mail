@@ -9,8 +9,10 @@ import { createRoot } from "react-dom/client";
 
 import { UnpauseChallengeHost, requestUnpauseChallenge } from "@/components/mail/UnpauseChallenge";
 import { PauseWatchBanner } from "@/components/mail/pause-watch-banner";
+import { PersonPane } from "@/components/mail/PersonPane";
 import { PersonReaderWindow } from "@/components/mail/PersonReaderWindow";
 import { ReplyReaderWindow } from "@/components/mail/ReplyReaderWindow";
+import { PersonRowMenu, ThreadRowMenu } from "@/components/mail/ThreadListRow";
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
 import { HoursFrictionPage } from "@/components/mail/hours-friction-page";
 import { setMailWatchWords } from "@/components/mail/use-mail-pause";
@@ -21,6 +23,7 @@ import {
 } from "@/components/mail/use-paused-watches";
 import { useThreadStream, useThreadStreamState } from "@/components/mail/use-thread-stream";
 import { setMailApiTransport } from "@/lib/mail/api";
+import { hideRow, newHiddenRows } from "@/lib/mail/hidden-rows";
 import { setMailLang } from "@/lib/mail/i18n";
 import { readCachedList } from "@/lib/mail/list-cache";
 import { recipientsFromEmails } from "@/lib/mail/contact-list-types";
@@ -28,10 +31,13 @@ import { threadDraftKey } from "@/lib/mail/local-drafts";
 import { setCachedMailThread } from "@/lib/mail/thread-cache";
 import { installStores } from "./mounted-handover-stores.mjs";
 import {
+  isPersonWatchedWhilePaused,
   isThreadWatchedWhilePaused,
   noteWatchedThreadArchived,
   resetPausedWatchesCache,
+  unwatchPersonWhilePaused,
   unwatchThreadWhilePaused,
+  watchPersonWhilePaused,
   watchThreadWhilePaused,
 } from "@/lib/mail/pause-watch";
 import {
@@ -59,11 +65,19 @@ const row = (threadId, lastAt, snippet = "Earlier message") => ({
 
 const asked = [];
 const threadResponses = new Map();
+const threadResponseDelays = new Map();
 let sentRows = [];
+let watchSearchRows = [];
 
 setMailApiTransport(async (path) => {
   asked.push(path);
   const url = new URL(path, "http://x");
+  if (url.pathname === "/api/mail/threads" && url.searchParams.get("watchBypass") === "1") {
+    return new Response(JSON.stringify({ success: true, threads: watchSearchRows }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (url.pathname === "/api/mail/threads" && url.searchParams.get("folder") === "sent") {
     return new Response(JSON.stringify({ success: true, threads: sentRows }), {
       status: 200,
@@ -72,6 +86,8 @@ setMailApiTransport(async (path) => {
   }
   if (url.pathname === "/api/mail/thread") {
     const id = url.searchParams.get("id");
+    const delay = threadResponseDelays.get(id) ?? 0;
+    if (delay > 0) await sleep(delay);
     const detail = threadResponses.get(id) ?? null;
     return new Response(JSON.stringify({ success: true, thread: detail }), {
       status: 200,
@@ -91,11 +107,13 @@ setMailApiTransport(async (path) => {
 });
 
 let shown = [];
-function PausedInbox({ pauseState, initialRows, inboxShown = true }) {
+let setShown = null;
+function PausedInbox({ pauseState, initialRows, inboxShown = true, hiddenRowsRef, listViewIdRef }) {
   const [threads, setThreads] = React.useState(initialRows);
   const threadsRef = React.useRef(threads);
   threadsRef.current = threads;
   shown = threads;
+  setShown = setThreads;
   usePausedWatchedThreads({
     inboxShown,
     listEmails: [ME],
@@ -104,6 +122,8 @@ function PausedInbox({ pauseState, initialRows, inboxShown = true }) {
     setThreads,
     viewerId: "viewer",
     listCacheKey: inboxShown ? "inbox" : "search:notes",
+    hiddenRowsRef,
+    listViewIdRef,
   });
   return null;
 }
@@ -418,6 +438,38 @@ async function main() {
     assert.equal(shown[0].snippet, "New overnight reply after archive");
     unwatchThreadWhilePaused(ME, "t-arch");
     pass("archived watched thread stays out until a reply arrives after archive, then surfaces in paused inbox");
+
+    // In-flight watched poll race: deleting and soft-hiding a watched thread while
+    // /api/mail/thread is in flight must never put it back into the paused inbox.
+    const hiddenRef = { current: newHiddenRows() };
+    const viewRef = { current: "view:inbox" };
+    threadResponses.set("t-race", {
+      ...threadResponses.get("t-watched"),
+      threadId: "t-race",
+    });
+    threadResponseDelays.set("t-race", 80);
+    watchThreadWhilePaused({ account: ME, threadId: "t-race" });
+    root.render(
+      React.createElement(PausedInbox, {
+        key: "race",
+        pauseState: paused,
+        initialRows: [row("t-other", cutOff - 10_000, "Before pause"), row("t-race", cutOff - 60_000, "Before delete")],
+        hiddenRowsRef: hiddenRef,
+        listViewIdRef: viewRef,
+      })
+    );
+    await sleep(20);
+    // Reader deletes t-race while the poll is still waiting on /api/mail/thread.
+    hideRow(hiddenRef.current, `${ME}|t-race`, viewRef.current, Date.now() + 60_000);
+    setShown((cur) => cur.filter((t) => t.threadId !== "t-race"));
+    unwatchThreadWhilePaused(ME, "t-race");
+    await sleep(120);
+    threadResponseDelays.delete("t-race");
+    assert.ok(
+      !shown.some((t) => t.threadId === "t-race"),
+      "a watched thread deleted mid-poll does not reappear in the paused inbox"
+    );
+    pass("deleting a watched thread while a poll is in flight never puts it back");
 
     // Item 5b + Item 1: Watching a thread mid-pause in a search list updates its count & snippet at once without inserting absent rows, and Stop rolls it back.
     const searchInitial = [row("t-watched", cutOff - 60_000, "Send me your paper tonight")];
@@ -849,6 +901,214 @@ async function main() {
     await sleep(40);
     assert.ok(!isThreadWatchedWhilePaused(ME, "t-reply-win"), "Cancel in ReplyReaderWindow leaves conversation unwatched");
     pass("Item 5: ReplyReaderWindow reply overflow opens friction dialog with focus and Cancel leaves conversation unwatched");
+
+    // 6. Right-click menus ALWAYS show pause-watch options even when unpaused with no quiet hours.
+    window.localStorage.setItem(MAIL_PAUSE_KEY, JSON.stringify({ quietHours: [] }));
+    root.render(
+      React.createElement(ThreadRowMenu, {
+        account: ME,
+        threadId: "t-unpaused",
+        x: 20,
+        y: 20,
+        unread: false,
+        pinned: false,
+        snoozed: false,
+        onToggleRead: () => {},
+        onTogglePin: () => {},
+        onAction: () => {},
+        onDismiss: () => {},
+      })
+    );
+    await sleep(30);
+    assert.ok(
+      (document.body.textContent ?? "").includes("Let replies come through while paused"),
+      "ThreadRowMenu shows pause-watch option even when mailbox has no pause or schedule"
+    );
+    root.render(
+      React.createElement(PersonRowMenu, {
+        x: 20,
+        y: 20,
+        name: "Alma Lind",
+        count: 3,
+        unread: false,
+        pinned: false,
+        snoozed: false,
+        onToggleRead: () => {},
+        onSnooze: () => {},
+        onTogglePin: () => {},
+        onPopOut: () => {},
+        onDismiss: () => {},
+        watchPerson: {
+          key: "alma@example.org",
+          name: "Alma Lind",
+          isGroup: false,
+          emails: ["alma@example.org"],
+          accounts: [ME],
+        },
+      })
+    );
+    await sleep(30);
+    assert.ok(
+      (document.body.textContent ?? "").includes("Let mail from this person come through while paused"),
+      "PersonRowMenu shows person pause-watch option even when unpaused"
+    );
+    root.render(
+      React.createElement(PersonRowMenu, {
+        x: 20,
+        y: 20,
+        name: "Alma Lind, Bo Holm",
+        count: 2,
+        unread: false,
+        pinned: false,
+        snoozed: false,
+        onToggleRead: () => {},
+        onSnooze: () => {},
+        onTogglePin: () => {},
+        onPopOut: () => {},
+        onDismiss: () => {},
+        watchPerson: {
+          key: "group:alma@example.org,bo@example.org",
+          name: "Alma Lind, Bo Holm",
+          isGroup: true,
+          emails: ["alma@example.org", "bo@example.org"],
+          accounts: [ME],
+        },
+      })
+    );
+    await sleep(30);
+    assert.ok(
+      (document.body.textContent ?? "").includes("Let mail from this group come through while paused"),
+      "PersonRowMenu shows group pause-watch option even when unpaused"
+    );
+    pass("Right-click menus always show pause-watch options for conversations, people, and groups");
+
+    // 7. Toolbar bell action button shows ONLY when paused (hidden when unpaused even with quiet hours).
+    const otherDay = (new Date().getDay() + 3) % 7;
+    window.localStorage.setItem(
+      MAIL_PAUSE_KEY,
+      JSON.stringify({
+        quietHours: [{ id: "other-day", days: [otherDay], start: "09:00", end: "17:00" }],
+      })
+    );
+    root.render(
+      React.createElement(PersonReaderWindow, {
+        personKey: "sam@example.org",
+        accounts: [ME],
+      })
+    );
+    await sleep(80);
+    const unpausedThreadBell = [...document.querySelectorAll("button")].find((b) =>
+      (b.getAttribute("aria-label") || b.getAttribute("title") || "").includes("Let replies come through while paused")
+    );
+    assert.ok(!unpausedThreadBell, "ThreadPane toolbar bell button is hidden when mailbox is not paused");
+
+    const multiPersonRow = {
+      key: "alma@example.org",
+      isGroup: false,
+      name: "Alma Lind",
+      email: "alma@example.org",
+      participantCount: 1,
+      people: [{ name: "Alma Lind", email: "alma@example.org" }],
+      threads: [
+        row("t-stack-1", cutOff - 60_000, "First"),
+        row("t-stack-2", cutOff - 120_000, "Second"),
+      ],
+      lastAt: new Date(cutOff - 60_000).toISOString(),
+      unread: false,
+    };
+    root.render(
+      React.createElement(PersonPane, {
+        row: multiPersonRow,
+        onOpenThread: () => {},
+        zoom: 1,
+        onZoomAdjust: () => {},
+        onArchiveAll: () => {},
+        onDeleteAll: () => {},
+        onToggleRead: () => {},
+        onArchiveThread: () => {},
+        onTrashThread: () => {},
+      })
+    );
+    await sleep(40);
+    assert.ok(
+      !(document.body.textContent ?? "").includes("Let mail from this person come through while paused"),
+      "PersonPane bell button is hidden when unpaused"
+    );
+    window.localStorage.setItem(MAIL_PAUSE_KEY, JSON.stringify({ pausedUntil: Date.now() + 60 * 60_000, quietHours: [] }));
+    window.dispatchEvent(new Event("redd-plan-mail-pause-changed"));
+    await sleep(40);
+    assert.ok(
+      (document.body.textContent ?? "").includes("Let mail from this person come through while paused"),
+      "PersonPane bell button appears when paused"
+    );
+    pass("Bell action button in ThreadPane and PersonPane shows only when paused");
+
+    // 8. Person and group watches surface brand-new threads while paused and remove them on Stop.
+    const pauseNow = Date.now();
+    const pauseCut = pauseNow - 30 * 60_000;
+    const activePause = { pausedUntil: pauseNow + 60 * 60_000, quietHours: [] };
+    window.localStorage.setItem(MAIL_PAUSE_KEY, JSON.stringify(activePause));
+    window.localStorage.setItem(MAIL_LAST_LIVE_READ_KEY, JSON.stringify({ [ME]: pauseCut }));
+    watchSearchRows = [
+      {
+        ...row("t-alma-new", pauseNow - 5_000, "Brand new note from Alma"),
+        fromName: "Alma Lind",
+        fromEmail: "alma@example.org",
+        externalParticipants: [{ name: "Alma Lind", email: "alma@example.org" }],
+        unread: true,
+      },
+      {
+        ...row("t-stranger-new", pauseNow - 4_000, "Unrelated mail"),
+        fromName: "Cam Park",
+        fromEmail: "cam@example.org",
+        externalParticipants: [{ name: "Cam Park", email: "cam@example.org" }],
+        unread: true,
+      },
+      {
+        ...row("t-group-new", pauseNow - 3_000, "Group update from Bo"),
+        fromName: "Bo Holm",
+        fromEmail: "bo@example.org",
+        externalParticipants: [
+          { name: "Bo Holm", email: "bo@example.org" },
+          { name: "Alma Lind", email: "alma@example.org" },
+        ],
+        unread: true,
+      },
+    ];
+    watchPersonWhilePaused({
+      key: "alma@example.org",
+      name: "Alma Lind",
+      isGroup: false,
+      emails: ["alma@example.org"],
+    });
+    assert.ok(isPersonWatchedWhilePaused("alma@example.org"));
+    root.render(React.createElement(PausedInbox, { pauseState: activePause, initialRows: [row("t-base", pauseCut - 60_000)] }));
+    await sleep(100);
+    assert.ok(shown.some((r) => r.threadId === "t-alma-new"), "brand-new thread from watched person surfaces while paused");
+    assert.ok(!shown.some((r) => r.threadId === "t-stranger-new"), "unwatched sender stays held back");
+    assert.ok(!shown.some((r) => r.threadId === "t-group-new"), "group thread sent by Bo stays held back under Alma-only watch");
+
+    unwatchPersonWhilePaused("alma@example.org");
+    await sleep(100);
+    assert.ok(!shown.some((r) => r.threadId === "t-alma-new"), "stopping person watch removes watch-only row");
+    assert.ok(
+      !readCachedList("viewer", "inbox")?.threads.some((r) => r.threadId === "t-alma-new"),
+      "stopping person watch removes watch-only row from cache"
+    );
+
+    watchPersonWhilePaused({
+      key: "group:alma@example.org,bo@example.org",
+      name: "Alma Lind, Bo Holm",
+      isGroup: true,
+      emails: ["alma@example.org", "bo@example.org"],
+    });
+    await sleep(100);
+    assert.ok(shown.some((r) => r.threadId === "t-group-new"), "brand-new thread from watched exact group surfaces while paused");
+    assert.ok(!shown.some((r) => r.threadId === "t-alma-new"), "1:1 thread from Alma stays held back under Alma+Bo group watch");
+    unwatchPersonWhilePaused("group:alma@example.org,bo@example.org");
+    await sleep(100);
+    assert.ok(!shown.some((r) => r.threadId === "t-group-new"), "stopping group watch removes watch-only group row");
+    pass("Person and group watches surface matching new threads while paused and remove them on Stop");
   } finally {
     setMailLang("en");
     root.unmount();

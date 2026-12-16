@@ -25,6 +25,11 @@ import { PlanError } from "@/lib/plan/errors";
 import { forgetThreadInStoredPages } from "@/lib/mail/inbox-gmail-pages";
 import { messageDate, normalizeRfcMessageId, translateGmailError } from "@/lib/mail/inbox-gmail-common";
 
+/** Drop any snooze row for a thread that left the inbox (archived, trashed, junked, moved, or purged). */
+export async function clearSnoozeForThread(account: string, threadId: string): Promise<void> {
+  await mailStore().snoozes?.remove(account, threadId).catch(() => {});
+}
+
 export async function archiveMailThread(
   account: string,
   threadId: string,
@@ -35,10 +40,12 @@ export async function archiveMailThread(
   // change to the server on its next pass.
   // Exchange: on the server, then the copy, then the worker (exchange-actions.ts).
   if (await runIfExchange(account, threadId, "archive")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
   if (await queueLocalAction(account, threadId, "archive")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -53,6 +60,7 @@ export async function archiveMailThread(
     if (clerkUserId) {
       await forgetThreadInStoredPages(clerkUserId, account, threadId);
     }
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -67,6 +75,7 @@ export async function archiveMailThread(
   if (clerkUserId) {
     await forgetThreadInStoredPages(clerkUserId, account, threadId);
   }
+  await clearSnoozeForThread(account, threadId);
   invalidateInboxCache();
 }
 
@@ -217,10 +226,12 @@ export async function markMailThreadJunk(
   // change to the server on its next pass.
   // Exchange: on the server, then the copy, then the worker (exchange-actions.ts).
   if (await runIfExchange(account, threadId, "junk")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
   if (await queueLocalAction(account, threadId, "junk")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -231,6 +242,7 @@ export async function markMailThreadJunk(
       await applyLocalAction(account, threadId, "junk");
     }
     wakeOutlookSync(account);
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -243,6 +255,7 @@ export async function markMailThreadJunk(
   } catch (err) {
     translateGmailError(err, account);
   }
+  await clearSnoozeForThread(account, threadId);
   invalidateInboxCache();
 }
 
@@ -294,10 +307,12 @@ export async function trashMailThread(
   // change to the server on its next pass.
   // Exchange: on the server, then the copy, then the worker (exchange-actions.ts).
   if (await runIfExchange(account, threadId, "trash")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
   if (await queueLocalAction(account, threadId, "trash")) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -313,6 +328,7 @@ export async function trashMailThread(
     }
     wakeOutlookSync(account);
     await forget();
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -323,6 +339,7 @@ export async function trashMailThread(
     translateGmailError(err, account);
   }
   await forget();
+  await clearSnoozeForThread(account, threadId);
   invalidateInboxCache();
 }
 
@@ -379,10 +396,12 @@ export async function deleteMailThreadForever(
 ): Promise<void> {
   // Exchange: on the server, then the copy, then the worker (exchange-actions.ts).
   if (await runIfExchange(account, threadId, "deleteForever", { from })) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
   if (await queueLocalAction(account, threadId, "deleteForever", { from })) {
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -395,6 +414,7 @@ export async function deleteMailThreadForever(
     );
     await applyLocalAction(account, threadId, "deleteForever", { from });
     wakeOutlookSync(account);
+    await clearSnoozeForThread(account, threadId);
     invalidateInboxCache();
     return;
   }
@@ -409,6 +429,7 @@ export async function deleteMailThreadForever(
   } catch (err) {
     translateGmailError(err, account);
   }
+  await clearSnoozeForThread(account, threadId);
   invalidateInboxCache();
 }
 

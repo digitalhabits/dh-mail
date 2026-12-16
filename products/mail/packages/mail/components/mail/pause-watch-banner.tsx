@@ -7,14 +7,17 @@ import { useMailT } from "@/lib/mail/i18n";
 /** Quiet inline pill in the thread header while replies come through a pause. */
 export function PauseWatchBanner({
   compact = false,
+  label: customLabel,
   onStop,
 }: {
   /** On narrow panes, show only the icon and Stop so short subjects stay on one line. */
   compact?: boolean;
+  /** Override text (e.g. person or group pause watch). */
+  label?: string;
   onStop: () => void;
 }) {
   const t = useMailT();
-  const label = t("watchingWhilePaused");
+  const label = customLabel ?? t("watchingWhilePaused");
   return (
     <div
       data-pause-watch-banner=""

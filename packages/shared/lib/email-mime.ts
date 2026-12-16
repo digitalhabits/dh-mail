@@ -380,8 +380,8 @@ const QUOTED_REPLY_MARKERS: RegExp[] = [
   /\n_{10,}\s*\n/,
   // Gmail forwards
   /\n-{5,}\s*Forwarded message\s*-{5,}/i,
-  // Quoted header block: "From: …" followed within a few lines by "Subject: …"
-  /\nFrom:\s[^\n]+\n(?:[^\n]+\n){0,4}?Subject:\s[^\n]+/,
+  // Quoted header block: "From: …" (common languages) followed within a few lines by "Subject: …"
+  /\n(?:From|Fra|Från|Von|Van|De|Da|Od):\s[^\n]+\n(?:[^\n]+\n){0,4}?(?:Subject|Emne|Ämne|Betreff|Onderwerp|Objet|Asunto|Assunto|Oggetto|Temat):\s[^\n]+/i,
   // Two or more consecutive ">"-quoted lines
   /\n\s*>[^\n]*\n\s*>[^\n]*/,
 ];

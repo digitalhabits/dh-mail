@@ -64,17 +64,39 @@ function measure() {
   body.style.width = "max-content";
   var naturalBody = body.getBoundingClientRect().width;
   /*
-    The narrowest width, read with every string breakable. What is left is
-    the width of things that have one: a fixed table, a picture.
+    The narrowest width, read with every string breakable and fluid images
+    collapsed. What is left is the width of things that cannot reflow: a
+    fixed table, or an image whose own style refuses to shrink. Fluid images
+    already scale to the bubble via img{max-width:100%;height:auto}, so they
+    must not force the whole message to zoom down.
   */
+  var fluidImages = [];
+  var imgs = body.querySelectorAll("img");
+  for (var i = 0; i < imgs.length; i += 1) {
+    var img = imgs[i];
+    var ics = window.getComputedStyle(img);
+    var maxW = (ics.maxWidth || "").trim();
+    var minW = (ics.minWidth || "").trim();
+    var hasFixedMin = minW !== "" && minW !== "auto" && !/%$/.test(minW) && parseFloat(minW) > 0;
+    if (/%$/.test(maxW) && !hasFixedMin) {
+      img.setAttribute("data-dh-fluid-img", "1");
+      fluidImages.push(img);
+    }
+  }
   body.style.width = "min-content";
-  var breakable = addProbe("*{overflow-wrap:anywhere!important;white-space:normal!important}");
+  var breakable = addProbe(
+    "*{overflow-wrap:anywhere!important;white-space:normal!important}" +
+    "img[data-dh-fluid-img]{width:0!important;max-width:0!important;min-width:0!important}"
+  );
   var styles = window.getComputedStyle(body);
   var rightPadding = parseFloat(styles.paddingRight) || 0;
   var narrowestBody = Math.max(
     body.getBoundingClientRect().width,
     (body.scrollWidth + rightPadding) * zoom
   );
+  for (var j = 0; j < fluidImages.length; j += 1) {
+    fluidImages[j].removeAttribute("data-dh-fluid-img");
+  }
   breakable.remove();
   unpinned.remove();
   body.style.width = heldWidth;

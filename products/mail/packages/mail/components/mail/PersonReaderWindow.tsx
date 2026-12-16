@@ -166,7 +166,8 @@ export function PersonReaderWindow({
       targets.map(async (t) => {
         beforeEach?.(t);
         await Promise.all(copiesOf(t).map((c) => post(path, c)));
-        signalMailChanged(t.account, t.threadId);
+        // Gone from the list: the main window drops the row at once even while paused.
+        signalMailChanged(t.account, t.threadId, true);
         return threadKey(t);
       })
     );

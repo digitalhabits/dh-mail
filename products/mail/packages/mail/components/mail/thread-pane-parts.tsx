@@ -1008,10 +1008,7 @@ function ThreadTitleBlock({
           {headerTitle}
         </h2>
         {watchedWhilePaused ? (
-          <PauseWatchBanner
-            compact={m.compactThreadActions || m.tightToolbar}
-            onStop={toggleWatchWhilePaused}
-          />
+          <PauseWatchBanner compact={m.compactThreadActions || m.tightToolbar} label={m.watchBannerLabel} onStop={toggleWatchWhilePaused} />
         ) : null}
         {/* Its own colour, because the two themes want two answers —
             see `--mail-thread-meta`. Small type on cream needs the
@@ -1234,7 +1231,7 @@ function ThreadActionStrip({
       ) : null}
       {canWatchWhilePaused && !hidden.has("watch") ? (
         <ThreadAction
-          label={t(watchedWhilePaused ? "stopWatchingWhilePaused" : "watchWhilePaused")}
+          label={m.watchActionLabel}
           icon={BellRing}
           className={
             watchedWhilePaused
@@ -1429,6 +1426,7 @@ function ThreadStripEnd({
           pinned={pinned}
           onTogglePin={hidden.has("pin") ? onTogglePin : undefined}
           watched={watchedWhilePaused}
+          watchLabel={m.watchActionLabel}
           onToggleWatch={canWatchWhilePaused && hidden.has("watch") ? toggleWatchWhilePaused : undefined}
           unread={unread}
           onToggleUnread={hidden.has("read") ? onToggleUnread : undefined}

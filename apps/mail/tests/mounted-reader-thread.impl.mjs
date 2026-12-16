@@ -233,8 +233,8 @@ async function main() {
     const railButtons = [...rail.querySelectorAll("button")];
     const replyAt = railButtons.findIndex((b) => b.getAttribute("aria-label") === "Reply to this message");
     assert(replyAt >= 0 && railButtons.indexOf(readerButton()) === replyAt + 1, "right under Reply in the rail");
-    assert.equal(document.querySelectorAll("[data-reader-button]").length, 1, "only the long message has it");
-    pass("the Reader button is in the hover controls, under Reply, on a long message only");
+    assert.equal(document.querySelectorAll("[data-reader-button]").length, 2, "both messages have the Reader button");
+    pass("the Reader button is in the hover controls, under Reply, on every message");
 
     /* The Reader holds the one message it was opened from. */
     clickEl(readerButton());

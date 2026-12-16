@@ -12,6 +12,7 @@
 import { Window } from "happy-dom";
 
 import { htmlHasRemoteImages, sanitizeEmailHtml, stripQuotedHtml } from "@/lib/mail/email-html";
+import { stripQuotedReplies } from "@/lib/email-mime";
 
 import { check, suite } from "./harness.mjs";
 
@@ -158,5 +159,98 @@ suite(async () => {
       orphans.querySelectorAll("ul")[1].querySelectorAll("li").length === 2 &&
       orphans.querySelectorAll("ul")[1].nextElementSibling?.textContent === "After.",
     orphans.body.innerHTML
+  );
+
+  // Polish Outlook reply header (Od: / Wysłano: / Do: / Temat:) inside one block.
+  const polishOneBlock = stripQuotedHtml(
+    "<div>Dear colleagues, here is the proposal.</div>" +
+      "<div><p><b>Od:</b> Jan Kowalski &lt;jan@example.org&gt;<br>" +
+      "<b>Wysłano:</b> Monday, 9 Nov 2026 10:00<br>" +
+      "<b>Do:</b> Team &lt;team@example.org&gt;<br>" +
+      "<b>Temat:</b> Previous call</p></div>" +
+      "<div><p>Earlier Polish thread body</p></div>"
+  );
+  check(
+    "Polish Outlook Od:/Temat: header starts the quote",
+    polishOneBlock.hadQuote &&
+      polishOneBlock.html.includes("here is the proposal") &&
+      !polishOneBlock.html.includes("Earlier Polish thread body"),
+    polishOneBlock.html
+  );
+
+  // Polish Outlook header lines placed in separate sibling <p> elements.
+  const polishSiblingBlocks = stripQuotedHtml(
+    "<div>" +
+      "<p>Dear colleagues, here is the proposal.</p>" +
+      "<p><b>Od:</b> Jan Kowalski &lt;jan@example.org&gt;</p>" +
+      "<p><b>Wysłano:</b> Monday, 9 Nov 2026 10:00</p>" +
+      "<p><b>Do:</b> Team &lt;team@example.org&gt;</p>" +
+      "<p><b>Temat:</b> Previous call</p>" +
+      "<p>Earlier Polish thread body</p>" +
+      "</div>"
+  );
+  check(
+    "Polish Od:/Temat: headers split across sibling paragraphs start the quote",
+    polishSiblingBlocks.hadQuote &&
+      polishSiblingBlocks.html.includes("here is the proposal") &&
+      !polishSiblingBlocks.html.includes("Earlier Polish thread body"),
+    polishSiblingBlocks.html
+  );
+
+  // Polish attribution line above a blockquote.
+  const polishWrote = stripQuotedHtml(
+    "<div>Thanks for the update.</div>" +
+      "<div>Dnia 9 lis 2026 Jan Kowalski napisał(a):</div>" +
+      "<blockquote><div>Old Polish note</div></blockquote>"
+  );
+  check(
+    "Polish napisał(a): attribution line folds with its blockquote",
+    polishWrote.hadQuote &&
+      polishWrote.html.includes("Thanks for the update") &&
+      !polishWrote.html.includes("napisał") &&
+      !polishWrote.html.includes("Old Polish note"),
+    polishWrote.html
+  );
+
+  // Swedish Från:/Ämne: header (non-ASCII start of Subject label).
+  const swedishHeader = stripQuotedHtml(
+    "<div>Ses imorgon.</div><div><b>Från:</b> Bo Lind<br><b>Ämne:</b> Möte</div><div>Tidigare text</div>"
+  );
+  check(
+    "Swedish Från:/Ämne: header starts the quote",
+    swedishHeader.hadQuote && !swedishHeader.html.includes("Tidigare text"),
+    swedishHeader.html
+  );
+
+  // Plain-text sibling strips Polish Od:/Temat: header too.
+  const polishPlain = stripQuotedReplies(
+    "Dear colleagues, here is the note.\n\nOd: Jan Kowalski <jan@example.org>\nWysłano: Monday\nTemat: Call\nOld body"
+  );
+  check(
+    "stripQuotedReplies cuts Polish Od:/Temat: headers",
+    polishPlain === "Dear colleagues, here is the note.",
+    polishPlain
+  );
+
+  // Orphaned #appendonsend in a newly composed / re-sent message must not fold the body.
+  const orphanAppend = stripQuotedHtml(
+    "<div><p>Dear all,</p><div id=\"appendonsend\"></div><p>Here are the photos from Friday with a working link.</p></div>"
+  );
+  check(
+    "an orphaned #appendonsend with prose after it does not fold the message",
+    !orphanAppend.hadQuote && orphanAppend.html.includes("working link"),
+    orphanAppend.html
+  );
+
+  // A real Outlook reply with #appendonsend followed by <hr> and #divRplyFwdMsg still folds.
+  const realOutlookReply = stripQuotedHtml(
+    '<div><p>Sounds great, see you then.</p><div id="appendonsend"></div><hr><div id="divRplyFwdMsg">From: Bo</div><p>Original message</p></div>'
+  );
+  check(
+    "a real Outlook reply with #appendonsend and <hr> still folds the quoted history",
+    realOutlookReply.hadQuote &&
+      realOutlookReply.html.includes("Sounds great") &&
+      !realOutlookReply.html.includes("Original message"),
+    realOutlookReply.html
   );
 });

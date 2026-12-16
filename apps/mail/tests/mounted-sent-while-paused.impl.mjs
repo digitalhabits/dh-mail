@@ -28,11 +28,26 @@ setMailApiTransport(async (path) => {
       headers: { "Content-Type": "application/json" },
     });
   }
+  if (url.pathname === "/api/mail/snoozed") {
+    if (url.searchParams.get("q")) {
+      asked.push({
+        folder: "snoozed",
+        account: url.searchParams.get("account"),
+        q: url.searchParams.get("q"),
+        includeDeleted: false,
+        includeHidden: false,
+      });
+    }
+    return new Response(JSON.stringify({ success: true, threads: [], nextCursor: null }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (url.pathname === "/api/mail/threads") {
     asked.push({
       folder: url.searchParams.get("folder") ?? "inbox",
       account: url.searchParams.get("account"),
       q: url.searchParams.get("q"),
+      includeDeleted: url.searchParams.get("includeDeleted") === "1",
       includeHidden: url.searchParams.get("includeHidden") === "1",
     });
   }
@@ -215,6 +230,56 @@ async function walk() {
     assert.ok(!off.some((r) => r.includeHidden), "and does not ask the server for hidden mailboxes");
     localStorage.removeItem("mail-search-hidden-mailboxes");
     pass("a search reaches a hidden mailbox unless turned off");
+  }
+
+  // Searching on Snoozed forwards `q` to /api/mail/snoozed.
+  {
+    const reqs = await mount({ folder: "snoozed", accounts: [LIVE], pauseState: { quietHours: [] }, noneFetching: false, search: "nora" });
+    assert.ok(reqs.some((r) => r.folder === "snoozed" && r.q === "nora"), "Snoozed search forwards q to /api/mail/snoozed");
+    pass("searching on Snoozed forwards the query to /api/mail/snoozed");
+  }
+
+  // Toggling searchDeleted changes listCacheKey and re-fetches with includeDeleted=1.
+  {
+    let latestData = null;
+    function DeletedToggleProbe() {
+      latestData = useThreadListData({
+        viewerId: "viewer-del",
+        pageSnapKey: "snap-del",
+        initialList: null,
+        accountCount: 1,
+        accountEmails: [LIVE],
+        mailboxScopeEmails: [],
+        folder: "inbox",
+        activeFolder: null,
+        debouncedSearch: "nora",
+        searchScopeKey: "all",
+        pauseState: { quietHours: [] },
+        noneFetching: false,
+        mailSurfaceRef: { current: null },
+        reconcileSelection: () => {},
+      });
+      return null;
+    }
+    asked = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    root.render(React.createElement(DeletedToggleProbe));
+    await sleep(150);
+    const keyOff = latestData.listCacheKey;
+    asked = [];
+    latestData.setSearchDeleted(true);
+    await sleep(150);
+    const keyOn = latestData.listCacheKey;
+    assert.notEqual(keyOff, keyOn, "listCacheKey distinguishes searchDeleted off vs on");
+    assert.ok(
+      asked.some((r) => r.q === "nora" && r.includeDeleted === true),
+      "toggling searchDeleted triggers a fresh search with includeDeleted=1"
+    );
+    root.unmount();
+    host.remove();
+    pass("toggling Include deleted mail changes the client cache key and re-fetches");
   }
 }
 

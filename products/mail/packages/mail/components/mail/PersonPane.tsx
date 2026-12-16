@@ -12,7 +12,12 @@ import { type PersonRow } from "@/lib/mail/person-participants";
 import { MailDotIcon } from "@/components/mail/MailDotIcon";
 import { usePinchZoom } from "@/components/mail/use-mail-layout";
 import { ZoomTextSize } from "@/components/mail/ZoomControls";
-import { Archive, Trash2 } from "lucide-react";
+import { Archive, BellRing, Trash2 } from "lucide-react";
+import { PauseWatchBanner } from "@/components/mail/pause-watch-banner";
+import { useMailPause } from "@/components/mail/use-mail-pause";
+import { togglePersonWatchWithChallenge, usePausedPersonWatches } from "@/components/mail/use-paused-watches";
+import { isPersonWatchedWhilePaused, personRowWatchTarget } from "@/lib/mail/pause-watch";
+import { mailPauseVerdictForAccount } from "@/lib/mail/quiet-hours";
 import { TrashForeverIcon } from "@/components/mail/TrashForeverIcon";
 import { threadDraftKey } from "@/lib/mail/local-drafts";
 import { threadKey } from "@/lib/mail/thread-copies";
@@ -102,6 +107,27 @@ export function PersonPane({
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [peopleExpanded, setPeopleExpanded] = React.useState(false);
   const shortcuts = useMailShortcuts();
+  const { state: pauseState, now: pauseNow } = useMailPause();
+  const pausedPersonWatches = usePausedPersonWatches();
+  const watchTarget = React.useMemo(() => personRowWatchTarget(row), [row]);
+  const watchedWhilePaused = React.useMemo(
+    () => Boolean(pausedPersonWatches.length && isPersonWatchedWhilePaused(row.key)),
+    [pausedPersonWatches, row.key]
+  );
+  const anyAccountPaused = watchTarget.accounts.some(
+    (email) => mailPauseVerdictForAccount(pauseState, email, pauseNow).paused
+  );
+  const watchBannerLabel = say(
+    row.isGroup ? "watchingGroupWhilePaused" : "watchingPersonWhilePaused"
+  );
+  const watchActionLabel = say(
+    row.isGroup
+      ? watchedWhilePaused ? "stopWatchingGroupWhilePaused" : "watchGroupWhilePaused"
+      : watchedWhilePaused ? "stopWatchingPersonWhilePaused" : "watchPersonWhilePaused"
+  );
+  const toggleWatchWhilePaused = React.useCallback(() => {
+    void togglePersonWatchWithChallenge(watchTarget);
+  }, [watchTarget]);
 
   /**
    * The same two keys the reader answers, about everything here.
@@ -218,9 +244,14 @@ export function PersonPane({
           <div className="flex items-start gap-4 [--mail-person-stack-ring:var(--mail-thread)]">
             <PersonAvatar row={row} size={48} />
             <div className="min-w-0">
-              <h2 className="truncate font-serif text-2xl font-bold text-[var(--mail-thread-fg)]">
-                {row.name}
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate font-serif text-2xl font-bold text-[var(--mail-thread-fg)]">
+                  {row.name}
+                </h2>
+                {watchedWhilePaused ? (
+                  <PauseWatchBanner label={watchBannerLabel} onStop={toggleWatchWhilePaused} />
+                ) : null}
+              </div>
               <div className="mt-0.5 text-xs">
                 {shownPeople.map((person) => {
                   const name = person.name.trim();
@@ -308,6 +339,20 @@ export function PersonPane({
                 ? say("markAllAsRead", { count })
                 : say("markAsUnread")}
             </button>
+            {anyAccountPaused && watchTarget.emails.length > 0 ? (
+              <button
+                type="button"
+                className={cn(
+                  THREAD_ACTION_CLASS,
+                  PERSON_ACTION_CLASS,
+                  watchedWhilePaused && "text-[var(--mail-accent)]"
+                )}
+                onClick={toggleWatchWhilePaused}
+              >
+                <BellRing aria-hidden />
+                {watchActionLabel}
+              </button>
+            ) : null}
             {inTrash ? null : (
               <>
                 <button

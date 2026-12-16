@@ -18,6 +18,8 @@
  * No React here, so a suite can read it.
  */
 
+import { threadKey } from "@/lib/mail/thread-copies";
+
 /** Which rows are hidden until when, and the view each was hidden in. */
 export type HiddenRows = {
   until: Map<string, number>;
@@ -55,4 +57,24 @@ export function rowIsHidden(hidden: HiddenRows, key: string, view: string, now: 
   if (until == null || until <= now) return false;
   const madeIn = hidden.view.get(key);
   return madeIn == null || madeIn === view;
+}
+
+/** Whether a thread summary or any copy folded into it is hidden in `view` now. */
+export function summaryIsHidden(
+  hidden: HiddenRows,
+  row: { account: string; threadId: string; alsoIn?: { account: string; threadId: string }[] },
+  view: string,
+  now: number
+): boolean {
+  if (rowIsHidden(hidden, threadKey(row), view, now)) return true;
+  return row.alsoIn?.some((c) => rowIsHidden(hidden, threadKey(c), view, now)) ?? false;
+}
+
+/** Drop rows from hidden mailboxes or soft-hidden in `view` now. */
+export function filterVisibleSummaryRows<
+  T extends { account: string; threadId: string; alsoIn?: { account: string; threadId: string }[] },
+>(rows: readonly T[], visibleEmails: readonly string[], hidden: HiddenRows, view: string, now = Date.now()): T[] {
+  pruneHiddenRows(hidden, now);
+  const visible = new Set(visibleEmails.map((email) => email.toLowerCase()));
+  return rows.filter((row) => visible.has(row.account.toLowerCase()) && !summaryIsHidden(hidden, row, view, now));
 }

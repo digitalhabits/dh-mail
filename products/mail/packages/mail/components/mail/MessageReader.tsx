@@ -25,7 +25,9 @@
  */
 
 import { UndoSlotFoot } from "@/components/mail/undo-slot-row";
-import { TextSizePopover } from "@/components/mail/ZoomControls";
+import { AA_BUTTON_CLASS, TextSizePopover } from "@/components/mail/ZoomControls";
+import { THREAD_ACTION_CLASS } from "@/components/mail/thread-actions";
+import { Button } from "@/components/ui/button";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, CornerUpLeft, Forward, ReplyAll } from "lucide-react";
@@ -39,11 +41,9 @@ import { currentMailLocale, useMailT } from "@/lib/mail/i18n";
 import { htmlHasOwnLayout } from "@/lib/mail/reader-parts";
 import {
   READER_TEXT_SIZES,
-  useReaderLineCutoff,
   useReaderTextSize,
   useReaderWidth,
 } from "@/lib/mail/reader-settings";
-import { useRenderedLines } from "@/components/mail/use-rendered-lines";
 import { ReaderWidthHandles } from "@/components/mail/reader-width-handles";
 import { paintSearchHits } from "@/lib/mail/search-highlight";
 import { useMailColorMode } from "@/lib/mail/theme";
@@ -155,7 +155,7 @@ function ReaderBody({
 }
 
 /** The "Aa" button and its two steps, smaller and bigger: as the thread's, with the reader's own sizes. */
-export function ReaderTextSize() {
+export function ReaderTextSize({ className }: { className?: string } = {}) {
   const t = useMailT();
   const [index, setIndex] = useReaderTextSize();
   return (
@@ -166,14 +166,23 @@ export function ReaderTextSize() {
       canBigger={index < READER_TEXT_SIZES.length - 1}
       onSmaller={() => setIndex(index - 1)}
       onBigger={() => setIndex(index + 1)}
+      className={className}
     />
   );
 }
 
 /**
- * The top bar: a real Back button on the left, clear of the window's
- * traffic lights (`.mail-reader-topbar` in mail.css), and the text size on
- * the right. Who sent each message and when is over its bubble.
+ * Surface for controls that float over the scrolling message, so they stay
+ * legible even when a wide white newsletter passes behind them.
+ */
+const FLOATING_TOP_BUTTON_CLASS =
+  "pointer-events-auto border border-[var(--mail-field-border)] bg-[var(--mail-thread)] shadow-sm";
+
+/**
+ * Floating top controls: the ordinary full-screen reader's Back icon button
+ * on the left, clear of the window's traffic lights (`.mail-reader-topbar`
+ * in mail.css), and the text size on the right. No solid bar behind them,
+ * so the message scrolls all the way to the top edge of the window.
  */
 function ReaderTopBar({
   backRef,
@@ -183,19 +192,27 @@ function ReaderTopBar({
   onClose: () => void;
 }) {
   const t = useMailT();
+  const backLabel = `${t("readerBack")} (Esc)`;
   return (
-    <div className="mail-reader-topbar flex shrink-0 items-center justify-between gap-3 py-3 pr-5">
-      <button
+    <div
+      data-reader-topbar
+      className="mail-reader-topbar pointer-events-none absolute inset-x-0 top-0 z-20 flex h-11 items-center justify-between gap-3"
+      style={{ paddingRight: "var(--mail-titlebar-right, 1.25rem)" }}
+    >
+      <Button
         ref={backRef}
         type="button"
+        variant="ghost"
+        size="icon"
+        data-reader-back
+        aria-label={backLabel}
+        title={backLabel}
         onClick={onClose}
-        className="flex items-center gap-2 rounded-control border border-stone-200 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-100"
+        className={cn(THREAD_ACTION_CLASS, FLOATING_TOP_BUTTON_CLASS)}
       >
-        <ArrowLeft className="h-4 w-4" aria-hidden />
-        <span>{t("readerBack")}</span>
-        <kbd className="rounded border border-stone-300 px-1 font-sans text-[10px] font-normal text-stone-500">Esc</kbd>
-      </button>
-      <ReaderTextSize />
+        <ArrowLeft />
+      </Button>
+      <ReaderTextSize className={cn(AA_BUTTON_CLASS, FLOATING_TOP_BUTTON_CLASS)} />
     </div>
   );
 }
@@ -365,13 +382,13 @@ export function MessageReader(props: MessageReaderProps) {
     >
       <ReaderTopBar backRef={backRef} onClose={props.onClose} />
       {/* The thread, and under it the composer when one is open. The
-          thread stays readable and scrolls above it. */}
+          thread stays readable and scrolls all the way to the top edge. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div data-reader-scroller className="min-h-0 flex-1 overflow-y-auto">
         {/* One column for everything, so the note, the forward line and
             the mail share one left edge. */}
         <article
-          className={cn("relative mx-auto w-full px-6 pt-6", place.here ? "pb-8" : "pb-32")}
+          className={cn("relative mx-auto w-full px-6 pt-14", place.here ? "pb-8" : "pb-32")}
           style={{ zoom, maxWidth: readerWidth }}
         >
           <ReaderWidthHandles width={readerWidth} zoom={zoom} onWidth={setReaderWidth} />
@@ -389,7 +406,7 @@ export function MessageReader(props: MessageReaderProps) {
           className={cn(
             "mx-auto flex min-h-0 w-full flex-col",
             place.here && "mail-reader-composer-in",
-            coverMessage && "absolute inset-x-0 inset-y-0"
+            coverMessage && "absolute inset-x-0 inset-y-0 pt-12"
           )}
         />
       ) : null}
@@ -451,13 +468,11 @@ export type BubbleReaderInput = Omit<ReaderEntry, "id" | "shownText" | "shownHtm
 /**
  * The Reader as one bubble uses it.
  *
- * - `onOpen`, for the button in the bubble's rail, when the body is longer
- *   than the cutoff in Settings > Reading.
+ * - `onOpen`, for the Reader button in the bubble's hover rail.
  * - `reader`, the Reader while it is open.
  *
- * Every bubble puts its message in the thread's list for the Reader, long
- * or short. Off in a chat window and on a message of ours still on its way
- * out.
+ * Shown on every settled message, long or short. Off in a chat window and
+ * on a message of ours still on its way out.
  */
 export function useBubbleReader(input: BubbleReaderInput): {
   onOpen?: () => void;
@@ -468,10 +483,6 @@ export function useBubbleReader(input: BubbleReaderInput): {
   const off = inChatWindow || outgoing;
   const onForward = outgoing ? undefined : input.onForward;
   const foldedHtml = htmlSplit?.hadQuote ? htmlSplit.html : (message.bodyHtml ?? "");
-  const html = Boolean(message.bodyHtml);
-  const [cutoff] = useReaderLineCutoff();
-  const shownText = showQuoted ? fullText : foldedText;
-  const lines = useRenderedLines(input.bodyBoxRef, zoom, html, html ? input.shownHtml : shownText);
   const reader = useReaderOpen(input.bubbleRef, input.findScroller);
   const composer = useReaderComposer();
   const entry = React.useMemo<ReaderEntry>(
@@ -493,7 +504,7 @@ export function useBubbleReader(input: BubbleReaderInput): {
   );
   if (off) return { reader: null };
   return {
-    onOpen: lines > cutoff ? reader.openReader : undefined,
+    onOpen: reader.openReader,
     reader: reader.open ? (
       <MessageReader
         opened={entry}

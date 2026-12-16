@@ -12,6 +12,11 @@ import "server-only";
 
 import { localStoreComplete, queueLocalAction } from "@/lib/mail/local-store";
 import { pauseCutOffForThread, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
+import {
+  isSenderWatchedBySinglePerson,
+  isStoredThreadWatchedByPerson,
+  isThreadExternalsWatchedByPerson,
+} from "@/lib/mail/pause-watch";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { isAppPasswordGmail } from "@/lib/gmail/accounts";
 import { mailStore } from "@/lib/mail/store";
@@ -90,6 +95,7 @@ function ownInMailbox(row: StoredWithBody, mailbox: string): boolean {
  * mailbox's own messages and drafts always show.
  */
 function withoutHeldBack(account: string, rows: StoredWithBody[]): StoredWithBody[] {
+  if (isStoredThreadWatchedByPerson(account, rows)) return rows;
   const cuts = new Map<string, number | null>();
   const cutFor = (mailbox: string, tid: string) => {
     const key = `${mailbox.toLowerCase()}|${tid}`;
@@ -99,6 +105,7 @@ function withoutHeldBack(account: string, rows: StoredWithBody[]): StoredWithBod
   const openThreadId = rows.find((r) => !r.copy)?.threadId ?? rows[0]?.threadId ?? "";
   const openCut = openThreadId ? cutFor(account, openThreadId) : null;
   return rows.filter((r) => {
+    if (isSenderWatchedBySinglePerson(r.fromEmail)) return true;
     const owner = r.copy?.account ?? account;
     const tid = r.copy?.threadId ?? r.threadId;
     if (!shownUnderCutOff({ sentAt: r.sentAt, own: ownInMailbox(r, owner) }, cutFor(owner, tid))) {
@@ -124,6 +131,7 @@ function withoutHeldBack(account: string, rows: StoredWithBody[]): StoredWithBod
  * newest message that shows.
  */
 export function detailWithoutHeldBack(detail: MailThreadDetail): { detail: MailThreadDetail; held: number } {
+  if (isThreadExternalsWatchedByPerson(detail)) return { detail, held: 0 };
   const cuts = new Map<string, number | null>();
   const cutFor = (mailbox: string) => {
     const key = mailbox.toLowerCase();
@@ -132,6 +140,7 @@ export function detailWithoutHeldBack(detail: MailThreadDetail): { detail: MailT
   };
   const openCut = cutFor(detail.account);
   const messages = detail.messages.filter((m) => {
+    if (isSenderWatchedBySinglePerson(m.fromEmail)) return true;
     const owner = m.account ?? detail.account;
     // A message with no date cannot be placed: it is held back.
     const sentAtRaw = m.sentAt ? Date.parse(m.sentAt) : Infinity;

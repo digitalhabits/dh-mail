@@ -34,6 +34,7 @@ export function ThreadToolbarOverflow({
   pinned,
   onTogglePin,
   watched,
+  watchLabel,
   onToggleWatch,
   unread,
   onToggleUnread,
@@ -65,6 +66,7 @@ export function ThreadToolbarOverflow({
   pinned: boolean;
   onTogglePin?: () => void;
   watched?: boolean;
+  watchLabel?: string;
   onToggleWatch?: () => void;
   unread: boolean;
   onToggleUnread?: () => void;
@@ -203,7 +205,7 @@ export function ThreadToolbarOverflow({
               )}
               aria-hidden
             />
-            {t(watched ? "stopWatchingWhilePaused" : "watchWhilePaused")}
+            {watchLabel ?? t(watched ? "stopWatchingWhilePaused" : "watchWhilePaused")}
           </button>
         ) : null}
         {onMoveToFolder ? (

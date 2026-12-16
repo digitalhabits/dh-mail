@@ -255,7 +255,7 @@ async function main() {
       "I can bring the ladder on Friday.",
       "with the words written before"
     );
-    clickEl(buttonsIn(reader()).find((b) => /^Back to thread/.test((b.textContent || "").trim())));
+    clickEl(reader().querySelector("[data-reader-back]"));
     assert(await waitFor(() => !reader()), "Back to thread closes the Reader");
     assert(await waitFor(() => editorIn(document)), "the composer is in the thread");
     assert.equal(editorWords(), "I can bring the ladder on Friday.", "with the words kept");

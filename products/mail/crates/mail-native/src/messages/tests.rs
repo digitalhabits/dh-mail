@@ -1218,3 +1218,63 @@ fn pause_cut_off_exempts_watched_threads_while_holding_back_others() {
     "search still hides post-cut-off mail in unwatched threads"
   );
 }
+
+#[test]
+fn search_include_deleted_and_scoped_folder_views() {
+  let db = db();
+  let mut in_inbox = msg("m-inbox", "t-inbox", 1, 1_000, &[INBOX]);
+  in_inbox.subject = "Nora plan inbox".into();
+  let mut in_archived = msg("m-archived", "t-archived", 2, 2_000, &[]);
+  in_archived.subject = "Nora plan archived".into();
+  let mut in_trash = msg("m-trash", "t-trash", 3, 3_000, &[TRASH]);
+  in_trash.subject = "Nora plan trash".into();
+  let mut in_spam = msg("m-spam", "t-spam", 4, 4_000, &[SPAM]);
+  in_spam.subject = "Nora plan spam".into();
+  db.messages_upsert("vera@example.com", &[in_inbox, in_archived, in_trash, in_spam]).unwrap();
+
+  let ids = |args: Value| -> Vec<String> {
+    let res = db.messages_search(&args).unwrap();
+    let mut list: Vec<String> = res["threads"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|t| t["threadId"].as_str().unwrap().to_string())
+      .collect();
+    list.sort();
+    list
+  };
+
+  // Default search excludes Trash and Spam, keeping Inbox and Archived.
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora" })),
+    vec!["t-archived", "t-inbox"]
+  );
+
+  // Include deleted mail in search keeps BOTH normal mail and Trash/Spam (not Trash alone).
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora", "includeDeleted": true })),
+    vec!["t-archived", "t-inbox", "t-spam", "t-trash"]
+  );
+
+  // Searching inside Trash finds Trash mail even when includeDeleted is false.
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora", "view": "trash", "includeDeleted": false })),
+    vec!["t-trash"]
+  );
+
+  // Searching inside Junk finds Spam mail even when includeDeleted is false.
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora", "view": "junk", "includeDeleted": false })),
+    vec!["t-spam"]
+  );
+
+  // Searching inside Archived excludes Inbox, Trash, and Spam even when includeDeleted is true.
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora", "view": "archived", "includeDeleted": false })),
+    vec!["t-archived"]
+  );
+  assert_eq!(
+    ids(json!({ "accounts": ["vera@example.com"], "q": "Nora", "view": "archived", "includeDeleted": true })),
+    vec!["t-archived"]
+  );
+}

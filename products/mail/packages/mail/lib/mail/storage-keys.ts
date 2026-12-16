@@ -220,6 +220,8 @@ export const PAUSE_OPTIONS_KEY = "redd-plan-mail-pause-options";
 export const MAIL_LAST_LIVE_READ_KEY = "dh-mail-last-live-read";
 /** Threads allowed to receive replies while their mailbox is paused. Local. */
 export const MAIL_PAUSE_WATCH_KEY = "dh-mail-pause-watch";
+/** People and groups allowed through while mailboxes are paused. Local. */
+export const MAIL_PAUSE_PEOPLE_WATCH_KEY = "dh-mail-pause-people-watch";
 /** The missed scheduled messages that the app asked about. Session. */
 export const MISSED_SCHEDULED_ASKED_KEY = "mail-missed-scheduled-asked";
 

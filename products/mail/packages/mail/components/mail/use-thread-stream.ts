@@ -36,8 +36,11 @@ import {
 import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
 import { notifyWatchedThreadDetail } from "@/lib/mail/pause-watch-sync";
 import { useThreadNewsRead } from "@/components/mail/use-thread-news-read";
-import { isThreadWatchedWhilePaused } from "@/lib/mail/pause-watch";
-import { usePausedWatches } from "@/components/mail/use-paused-watches";
+import {
+  isThreadDetailWatchedByPerson,
+  isThreadWatchedWhilePaused,
+} from "@/lib/mail/pause-watch";
+import { usePausedPersonWatches, usePausedWatches } from "@/components/mail/use-paused-watches";
 import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
 import {
   mergeNewestThreadPage,
@@ -1031,14 +1034,17 @@ export function useStreamLatest({
       cancelled = true;
     };
   }, [refreshToken, account, threadId, messageCount, setThread, seenRefreshToken]);
-  // When the reader marks this open thread "Let replies come through while paused",
-  // fetch the newest page immediately so any held-back reply appears. When they
-  // stop it, drop held-back messages from the stream at once.
+  // When the reader marks this open thread (or its person/group) to come through
+  // while paused, fetch the newest page immediately so any held-back reply appears.
+  // When they stop it, drop held-back messages from the stream at once.
   const pausedWatches = usePausedWatches();
+  const pausedPersonWatches = usePausedPersonWatches();
   const watchedWhilePaused = React.useMemo(
-    () => isThreadWatchedWhilePaused(account, threadId),
+    () =>
+      isThreadWatchedWhilePaused(account, threadId) ||
+      Boolean(thread && isThreadDetailWatchedByPerson(thread)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pausedWatches, account, threadId]
+    [pausedWatches, pausedPersonWatches, account, threadId, thread]
   );
   const wasWatchedRef = React.useRef(watchedWhilePaused);
   React.useEffect(() => {

@@ -23,7 +23,7 @@ import { bumpMailFolderCount } from "@/components/mail/MailFolders";
 import { unpinMailThread } from "@/lib/mail/pins";
 import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/pause-watch";
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
-import { threadKey, withRowsBack } from "@/lib/mail/thread-copies";
+import { everyCopy, everyCopyOfEach, threadKey, withRowsBack } from "@/lib/mail/thread-copies";
 import { mailSay } from "@/lib/mail/i18n";
 import type { MailThreadSummary } from "@/lib/mail/types";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
@@ -142,10 +142,7 @@ export function useBatchActions({
    */
   const archivePerson = React.useCallback(
     async (row: PersonRow) => {
-      const targets = row.threads.map((t) => ({
-        account: t.account,
-        threadId: t.threadId,
-      }));
+      const targets = everyCopyOfEach(row.threads, threads);
       if (!targets.length) return;
       const before = threads;
 
@@ -160,9 +157,12 @@ export function useBatchActions({
 
       const targetKeys = targets.map((t) => threadKey(t));
       for (const th of row.threads) {
-        noteWatchedThreadArchived(th.account, th.threadId, th.lastAt ? Date.parse(th.lastAt) : undefined);
+        const archivedAt = th.lastAt ? Date.parse(th.lastAt) : undefined;
+        for (const copy of everyCopy(th, threads)) {
+          noteWatchedThreadArchived(copy.account, copy.threadId, archivedAt);
+        }
       }
-      for (const rowKey of targetKeys) removeThread(rowKey);
+      removeThread(targetKeys[0], targetKeys);
       hideRemovedRows(targetKeys);
       if (wasOpen) landOnPerson(successor);
 
@@ -178,7 +178,7 @@ export function useBatchActions({
       // The confirmation stands at once, where the rows were: they have
       // already left. Its Undo waits for the requests (2026-10-27).
       // On the stack too, as `trashPerson` is: Command+Z takes it back.
-      const archived = targets.length;
+      const archived = row.threads.length;
       const undoId = pushBatchUndo(
         archived === 1
           ? `Conversation with ${row.name} archived`
@@ -234,10 +234,7 @@ export function useBatchActions({
    */
   const trashPerson = React.useCallback(
     async (row: PersonRow) => {
-      const targets = row.threads.map((t) => ({
-        account: t.account,
-        threadId: t.threadId,
-      }));
+      const targets = everyCopyOfEach(row.threads, threads);
       if (!targets.length) return;
       const before = threads;
 
@@ -253,7 +250,7 @@ export function useBatchActions({
         unwatchThreadWhilePaused(target.account, target.threadId);
         invalidateCachedMailThread(target.account, target.threadId);
       }
-      for (const rowKey of targetKeys) removeThread(rowKey);
+      removeThread(targetKeys[0], targetKeys);
       hideRemovedRows(targetKeys);
       if (wasOpen) landOnPerson(successor);
 
@@ -272,11 +269,12 @@ export function useBatchActions({
       // where these have gone, and the dialog said so — this is the quick
       // way back for the answer given half a second ago. On the stack too,
       // so Command+Z is the same way back.
+      const conversationCount = row.threads.length;
       const undoId = pushBatchUndo(
-        targets.length === 1
+        conversationCount === 1
           ? mailSay("conversationDeletedWith", { name: row.name })
           : mailSay("conversationsDeletedWith", {
-              count: targets.length,
+              count: conversationCount,
               name: row.name,
             }),
         takeBack(sending, "/api/mail/untrash", targets, () => {
@@ -330,10 +328,7 @@ export function useBatchActions({
   const actOnSelection = React.useCallback(
     async (kind: "archive" | "trash") => {
       const picked = selectedThreadsNow();
-      const targets = picked.map((t) => ({
-        account: t.account,
-        threadId: t.threadId,
-      }));
+      const targets = everyCopyOfEach(picked, threads);
       if (!targets.length) return;
       const before = threads;
       const people = viewMode === "people";
@@ -348,10 +343,13 @@ export function useBatchActions({
         }
       } else {
         for (const th of picked) {
-          noteWatchedThreadArchived(th.account, th.threadId, th.lastAt ? Date.parse(th.lastAt) : undefined);
+          const archivedAt = th.lastAt ? Date.parse(th.lastAt) : undefined;
+          for (const copy of everyCopy(th, threads)) {
+            noteWatchedThreadArchived(copy.account, copy.threadId, archivedAt);
+          }
         }
       }
-      for (const rowKey of targetKeys) removeThread(rowKey);
+      removeThread(targetKeys[0], targetKeys);
       hideRemovedRows(targetKeys);
       clearMultiSelection();
       openAfterSelection(successor);
@@ -362,8 +360,8 @@ export function useBatchActions({
       // The conversations, in the by-person view too: "3 people deleted"
       // said something that did not happen.
       const noun = mailSay(
-        targets.length === 1 ? "conversationOne" : "conversationsMany",
-        { count: targets.length }
+        picked.length === 1 ? "conversationOne" : "conversationsMany",
+        { count: picked.length }
       );
       const sending = Promise.allSettled(
         targets.map((t) =>

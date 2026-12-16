@@ -21,7 +21,6 @@ import { readUsagePingEnabled, writeUsagePingEnabled } from "@/lib/mail/usage-pi
 import { useShowFolderCounts, writeShowFolderCounts } from "@/lib/mail/folder-counts-setting";
 import { useShowListPreviews, writeShowListPreviews } from "@/lib/mail/list-previews-setting";
 import { SettingsGroup, SettingsLanguageRow, SettingsPane, SettingsTextSizeRow, SettingsRow, SettingsToggle } from "@/components/mail/settings-ui";
-import { ReaderLinesSetting } from "@/components/mail/reader-lines-setting";
 import { TeamReadingSettings } from "@/components/mail/team-layer";
 import { DraftsFolderSetting } from "@/components/mail/drafts-folder-setting";
 import { useMailT, type MailStringKey } from "@/lib/mail/i18n";
@@ -336,7 +335,6 @@ export function MailLayoutMenu({
               />
             }
           />
-          <ReaderLinesSetting />
           <ListPreviewsSetting />
           <SettingsRow
             label={t("showFolderCounts")}

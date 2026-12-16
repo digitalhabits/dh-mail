@@ -6,14 +6,21 @@
 import {
   WATCH_TTL_MS,
   accountHasPauseControl,
+  isPersonWatchedWhilePaused,
+  isThreadSummaryWatchedByPerson,
   isThreadWatchedWhilePaused,
+  listPausedPersonWatches,
   listPausedWatches,
   pendingWatchesFor,
+  personWatchSearchQuery,
   resetPausedWatchesCache,
   resolvePendingWatch,
+  togglePersonWatchWhilePaused,
   toggleThreadWatchWhilePaused,
   unwatchAccount,
+  unwatchPersonWhilePaused,
   unwatchThreadWhilePaused,
+  watchPersonWhilePaused,
   watchThreadWhilePaused,
   watchedThreadIdsFor,
 } from "@/lib/mail/pause-watch";
@@ -35,6 +42,7 @@ import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
 import {
   MAIL_LAST_LIVE_READ_KEY,
   MAIL_PAUSE_KEY,
+  MAIL_PAUSE_PEOPLE_WATCH_KEY,
   MAIL_PAUSE_WATCH_KEY,
 } from "@/lib/mail/storage-keys";
 import { check, suite } from "./harness.mjs";
@@ -587,4 +595,174 @@ suite(async () => {
     rollbackWatchedRow(watchedRepliedDetail, inflatedRow, true) === null
   );
   window.localStorage.removeItem(MAIL_PAUSE_WATCH_KEY);
+
+  // 8. Person and group pause watches: CRUD, expiry, exact matching, and detail exemption.
+  const personWatch = watchPersonWhilePaused({
+    key: "alma@example.org",
+    name: "Alma Lind",
+    isGroup: false,
+    emails: ["Alma@Example.org"],
+    now,
+  });
+  check("watchPersonWhilePaused stores normalized person watch", personWatch !== null && isPersonWatchedWhilePaused("alma@example.org", now));
+  check(
+    "personWatchSearchQuery formats from: query",
+    personWatchSearchQuery({ emails: ["alma@example.org", "bo@example.org"] }) ===
+      "from:alma@example.org OR from:bo@example.org"
+  );
+  check(
+    "single-person watch matches 1:1 thread with that person",
+    isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-p1", liveReplyAt, {
+        fromName: "Alma Lind",
+        fromEmail: "alma@example.org",
+        externalParticipants: [{ name: "Alma Lind", email: "alma@example.org" }],
+      }),
+      now
+    )
+  );
+  check(
+    "single-person watch matches group thread when watched person is the sender",
+    isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-p2", liveReplyAt, {
+        fromName: "Alma Lind",
+        fromEmail: "alma@example.org",
+        externalParticipants: [
+          { name: "Alma Lind", email: "alma@example.org" },
+          { name: "Bo Holm", email: "bo@example.org" },
+        ],
+      }),
+      now
+    )
+  );
+  check(
+    "single-person watch does not match group thread sent by someone else when person is only CC'd",
+    !isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-p3", liveReplyAt, {
+        fromName: "Bo Holm",
+        fromEmail: "bo@example.org",
+        externalParticipants: [
+          { name: "Bo Holm", email: "bo@example.org" },
+          { name: "Alma Lind", email: "alma@example.org" },
+        ],
+      }),
+      now
+    )
+  );
+  check(
+    "detailWithoutHeldBack allows post-cut-off message from single-watched person on CC thread while holding back unwatched sender",
+    (() => {
+      const mixed = makeDetail(ME, "t-mixed-person", [
+        {
+          id: "mp-alma",
+          fromName: "Alma Lind",
+          fromEmail: "alma@example.org",
+          toEmails: [ME, "bo@example.org"],
+          ccEmails: [],
+          sentAt: new Date(liveReplyAt).toISOString(),
+          snippet: "Alma note",
+          bodyText: "Alma note",
+          own: false,
+          unread: true,
+        },
+        {
+          id: "mp-bo",
+          fromName: "Bo Holm",
+          fromEmail: "bo@example.org",
+          toEmails: [ME, "alma@example.org"],
+          ccEmails: [],
+          sentAt: new Date(liveReplyAt + 60_000).toISOString(),
+          snippet: "Bo reply",
+          bodyText: "Bo reply",
+          own: false,
+          unread: true,
+        },
+      ]);
+      // Use real-time pause so detailWithoutHeldBack sees the pause as active.
+      const realNow = Date.now();
+      window.localStorage.setItem(MAIL_PAUSE_KEY, JSON.stringify({ pausedUntil: realNow + 3_600_000, quietHours: [] }));
+      window.localStorage.setItem(MAIL_LAST_LIVE_READ_KEY, JSON.stringify({ [ME]: realNow - 60_000 }));
+      watchPersonWhilePaused({ key: "alma@example.org", name: "Alma Lind", isGroup: false, emails: ["alma@example.org"], now: realNow });
+      const liveMixed = {
+        ...mixed,
+        messages: mixed.messages.map((m, idx) => ({
+          ...m,
+          sentAt: new Date(realNow + (idx + 1) * 1_000).toISOString(),
+        })),
+      };
+      const out = detailWithoutHeldBack(liveMixed);
+      return out.detail.messages.length === 1 && out.detail.messages[0].id === "mp-alma" && out.held === 1;
+    })()
+  );
+
+  // Group watch matches only the exact combination of external participants.
+  unwatchPersonWhilePaused("alma@example.org");
+  check("unwatchPersonWhilePaused clears person watch", !isPersonWatchedWhilePaused("alma@example.org"));
+  watchPersonWhilePaused({
+    key: "group:alma@example.org,bo@example.org",
+    name: "Alma Lind, Bo Holm",
+    isGroup: true,
+    emails: ["bo@example.org", "alma@example.org"],
+    now,
+  });
+  check(
+    "group watch matches exact external participant set regardless of sender",
+    isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-g1", liveReplyAt, {
+        fromName: "Bo Holm",
+        fromEmail: "bo@example.org",
+        externalParticipants: [
+          { name: "Bo Holm", email: "bo@example.org" },
+          { name: "Alma Lind", email: "alma@example.org" },
+        ],
+      }),
+      now
+    )
+  );
+  check(
+    "group watch does not match 1:1 thread with only one member",
+    !isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-g2", liveReplyAt, {
+        fromName: "Alma Lind",
+        fromEmail: "alma@example.org",
+        externalParticipants: [{ name: "Alma Lind", email: "alma@example.org" }],
+      }),
+      now
+    )
+  );
+  check(
+    "group watch does not match larger group with extra member",
+    !isThreadSummaryWatchedByPerson(
+      makeRow(ME, "t-g3", liveReplyAt, {
+        fromName: "Alma Lind",
+        fromEmail: "alma@example.org",
+        externalParticipants: [
+          { name: "Alma Lind", email: "alma@example.org" },
+          { name: "Bo Holm", email: "bo@example.org" },
+          { name: "Cam Park", email: "cam@example.org" },
+        ],
+      }),
+      now
+    )
+  );
+  check(
+    "person/group watch expires after WATCH_TTL_MS",
+    listPausedPersonWatches(now + WATCH_TTL_MS + 1).length === 0
+  );
+  const toggledOn = togglePersonWatchWhilePaused({
+    key: "cam@example.org",
+    name: "Cam Park",
+    isGroup: false,
+    emails: ["cam@example.org"],
+    now,
+  });
+  const toggledOff = togglePersonWatchWhilePaused({
+    key: "cam@example.org",
+    name: "Cam Park",
+    isGroup: false,
+    emails: ["cam@example.org"],
+    now,
+  });
+  check("togglePersonWatchWhilePaused toggles on then off", toggledOn === true && toggledOff === false);
+  window.localStorage.removeItem(MAIL_PAUSE_PEOPLE_WATCH_KEY);
 });
