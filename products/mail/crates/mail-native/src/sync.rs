@@ -38,7 +38,7 @@ mod rows;
 mod tests;
 
 use flush::flush_outbox;
-use rows::fetch_items;
+use rows::{fetch_items, keep_bodies};
 pub use rows::{is_draft_by, labels_from, map_label};
 pub(crate) use rows::row_from;
 
@@ -298,76 +298,6 @@ pub(crate) fn with_on_demand<T>(
   let value = request(&mut client, &boxes)?;
   keep(client, boxes);
   Ok(value)
-}
-
-/// Keep the bodies of these messages, in the folder now selected.
-///
-/// By the message's structure, not the whole message: the server is
-/// asked what the parts are, the text and the small inline pictures are
-/// fetched, and every file is only listed by name, type, size, and
-/// section — fetched when the reader asks for it. Reading whole
-/// messages meant downloading every attachment to keep a paragraph, and
-/// skipping any message over five megabytes, text and all.
-///
-/// Returns how many bodies were kept. A message whose structure the
-/// server will not give is marked skipped.
-fn keep_bodies(
-  db: &MailDb,
-  client: &mut Client,
-  email: &str,
-  wanted: &[(String, i64)],
-) -> Result<usize, imap::ImapError> {
-  let mut kept = 0;
-  for chunk in wanted.chunks(10) {
-    let set = chunk.iter().map(|(_, uid)| uid.to_string()).collect::<Vec<_>>().join(",");
-    let structures = client.uid_fetch(&set, "UID BODYSTRUCTURE", None)?;
-    for (message_id, uid) in chunk {
-      let structure = structures
-        .iter()
-        .find(|f| f.uid().map(|u| u as i64 == *uid).unwrap_or(false))
-        .and_then(|f| f.get("BODYSTRUCTURE"));
-      let Some(structure) = structure else {
-        let _ = db.messages_body_skipped(email, message_id);
-        continue;
-      };
-      let plan = crate::mime::plan_parts(&crate::mime::structure_parts(structure));
-      let sections: Vec<String> = plan
-        .text
-        .iter()
-        .chain(plan.html.iter())
-        .chain(plan.inline.iter())
-        .chain(plan.calendars.iter())
-        .map(|p| p.section.clone())
-        .collect();
-      let mut fetched: HashMap<String, Vec<u8>> = HashMap::new();
-      if !sections.is_empty() {
-        let items = sections.iter().map(|s| format!("BODY.PEEK[{s}]")).collect::<Vec<_>>().join(" ");
-        let parts = client.uid_fetch(&uid.to_string(), &format!("UID {items}"), None)?;
-        if let Some(f) = parts.first() {
-          for section in &sections {
-            // By exact name: "BODY[1.1]" is a prefix of "BODY[1.12]".
-            let name = format!("BODY[{section}]");
-            if let Some(bytes) = f.get(&name).and_then(Item::as_bytes) {
-              fetched.insert(section.clone(), bytes);
-            }
-          }
-        }
-      }
-      let parsed = crate::mime::assemble(&plan, &fetched);
-      let body = crate::messages::BodyRow {
-        text: parsed.text,
-        html: parsed.html,
-        inline_images: serde_json::to_value(&parsed.inline_images).unwrap_or(json!({})),
-        attachments: serde_json::to_value(&parsed.attachments).unwrap_or(json!([])),
-      };
-      if let Err(e) = db.bodies_put(email, message_id, &body) {
-        log::warn!("[mail-sync] {email}: could not keep a body: {e}");
-        continue;
-      }
-      kept += 1;
-    }
-  }
-  Ok(kept)
 }
 
 /// Select the folder a row's UID belongs to: All Mail, Trash, or Junk.
@@ -1275,6 +1205,14 @@ fn live_pass(
   last_sweep: &mut Instant,
   sweep_now: bool,
 ) -> Result<bool, SyncError> {
+  // Ask the server to flush pending EXISTS/EXPUNGE updates into the selected
+  // mailbox before UID FETCH. Messages sent from Gmail on the web can
+  // otherwise stay unseen on an already-selected All Mail session until a
+  // later SELECT.
+  let noop_events = client.noop()?;
+  let sweep_now = sweep_now
+    || noop_events.iter().any(|e| matches!(e, imap::IdleEvent::Expunge(_)));
+
   let high_uid = state.highest_uid.unwrap_or(0);
   let mut changed = fetch_new_above(db, client, folder, email, high_uid)?;
 

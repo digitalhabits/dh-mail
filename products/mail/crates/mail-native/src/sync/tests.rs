@@ -173,7 +173,8 @@ fn a_full_sync_then_a_live_pass_with_a_new_message_a_read_flag_and_a_deletion() 
     ("UID SEARCH ALL", "* SEARCH 1 2\r\n{tag} OK\r\n"),
     // Newest first.
     ("UID FETCH 2,1", leak(format!("{}{}{{tag}} OK\r\n", fetched(2, 2, 0x22, 0x20, false, 90, "Second"), fetched(1, 1, 0x11, 0x10, false, 80, "First")))),
-    // The live pass: one new message above the high-water mark …
+    // The live pass: NOOP flushes mailbox state, then one new message above the high-water mark …
+    ("NOOP", "* 3 EXISTS\r\n{tag} OK\r\n"),
     ("UID FETCH 3:*", leak(format!("{}{{tag}} OK\r\n", fetched(3, 3, 0x33, 0x30, false, 120, "Third")))),
     // … the first one read since the baseline …
     ("CHANGEDSINCE", "* 1 FETCH (UID 1 FLAGS (\\Seen) X-GM-LABELS (\"\\\\Inbox\") MODSEQ (150))\r\n{tag} OK\r\n"),
@@ -352,4 +353,39 @@ fn an_action_the_server_refuses_for_good_puts_the_rows_back() {
   assert_eq!(given_up, 1);
   assert!(db.actions_pending(ME).unwrap().is_empty());
   assert_eq!(inbox(&db), 1, "back in the inbox with the labels it had");
+}
+
+#[test]
+fn live_pass_sends_noop_before_fetch_and_sweeps_on_expunge() {
+  let db = MailDb::open_in_memory().unwrap();
+  let folder = all_mail();
+  let stop = AtomicBool::new(false);
+  let stream = fake_server(vec![
+    ("SELECT", select_reply(7, 100)),
+    ("UID SEARCH ALL", "* SEARCH 1 2\r\n{tag} OK\r\n"),
+    (
+      "UID FETCH 2,1",
+      leak(format!(
+        "{}{}{{tag}} OK\r\n",
+        fetched(2, 2, 0x22, 0x20, false, 90, "Second"),
+        fetched(1, 1, 0x11, 0x10, false, 80, "First")
+      )),
+    ),
+    // NOOP reports both an arrival and an expunge even with sweep_now=false.
+    ("NOOP", "* 2 EXPUNGE\r\n* 2 EXISTS\r\n{tag} OK\r\n"),
+    (
+      "UID FETCH 3:*",
+      leak(format!("{}{{tag}} OK\r\n", fetched(2, 3, 0x33, 0x30, true, 120, "Sent on web"))),
+    ),
+    ("CHANGEDSINCE", "{tag} OK\r\n"),
+    // Because NOOP saw EXPUNGE, the deletion sweep runs right away.
+    ("UID SEARCH ALL", "* SEARCH 1 3\r\n{tag} OK\r\n"),
+  ]);
+  let mut client = Client::connect_plain(stream).unwrap();
+
+  let mut state = catch_up(None, &db, &mut client, &folder, ME, &stop, None).unwrap();
+  let mut last_sweep = Instant::now();
+  let changed = live_pass(&db, &mut client, &folder, &mut state, ME, &mut last_sweep, false).unwrap();
+  assert!(changed);
+  assert_eq!(uids_of(&db), vec![1, 3], "NOOP flushed the new message and triggered the expunge sweep");
 }

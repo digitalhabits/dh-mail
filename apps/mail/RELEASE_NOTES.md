@@ -1,5 +1,11 @@
 ## What is new
 
+**Exchange alias watch fix and faster Sync in 0.14.10**
+- When you send a watched email from an Exchange send-as alias, it stays out of a paused inbox until another person replies.
+- When you click Sync or press Command+R, Mail now wakes running Gmail and Outlook sync workers right away.
+- Gmail sync now checks for new mailbox updates before each read. Messages sent from Gmail on the web appear faster.
+- The full-window button is now the last button in the conversation toolbar.
+
 **Pause watches, Reader view, and search fixes in 0.14.9**
 - You can now let mail from a person or group come through while new mail is paused. The right-click option always appears on stacks and conversations.
 - The bell button in the conversation toolbar appears only while new mail is paused.

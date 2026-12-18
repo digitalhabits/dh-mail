@@ -45,7 +45,7 @@ import { RecipientCarryProvider, RecipientField } from "@/components/mail/Recipi
 import { RecipientDropZone, withRecipient } from "@/components/mail/recipient-carry";
 import { SendLaterMenu, sendButtonWord } from "@/components/mail/SendLaterMenu";
 import { formatSnoozeWakeLabel } from "@/components/mail/SnoozeMenu";
-import { DraftAssistMenu, DraftAssistNotes, useAccountAssist } from "@/components/mail/team-layer";
+import { DraftAssistMenu, DraftAssistNotes, SendFollowUpToggle, useAccountAssist } from "@/components/mail/team-layer";
 import { SignatureDialog } from "@/components/mail/SignatureDialog";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
@@ -134,6 +134,8 @@ export function ComposeView(props: ComposeViewProps) {
     setEditorKey,
     setFrom,
     setIncludeSignature,
+    setUpdateRecordsAfterSend,
+    updateRecordsAfterSend,
     setRememberFrom,
     setShowBcc,
     setShowCc,
@@ -192,6 +194,8 @@ export function ComposeView(props: ComposeViewProps) {
       sending={sending}
       onDraft={(hint) => void draftComposeWithAssist(hint)}
       onStopDraft={stopDraft}
+      updateRecordsAfterSend={updateRecordsAfterSend}
+      onUpdateRecordsAfterSend={setUpdateRecordsAfterSend}
     />
   );
   return (
@@ -1004,6 +1008,8 @@ function ComposeMoreMenu({
   sending,
   onDraft,
   onStopDraft,
+  updateRecordsAfterSend,
+  onUpdateRecordsAfterSend,
 }: {
   account: string;
   signature: string | undefined;
@@ -1015,6 +1021,8 @@ function ComposeMoreMenu({
   sending: boolean;
   onDraft: (hint: string) => void;
   onStopDraft: () => void;
+  updateRecordsAfterSend: boolean;
+  onUpdateRecordsAfterSend: (on: boolean) => void;
 }) {
   const t = useMailT();
   // Off for a mailbox whose owner keeps it private (Settings → Accounts).
@@ -1061,6 +1069,12 @@ function ComposeMoreMenu({
         */}
         {mailHasTeamRecords() && assistOn ? (
           <span className="flex flex-col items-start gap-2.5 border-t border-stone-200 pt-2.5">
+            {/* As on a reply: the records' follow-up, once the message has gone. */}
+            <SendFollowUpToggle
+              checked={updateRecordsAfterSend}
+              onChange={onUpdateRecordsAfterSend}
+              disabled={sending}
+            />
             <DraftAssistMenu
               purpose="compose"
               drafting={drafting}

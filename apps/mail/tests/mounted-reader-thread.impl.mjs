@@ -251,6 +251,11 @@ async function main() {
     const toolbarButton = () =>
       [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Show the thread in the whole window");
     assert(await waitFor(toolbarButton), "the toolbar has the button");
+    // The strip's last button, in its corner: after Print and the text size.
+    const strip = toolbarButton().closest(".mail-thread-toolbar");
+    const labelled = [...strip.querySelectorAll("button[aria-label]")].map((el) => el.getAttribute("aria-label"));
+    const at = labelled.indexOf("Show the thread in the whole window");
+    assert(labelled.findIndex((l) => /^print/i.test(l)) < at, `after Print: ${labelled.join(" | ")}`);
     assert(!fullWindow(), "the thread starts in its pane");
     clickEl(toolbarButton());
     assert(await waitFor(fullWindow), "it fills the window");

@@ -10,6 +10,7 @@
  * No React here so unit tests can exercise every branch directly.
  */
 
+import { mailboxAddresses } from "@/lib/mail/exchange-own-addresses";
 import {
   normalizeWatchSubject,
   type PausedThreadWatch,
@@ -17,6 +18,7 @@ import {
 import { detailWithoutHeldBack } from "@/lib/mail/local-thread";
 import { threadKey } from "@/lib/mail/thread-copies";
 import type { MailThreadDetail, MailThreadSummary } from "@/lib/mail/types";
+import { normalizeEmail } from "@/lib/own-addresses";
 
 /** How often watched threads are re-checked while a mailbox is paused. */
 export const WATCHED_POLL_MS = 30_000;
@@ -44,14 +46,20 @@ function normalizeRfcId(raw: string | null | undefined): string {
   return (raw ?? "").trim().toLowerCase();
 }
 
-/** True only when the message came from this mailbox address itself. */
+/**
+ * True when the message came from this mailbox — either its connected address
+ * or one of its known aliases (for example an Exchange send-as address) —
+ * matching with Gmail dot/+tag normalization.
+ */
 function isFromThisMailbox(
   m: { fromEmail?: string },
   mailboxAccount: string
 ): boolean {
-  const sender = (m.fromEmail ?? "").trim().toLowerCase();
-  const mailbox = mailboxAccount.trim().toLowerCase();
-  return Boolean(sender && mailbox && sender === mailbox);
+  const sender = normalizeEmail(m.fromEmail ?? "");
+  if (!sender || !mailboxAccount.trim()) return false;
+  return mailboxAddresses(mailboxAccount).some(
+    (addr) => normalizeEmail(addr) === sender
+  );
 }
 
 function externalParticipantsOf(

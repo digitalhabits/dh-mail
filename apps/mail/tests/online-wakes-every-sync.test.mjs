@@ -4,11 +4,13 @@
  * otherwise left to wait out its back-off, up to five minutes.
  */
 
+import { wakeRunningGmailSyncs } from "@/lib/mail/local-store";
 import { startLocalStoreSync, stopLocalStoreSync, wakeEverySyncWhenOnline } from "../src/local-store";
 
 import { check, suite } from "./harness.mjs";
 
 const commands = [];
+let runningGmail = [];
 globalThis.window = {
   dispatchEvent: () => true,
   addEventListener: () => {},
@@ -17,7 +19,15 @@ globalThis.window = {
     core: {
       invoke: async (cmd, args) => {
         commands.push({ cmd, ...args });
-        if (cmd === "mail_sync_start") return args.accounts;
+        if (cmd === "mail_sync_start") {
+          runningGmail = [...new Set([...runningGmail, ...args.accounts.map((a) => a.toLowerCase())])];
+          return args.accounts;
+        }
+        if (cmd === "mail_sync_stop") {
+          runningGmail = runningGmail.filter((a) => a !== args.account.toLowerCase());
+          return null;
+        }
+        if (cmd === "mail_sync_running") return [...runningGmail];
         return null;
       },
     },
@@ -57,4 +67,22 @@ suite(async () => {
 
   stop();
   check("and the listener can be taken off", win.count("online") === 0);
+
+  // Manual Sync wakes every running native Gmail worker through mail_sync_running + mail_sync_wake.
+  commands.length = 0;
+  runningGmail = ["vera@gmail.example", "bo@gmail.example"];
+  const woken = await wakeRunningGmailSyncs();
+  check(
+    "manual Sync wakes every running Gmail worker",
+    woken.sort().join(",") === "bo@gmail.example,vera@gmail.example" &&
+      wakes() === "bo@gmail.example,vera@gmail.example",
+    `${woken.join(",")} / ${wakes()}`
+  );
+
+  // Outside Tauri, wakeRunningGmailSyncs safely returns an empty list.
+  const prevTauri = globalThis.window.__TAURI__;
+  globalThis.window.__TAURI__ = undefined;
+  const none = await wakeRunningGmailSyncs();
+  globalThis.window.__TAURI__ = prevTauri;
+  check("without Tauri, wakeRunningGmailSyncs is a safe no-op", Array.isArray(none) && none.length === 0);
 });

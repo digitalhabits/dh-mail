@@ -45,6 +45,8 @@ import {
   MAIL_PAUSE_PEOPLE_WATCH_KEY,
   MAIL_PAUSE_WATCH_KEY,
 } from "@/lib/mail/storage-keys";
+import { storedExchangeOwnAddresses } from "@/lib/mail/exchange-own-addresses";
+import { setMailStore } from "@/lib/mail/store";
 import { check, suite } from "./harness.mjs";
 
 const ME = "vera@mail.test";
@@ -765,4 +767,124 @@ suite(async () => {
   });
   check("togglePersonWatchWhilePaused toggles on then off", toggledOn === true && toggledOff === false);
   window.localStorage.removeItem(MAIL_PAUSE_PEOPLE_WATCH_KEY);
+
+  // 10. Exchange send-as aliases and Gmail dot/+tag variants count as this mailbox.
+  const EX_ACCOUNT = "abc123@dept.uni.example";
+  const EX_ALIAS = "kim.example@dept.uni.example";
+  const settings = new Map([
+    ["mail_exchange_own_addresses", JSON.stringify({ [EX_ACCOUNT]: [EX_ALIAS, EX_ACCOUNT] })],
+  ]);
+  setMailStore({
+    settings: {
+      get: async (key) => settings.get(key) ?? null,
+      set: async (key, value) => {
+        settings.set(key, value);
+      },
+    },
+  });
+  await storedExchangeOwnAddresses([EX_ACCOUNT]);
+
+  const exWatch = {
+    id: "pw-ex-alias",
+    account: EX_ACCOUNT,
+    threadId: "t-ex-alias",
+    addedAt: now,
+    expiresAt: now + WATCH_TTL_MS,
+  };
+  const exSentOnly = makeDetail(EX_ACCOUNT, "t-ex-alias", [
+    {
+      id: "ex-m1",
+      fromName: "Kim Example",
+      fromEmail: EX_ALIAS,
+      toEmails: ["sam@example.org"],
+      ccEmails: [],
+      sentAt: new Date(now + 2_000).toISOString(),
+      snippet: "Testing watch while paused",
+      bodyText: "Testing watch while paused",
+      own: true,
+      unread: false,
+    },
+  ]);
+  check(
+    "unanswered sent-only watched thread from an Exchange alias does not surface into paused inbox",
+    !hasNewerWatchedActivity(exSentOnly, undefined, exWatch, cut)
+  );
+  const exArchivedWatch = { ...exWatch, archivedAt: now + 10_000 };
+  const exArchivedFollowUp = makeDetail(EX_ACCOUNT, "t-ex-alias", [
+    ...exSentOnly.messages,
+    {
+      id: "ex-m2",
+      fromName: "Kim Example",
+      fromEmail: EX_ALIAS,
+      toEmails: ["sam@example.org"],
+      ccEmails: [],
+      sentAt: new Date(now + 20_000).toISOString(),
+      snippet: "One more note",
+      bodyText: "One more note",
+      own: true,
+      unread: false,
+    },
+  ]);
+  check(
+    "archived watched thread does not bounce back when the Exchange alias sends a follow-up",
+    !hasNewerWatchedActivity(exArchivedFollowUp, undefined, exArchivedWatch, cut)
+  );
+  const exWithExternalReply = makeDetail(EX_ACCOUNT, "t-ex-alias", [
+    ...exSentOnly.messages,
+    {
+      id: "ex-m3",
+      fromName: "Sam Writer",
+      fromEmail: "sam@example.org",
+      toEmails: [EX_ALIAS],
+      ccEmails: [],
+      sentAt: new Date(now + 30_000).toISOString(),
+      snippet: "Got it, thanks",
+      bodyText: "Got it, thanks",
+      own: false,
+      unread: true,
+    },
+  ]);
+  check(
+    "external reply to an Exchange alias watched thread surfaces into paused inbox",
+    hasNewerWatchedActivity(exWithExternalReply, undefined, exWatch, cut)
+  );
+  const exSummary = summaryFromWatchedDetail(exWithExternalReply);
+  check(
+    "summaryFromWatchedDetail marks Exchange alias thread fromMe and keeps external counterpart",
+    exSummary?.fromMe === true &&
+      exSummary?.fromEmail === "sam@example.org" &&
+      exSummary?.externalParticipants.length === 1 &&
+      exSummary?.externalParticipants[0].email === "sam@example.org",
+    JSON.stringify(exSummary)
+  );
+
+  // Gmail dot / +tag normalization for the same mailbox.
+  const GMAIL_ACCOUNT = "vera.smith@gmail.com";
+  const gmailWatch = {
+    id: "pw-gmail-tag",
+    account: GMAIL_ACCOUNT,
+    threadId: "t-gmail-tag",
+    addedAt: now,
+    expiresAt: now + WATCH_TTL_MS,
+  };
+  const gmailAliasSent = makeDetail(GMAIL_ACCOUNT, "t-gmail-tag", [
+    {
+      id: "gm-1",
+      fromName: "Vera Smith",
+      fromEmail: "verasmith+work@gmail.com",
+      toEmails: ["sam@example.org"],
+      ccEmails: [],
+      sentAt: new Date(now + 2_000).toISOString(),
+      snippet: "Sent from dot/+tag variant",
+      bodyText: "Sent from dot/+tag variant",
+      own: true,
+      unread: false,
+    },
+  ]);
+  check(
+    "unanswered sent-only watched thread from Gmail dot/+tag variant does not surface",
+    !hasNewerWatchedActivity(gmailAliasSent, undefined, gmailWatch, cut)
+  );
+
+  await storedExchangeOwnAddresses([]);
 });

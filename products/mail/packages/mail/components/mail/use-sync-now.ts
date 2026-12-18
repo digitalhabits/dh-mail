@@ -16,6 +16,8 @@
 import * as React from "react";
 
 import { exchangeSyncRunning, wakeExchangeSync } from "@/lib/mail/exchange-sync";
+import { wakeRunningGmailSyncs } from "@/lib/mail/local-store";
+import { outlookSyncRunning, wakeOutlookSync } from "@/lib/mail/outlook-sync";
 import { toast } from "@/lib/mail/toast";
 import { mailSay } from "@/lib/mail/i18n";
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
@@ -91,12 +93,14 @@ export function useSyncNow({
       toast never showed.
     */
     /*
-      An Exchange mailbox is read from the local copy, which only its worker
-      fills; reading the list again finds nothing new until the worker has
-      been to the server. So Sync wakes each Exchange worker for a pass over
-      every folder, and the list reads again when the pass writes rows.
+      Mailboxes backed by a local copy (Gmail, Outlook, Exchange) only show
+      new mail once their sync workers check the server. Wake every running
+      worker now; when a pass writes rows, mail-sync-changed refreshes both
+      the list and any open conversation.
     */
     for (const account of exchangeSyncRunning()) wakeExchangeSync(account, "all");
+    for (const account of outlookSyncRunning()) wakeOutlookSync(account, "all");
+    void wakeRunningGmailSyncs();
     const before = new Set(threadsRef.current.map((t) => threadKey(t)));
     void loadThreads({
       fresh: true,

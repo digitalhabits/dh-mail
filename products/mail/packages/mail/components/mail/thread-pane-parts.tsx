@@ -61,7 +61,7 @@ import { ThreadParticipants, participantsWithAddresses } from "@/components/mail
 import { ThreadToolbarOverflow } from "@/components/mail/ThreadToolbarOverflow";
 import { PauseWatchBanner } from "@/components/mail/pause-watch-banner";
 import type { WindowStripParts } from "@/components/mail/thread-full-window-bar";
-import { ThreadZoomAndReader } from "@/components/mail/thread-strip-groups";
+import { ThreadReaderAction, ThreadZoom } from "@/components/mail/thread-strip-groups";
 import { ThreadAction } from "@/components/mail/ThreadAction";
 import { DayHeading, PartSeam } from "@/components/mail/ThreadStreamMarks";
 import { circleActionClass, threadActionClass, threadActionIconClass, threadActionSecondaryClass } from "@/components/mail/thread-pane-classes";
@@ -1339,8 +1339,8 @@ function ThreadActionStrip({
       )}
       {/* No Pop out chat button: the row's right-click menu has it, and
           its shortcut still works (2026-10-30). */}
-      {/* The text size beside the Reader, which has an Aa of its own. */}
-      {inWindow ? inWindow.sizeAndMore : <ThreadZoomAndReader m={m} />}
+      {/* The Reader has an Aa of its own. */}
+      {inWindow ? inWindow.sizeAndMore : <ThreadZoom m={m} />}
       {mailHasTeamRecords() && assistOn && !hidden.has("records") ? (
         <ThreadAssistMenu
           busy={updatingRecords || diaryBusy}
@@ -1348,9 +1348,8 @@ function ThreadActionStrip({
           onProposeDiary={(hint) => void proposeDiaryFromThread(hint)}
         />
       ) : null}
-      {/* No Focus mode button here any more: the list has its own way to
-          be put away, on its head, and the edge brings it back. The
-          shortcut still does both (use-thread-keys). */}
+      {/* Last, in the corner: the thread over the whole window. */}
+      {inWindow ? null : <ThreadReaderAction m={m} />}
       <ThreadStripEnd m={m} thread={thread} span={span} trailing={inWindow?.place} inWindow={Boolean(inWindow)} />
       </div>
     </div>

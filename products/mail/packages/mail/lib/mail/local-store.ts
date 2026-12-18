@@ -190,6 +190,21 @@ export function forgetSyncStates(): void {
 }
 
 /**
+ * Ask every running native Gmail IMAP sync worker to exit IDLE and check the
+ * server now. Safe to call outside Tauri (returns an empty list).
+ */
+export async function wakeRunningGmailSyncs(): Promise<string[]> {
+  const invoke = tauriInvoke();
+  if (!invoke) return [];
+  const running = (await invoke("mail_sync_running").catch(() => null)) as string[] | null;
+  if (!Array.isArray(running) || !running.length) return [];
+  await Promise.all(
+    running.map((account) => invoke("mail_sync_wake", { account }).catch(() => undefined))
+  );
+  return running;
+}
+
+/**
  * Whether the list for this mailbox should come from the copy: the
  * mailbox's sync has rows. Before the first rows, and for a mailbox the
  * worker cannot read, the provider answers as it always has.

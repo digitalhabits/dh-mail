@@ -34,7 +34,7 @@ import {
   useCanSendLater,
   useOutlookAccounts, sendLaterNotice } from "@/lib/mail/use-outlook-accounts";
 import { isPublicMailProduct } from "@/lib/mail/product-flavor";
-import { useComposeAssistant } from "@/components/mail/team-layer";
+import { startTeamFollowUp, useComposeAssistant } from "@/components/mail/team-layer";
 import { outlookDraftAccount } from "@/lib/mail/outlook-handover";
 import { hideDraftRows, localDraftRowKey, unhideDraftRows } from "@/components/mail/draft-selection-store";
 import {
@@ -208,10 +208,14 @@ export function useComposeView(props: ComposeViewProps) {
   const { watchWhilePaused, setWatchWhilePaused, canWatchWhilePaused, recordSentWatch } = useComposePauseWatch(from);
   const { armedSendAt, deleteScheduled, discardChanges, discardCompose, draftDiscardedRef, draftReadyRef, draftSaveTimerRef, editingScheduled, floatCompose, keepAsDraft, persistComposeDraft, replacesRef, setArmedSendAt, setEditingScheduled, sigTouchedRef } = useComposeDraft({ attachItems, bccList, body, ccList, draftKeyRef, from, includeSignature, onClose, onDiscarded, onFloat, showBcc, showCc, signatureHtml, subject, toList });
   const { bodyText, canSend, caretGoesTo, draftComposeWithAssist, draftNotes, draftWorking, draftingReply, flatBcc, flatCc, flatTo, hasRecipient, setCaretGoesTo, setDraftNotes, shortcuts, stopDraft } = useComposeDraftLife({ accounts, attachItems, attachmentsReady, bccList, body, ccList, draftDiscardedRef, draftKeyRef, draftReadyRef, draftSaveTimerRef, from, fromSettledRef, includeSignature, persistComposeDraft, replaceAttachments, replacesRef, seed, sending, setArmedSendAt, setBccList, setBody, setCcList, setEditingScheduled, setEditorKey, setFrom, setIncludeSignature, setShowBcc, setShowCc, setSigSettings, setSignatureHtml, setSubject, setToList, showBcc, showCc, sigTouchedRef, signatureHtml, subject, t, toList });
-  const { openInOutlook, send } = useComposeSend({ armedSendAt, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, recordSentWatch, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
+  // The records' follow-up after sending, as on a reply: off each time, for this message only.
+  const [updateRecordsAfterSend, setUpdateRecordsAfterSend] = React.useState(false);
+  const { openInOutlook, send } = useComposeSend({ updateRecordsAfterSend, armedSendAt, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, recordSentWatch, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
   const { cardH, cardShellRef, cardW, ccInputRef, focusBody, fromSelectRef, labelClass, onSubjectKeyDown, rowClass, startCardResize, subjectInputRef, toInputRef } = useComposeForm({ caretGoesTo, composeRef, editorKey, setCaretGoesTo, subject, zoom });
 
   return {
+    updateRecordsAfterSend,
+    setUpdateRecordsAfterSend,
     armedSendAt,
     setArmedSendAt,
     editingScheduled,
@@ -935,12 +939,13 @@ export function useComposeSend({
   sigSettings,
   signatureHtml,
   subject,
+  updateRecordsAfterSend,
 }: Pick<ReturnType<typeof useComposeFrom>, "canOpenInOutlook" | "from" | "handingOver" | "outlookElsewhere" | "outlookTarget" | "setHandingOver"> &
   Pick<ReturnType<typeof useComposeContent>, "attachmentPayload" | "attachmentsReady" | "body" | "composeRef" | "draftKeyRef" | "includeSignature" | "sigSettings" | "signatureHtml" | "subject"> &
   Pick<ReturnType<typeof useComposePauseWatch>, "recordSentWatch"> &
   Pick<ReturnType<typeof useComposeDraft>, "armedSendAt" | "discardCompose" | "draftSaveTimerRef" | "floatCompose" | "replacesRef"> &
   Pick<ReturnType<typeof useComposeDraftLife>, "bodyText" | "canSend" | "flatBcc" | "flatCc" | "flatTo" | "shortcuts"> &
-  { floating: ComposeViewProps["floating"]; onClose: ComposeViewProps["onClose"]; onFloat: ComposeViewProps["onFloat"]; onSending: ComposeViewProps["onSending"]; onSent: ComposeViewProps["onSent"]; onToggleFocus: ComposeViewProps["onToggleFocus"]; onUndoSend: ComposeViewProps["onUndoSend"]; onUnfloat: ComposeViewProps["onUnfloat"] }) {
+  { updateRecordsAfterSend: boolean; floating: ComposeViewProps["floating"]; onClose: ComposeViewProps["onClose"]; onFloat: ComposeViewProps["onFloat"]; onSending: ComposeViewProps["onSending"]; onSent: ComposeViewProps["onSent"]; onToggleFocus: ComposeViewProps["onToggleFocus"]; onUndoSend: ComposeViewProps["onUndoSend"]; onUnfloat: ComposeViewProps["onUnfloat"] }) {
   const send = async (sendAtPicked?: string) => {
     if (!canSend) return;
     // A time Set in the menu goes with the next send, by button or keys.
@@ -1007,6 +1012,15 @@ export function useComposeSend({
         }
         const res = await apiJson<{ queued?: boolean; threadId?: string; rfcMessageId?: string }>("/api/mail/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload });
         recordSentWatch({ account: from, threadId: res.threadId, rfcMessageId: res.rfcMessageId || rfcMessageId, subject: subject.trim(), to: flatTo.emails });
+        // After the send, not inside it, as on a reply (team-layer `startTeamFollowUp`).
+        // The new thread holds only this message, which `sent` carries.
+        if (updateRecordsAfterSend) {
+          startTeamFollowUp({
+            origin: { account: from, threadId: res.threadId ?? "" },
+            sent: { to: flatTo.emails, cc: flatCc.emails, subject: subject.trim(), body: bodyText },
+            attachments: [],
+          });
+        }
         // A message for later had its notice in the Undo pill: one is enough.
         if (pendingId) settlePendingScheduled(pendingId);
         if (!sendAt) {
