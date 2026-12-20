@@ -585,7 +585,7 @@ async function arrowKeysWalkTheDrafts() {
   assert.equal(openDraft(), "d-old", "the next Down opens the next draft, the caret not taken into the first");
   assert(!reading(0) && !reading(1), "still no inbox mail");
   press("ArrowUp");
-  await sleep(600);
+  await waitFor(() => openDraft() === "d-new").catch(() => {});
   assert.equal(openDraft(), "d-new", "Up goes back");
   pass("Down and Up walk the drafts in Drafts");
   // Back to the inbox: the tab outlives a new mount, and the walks after

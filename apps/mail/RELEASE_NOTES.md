@@ -1,5 +1,8 @@
 ## What is new
 
+**Drafts keys fix in 0.14.12**
+- In Drafts, Down and Up now go on to the next draft when you press them quickly. Before, a quick press could open the top draft again.
+
 **Pop-out fixes, tidier Settings, and hidden mailbox fixes in 0.14.11**
 - Mail no longer quits when you click Bring back on a reply that is in a full-screen window.
 - When you pop a reply out into its own window, the thread shows "Answering in a pop-out window" at once.

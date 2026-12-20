@@ -123,7 +123,9 @@ async function main() {
   try {
     const paused = { pausedUntil: Date.now() + 60 * 60_000, quietHours: [] };
     root.render(React.createElement(Inbox, { pauseState: paused }));
-    await sleep(60);
+    // Until the woken snooze is shown, not a fixed time: the public Build's
+    // machine is slower than 60 ms here (2026-12-20).
+    for (let end = Date.now() + 5000; Date.now() < end && !shown.some((t) => t.threadId === "earlier"); ) await sleep(25);
     const since = new URL(asked[0], "http://x").searchParams.get("since");
     assert.equal(since, new Date(lastRead).toISOString(), "the snoozes are read back to the last live read");
     pass("the snoozes are read back to the last live read of the inbox");

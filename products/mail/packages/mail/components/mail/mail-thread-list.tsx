@@ -306,14 +306,28 @@ function useOlderSearch() {
  */
 function useDraftKeys(rows: MailDraftRow[], openKey: string | null, open: (row: MailDraftRow) => void) {
   const walk = React.useRef<(e: KeyboardEvent) => void>(() => {});
+  /*
+    A press can come before the page has caught up with the last one: while
+    the drafts list reloads its rows are empty for a moment, and the draft
+    just opened is not yet the open one. A press then was lost, or counted
+    from the top. So the walk keeps the last rows it saw and the draft the
+    keys last opened, until the page says the same (2026-12-20).
+  */
+  const lastRows = React.useRef(rows);
+  const keyed = React.useRef<string | null>(null);
   React.useEffect(() => {
+    if (rows.length) lastRows.current = rows;
+    if (keyed.current && keyed.current === openKey) keyed.current = null;
     walk.current = (e) => {
-      if (!rows.length) return;
+      const list = rows.length ? rows : lastRows.current;
+      if (!list.length) return;
       e.preventDefault();
-      const at = openKey ? rows.findIndex((row) => row.id === openKey) : -1;
-      const next = at === -1 ? 0 : e.key === "ArrowDown" ? Math.min(at + 1, rows.length - 1) : Math.max(at - 1, 0);
+      const from = keyed.current ?? openKey;
+      const at = from ? list.findIndex((row) => row.id === from) : -1;
+      const next = at === -1 ? 0 : e.key === "ArrowDown" ? Math.min(at + 1, list.length - 1) : Math.max(at - 1, 0);
       if (next === at) return;
-      const row = rows[next];
+      const row = list[next];
+      keyed.current = row.id;
       open(row);
       focusDraftRow(row.id);
     };
