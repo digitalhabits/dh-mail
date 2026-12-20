@@ -125,7 +125,7 @@ function SenderNameRow({ account }: { account: string }) {
   return (
     <div className="flex items-center gap-2 border-t border-dashed border-stone-200 px-3 py-1.5 text-xs">
       <span className="shrink-0 text-stone-500">{t("nameOnYourMail")}</span>
-      <span className="min-w-0 flex-1 truncate text-stone-700">
+      <span className="min-w-0 truncate text-stone-700">
         {settings.provider}
       </span>
       <a
@@ -134,7 +134,7 @@ function SenderNameRow({ account }: { account: string }) {
         href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#settings/accounts`}
         target="_blank"
         rel="noreferrer"
-        className="shrink-0 font-medium text-teal-700 hover:underline"
+        className="ml-1 shrink-0 font-medium text-teal-700 hover:underline"
       >
         {t("changeInGmail")}
       </a>
@@ -245,7 +245,7 @@ function SortableAccountRow({
             t("accountNeedsReconnect")
           ) : !account.inMailTab ? (
             <span className="flex min-w-0 items-center gap-1">
-              <HiddenStatus status={{ ...hide, byHand: !hide.hidden }} className="shrink-0" />
+              <HiddenStatus status={{ ...hide, byHand: !hide.hidden || hide.reason === "hand" }} className="shrink-0" />
               <span className="truncate">· {shownLine}</span>
             </span>
           ) : (

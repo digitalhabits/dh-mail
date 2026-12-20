@@ -279,7 +279,7 @@ export const da: Record<keyof typeof en, string> = {
   yourOtherAddresses: "Dine andre adresser",
   aliases: "Aliasser",
   aliasesHint:
-    "Adresser, du aldrig har forbundet — post til dem tæller stadig som din.",
+    "Adresser, der er dine, men ikke forbundet her. Post fra dem vises som sendt af dig, og svar udelader dem.",
   colleagueDomains: "Kollegadomæner",
   colleagueDomainsHint:
     "Lad feltet stå tomt, hvis du ikke har en organisation.",
@@ -694,8 +694,6 @@ export const da: Record<keyof typeof en, string> = {
   couldNotStartProvider: "Kunne ikke starte {provider}",
   couldNotSaveOtherAddresses: "Kunne ikke gemme dine andre adresser",
   status: "Status",
-  settingsSnoozeScheduleHint:
-    "De tider, du får, når du udsætter en samtale, sender senere eller sætter hentning af nye e-mails på pause. Giv hver et navn, og angiv hvornår. Træk for at ændre rækkefølgen.",
   snoozeSectionHint: "Vises, når du udsætter en samtale eller sender senere.",
   pauseSection: "Sæt hentning på pause",
   pauseSectionHint: "Vises, når du sætter hentning af nye e-mails på pause.",
@@ -1049,7 +1047,6 @@ export const da: Record<keyof typeof en, string> = {
   settingsReading: "Læsning",
   settingsSnoozeSchedule: "Udsæt og planlæg",
   settingsContacts: "Kontakter",
-  settingsAccountsHint: "De postkasser, Mail læser, og de adresser, der også er dig. Træk for at ændre rækkefølgen.",
   settingsGeneralHint: "Sproget, og hvordan Mail ser ud.",
   settingsAdvanced: "Avanceret",
   settingsAdvancedHint: "Mail og de andre programmer på denne computer.",
@@ -1061,7 +1058,6 @@ export const da: Record<keyof typeof en, string> = {
   sendUsageCount: "Send anonym brugsoptælling",
   sendUsageCountHint:
     "Højst én gang om dagen, på en dag hvor du bruger Mail, sender den én anonym optælling med et ID, der skifter hver måned, så vi ved, hvor mange der bruger den. Intet om din post eller dine konti.",
-  settingsReadingHint: "Hvor en åben samtale ligger, og hvad den viser.",
   settingsContactsHint: "Hvor Mail finder en adresse, når du skriver et navn.",
   settingsShortcutsHint: "Klik på en genvej, og tryk derefter på de nye taster.",
   optional: "Valgfri",

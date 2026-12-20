@@ -41,6 +41,7 @@ import {
 import { readSharedHide, saveSharedHide } from "@/lib/mail/mailbox-hide-shared";
 import { listHiddenMailboxes, setMailboxInMailTab } from "@/lib/mail/mailbox-visibility";
 import type { MailQuietWindow } from "@/lib/mail/quiet-hours";
+import { tauriInvoke } from "@/lib/mail/store/tauri";
 import { toast } from "@/lib/mail/toast";
 import { sayDone } from "@/lib/mail/undo-slot";
 import { normaliseUnpauseWords } from "@/lib/mail/unpause-friction";
@@ -73,7 +74,7 @@ function write(state: MailboxHideState): void {
  * of the app changed it. The first time, with none in the store yet, this
  * window's goes there.
  */
-async function pullShared(): Promise<void> {
+async function pullShared(): Promise<"take" | "seed" | "same" | "busy" | "error"> {
   let local: string | null = null;
   const { step, shared } = await readSharedHide(() => {
     try {
@@ -84,15 +85,17 @@ async function pullShared(): Promise<void> {
     return local;
   });
   if (step === "seed" && local != null) saveSharedHide(local);
-  if (step !== "take" || shared == null) return;
-  try {
-    // As the store has it, word for word: re-written, it would differ from
-    // the store's at every look, and be taken again each time.
-    window.localStorage.setItem(KEY, shared);
-  } catch {
-    /* not kept here: read from the store again next time */
+  if (step === "take" && shared != null) {
+    try {
+      // As the store has it, word for word: re-written, it would differ from
+      // the store's at every look, and be taken again each time.
+      window.localStorage.setItem(KEY, shared);
+    } catch {
+      /* not kept here: read from the store again next time */
+    }
+    window.dispatchEvent(new Event(EVENT));
   }
-  window.dispatchEvent(new Event(EVENT));
+  return step;
 }
 
 /** Change one mailbox's row; an empty row goes. */
@@ -195,11 +198,14 @@ function withoutOwn(
 export function useMailboxHide({
   visible,
   onVisibilityChange,
+  onShown,
 }: {
   /** The mailboxes Mail shows now. */
   visible: string[];
   /** The page's own list, told at once. */
   onVisibilityChange: (email: string, inMailTab: boolean) => void;
+  /** Called after the reader manually shows a hidden mailbox. */
+  onShown?: (email: string) => void;
 }): MailboxHideControls {
   const t = useMailT();
   const router = useMailRouter();
@@ -208,6 +214,26 @@ export function useMailboxHide({
   );
   const [minute, setMinute] = React.useState(() => Date.now());
   const [hidden, setHidden] = React.useState<string[]>([]);
+  const [hiddenLoaded, setHiddenLoaded] = React.useState(false);
+  const hiddenReq = React.useRef(0);
+  const inFlight = React.useRef(new Set<string>());
+  const aliveRef = React.useRef(true);
+  React.useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const refreshHidden = React.useCallback(async (): Promise<string[]> => {
+    const req = ++hiddenReq.current;
+    const list = await listHiddenMailboxes();
+    if (aliveRef.current && req === hiddenReq.current) {
+      setHidden(list);
+      setHiddenLoaded(true);
+    }
+    return list;
+  }, []);
 
   /*
     Nothing is hidden or shown until the store has been read: this window's
@@ -218,7 +244,18 @@ export function useMailboxHide({
   React.useEffect(() => {
     let alive = true;
     const onChanged = () => setState(read());
-    const pull = () => void pullShared().finally(() => alive && setPulled(true));
+    const pull = () => {
+      void pullShared().then((step) => {
+        if (!alive) return;
+        // Outside the desktop app there is no shared store. Inside it, wait
+        // for a real read before the clock runs.
+        if (step !== "error" || !tauriInvoke()) setPulled(true);
+        if (step === "take") {
+          void refreshHidden();
+          router.refresh();
+        }
+      });
+    };
     window.addEventListener(EVENT, onChanged);
     window.addEventListener("storage", onChanged);
     window.addEventListener("focus", pull);
@@ -234,72 +271,77 @@ export function useMailboxHide({
       window.removeEventListener("focus", pull);
       window.clearInterval(tick);
     };
-  }, []);
+  }, [refreshHidden, router]);
 
-  // The hidden ones, read again whenever the shown ones change.
+  // The hidden ones, read again whenever the shown ones change, unless a flip
+  // is writing to the store (the flip refreshes the list after saving).
   const visibleKey = visible.map(hideKey).sort().join(",");
   React.useEffect(() => {
-    let alive = true;
-    void listHiddenMailboxes().then((list) => {
-      if (alive) setHidden(list);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [visibleKey]);
+    if (inFlight.current.size > 0) return;
+    void refreshHidden();
+  }, [visibleKey, refreshHidden]);
 
   /** Flip the flag, tell the page and the host. */
   const flip = React.useCallback(
     async (email: string, inMailTab: boolean) => {
+      const key = hideKey(email);
+      const owned = !inFlight.current.has(key);
+      if (owned) inFlight.current.add(key);
+      hiddenReq.current += 1;
       onVisibilityChange(email, inMailTab);
       setHidden((list) =>
-        inMailTab ? list.filter((e) => hideKey(e) !== hideKey(email)) : [...list.filter((e) => hideKey(e) !== hideKey(email)), email]
+        inMailTab ? list.filter((e) => hideKey(e) !== key) : [...list.filter((e) => hideKey(e) !== key), email]
       );
       try {
         await setMailboxInMailTab(email, inMailTab);
-        // Read again once it is saved: a read the page's change set off
-        // could answer before the save landed, with the old answer.
-        void listHiddenMailboxes().then(setHidden);
+        await refreshHidden();
+        router.refresh();
       } catch (err) {
         // Refused: the page goes back to what is true.
         onVisibilityChange(email, !inMailTab);
-        void listHiddenMailboxes().then(setHidden);
+        await refreshHidden().catch(() => undefined);
         throw err;
+      } finally {
+        if (owned) inFlight.current.delete(key);
       }
-      router.refresh();
     },
-    [onVisibilityChange, router]
+    [onVisibilityChange, refreshHidden, router]
   );
 
   // The clock: hide when a time or a window begins, show when it ends.
-  const inFlight = React.useRef(new Set<string>());
   /*
     Mailboxes whose step was refused (no network after the computer wakes,
     for one). They wait for the next look of the clock: a refusal puts the
     page back as it was, which would start the same step again at once.
   */
   const refused = React.useRef(new Set<string>());
+  const adopting = React.useRef(new Set<string>());
   React.useEffect(() => {
     refused.current.clear();
   }, [minute]);
   React.useEffect(() => {
-    if (!pulled) return;
-    const now = new Date(minute);
+    if (!pulled || !hiddenLoaded) return;
+    const now = new Date();
     const hiddenSet = new Set(hidden.map(hideKey));
     const shownSet = new Set(visible.map(hideKey));
     const steps: { key: string; email: string; show: boolean }[] = [];
-    const adopted: { email: string; row: MailboxHide }[] = [];
+    const adopted: { key: string; email: string }[] = [];
+    const anyInFlight = inFlight.current.size > 0;
     for (const [key, row] of Object.entries(state.accounts)) {
       if (inFlight.current.has(key) || refused.current.has(key)) continue;
       if (!hiddenSet.has(key) && !shownSet.has(key)) continue; // not connected
       /*
         Hidden by hand before a hide by hand ended at the schedule, so
         nothing would ever show it: the schedule takes it over now.
+        Skip while any flip is in flight, and confirm with the store before
+        saving byHandUntil.
       */
-      const taken = strandedHandHide(row, shownSet.has(key), now);
-      if (taken) {
-        adopted.push({ email: [...visible, ...hidden].find((e) => hideKey(e) === key) ?? key, row: taken });
-        continue;
+      if (!anyInFlight && !adopting.current.has(key)) {
+        const taken = strandedHandHide(row, shownSet.has(key), now);
+        if (taken) {
+          adopted.push({ key, email: [...visible, ...hidden].find((e) => hideKey(e) === key) ?? key });
+          continue;
+        }
       }
       const step = hideStep(row, shownSet.has(key), now);
       if (!step) continue;
@@ -309,35 +351,85 @@ export function useMailboxHide({
     if (!steps.length && !adopted.length) return;
     // After this render: the steps change the page's own state.
     const timer = window.setTimeout(() => {
-      for (const { email, row } of adopted) {
-        diagEvent("hide by hand handed to schedule", { mailbox: mailboxNumber(email), until: diagTime(row.byHandUntil ?? null) });
-        patchRow(email, () => row);
+      if (adopted.length) {
+        const adoptBatch = adopted.filter(({ key }) => !adopting.current.has(key) && !inFlight.current.has(key));
+        if (adoptBatch.length) {
+          for (const { key } of adoptBatch) adopting.current.add(key);
+          void (async () => {
+            try {
+              const liveHidden = await listHiddenMailboxes();
+              if (!aliveRef.current || inFlight.current.size > 0) return;
+              const liveHiddenKeys = new Set(liveHidden.map(hideKey));
+              let mismatch = false;
+              const checkNow = new Date();
+              for (const { key, email } of adoptBatch) {
+                if (!liveHiddenKeys.has(key)) {
+                  mismatch = true;
+                  continue;
+                }
+                const freshRow = read().accounts[key];
+                const confirmed = strandedHandHide(freshRow, false, checkNow);
+                if (!confirmed) continue;
+                diagEvent("hide by hand handed to schedule", {
+                  mailbox: mailboxNumber(email),
+                  until: diagTime(confirmed.byHandUntil ?? null),
+                });
+                patchRow(email, () => confirmed);
+              }
+              if (mismatch) {
+                hiddenReq.current += 1;
+                setHidden(liveHidden);
+                router.refresh();
+              }
+            } catch {
+              /* do not adopt when the store cannot confirm */
+            } finally {
+              for (const { key } of adoptBatch) adopting.current.delete(key);
+            }
+          })();
+        }
       }
-      for (const { key, email, show } of steps) {
-        if (inFlight.current.has(key)) continue;
-        inFlight.current.add(key);
+      const batch = steps.filter(({ key }) => !inFlight.current.has(key));
+      if (!batch.length) return;
+      for (const { key } of batch) inFlight.current.add(key);
+      hiddenReq.current += 1;
+      for (const { key, email, show } of batch) {
+        onVisibilityChange(email, show);
+        setHidden((list) =>
+          show ? list.filter((e) => hideKey(e) !== key) : [...list.filter((e) => hideKey(e) !== key), email]
+        );
         /*
-          The mark that lets the clock show it again (`autoHidden`) is set
-          before a hide, and taken away only after a show was saved. It
-          was taken away before the show: when the show was refused, the
-          mailbox was hidden with no mark, which reads as hidden by hand,
-          and it stayed hidden until the schedule's next window (seen
-          2026-12-11: hidden at 17:00 on a Friday, until Monday 09:00).
-          With the mark kept, the next look of the clock tries again.
+          Set `autoHidden` before a hide, and clear it only after the show is
+          saved (`markAfterShow`). Wait for every write in the batch before
+          refreshing the hidden list and host so one mailbox cannot overwrite
+          another with stale state.
         */
-        patchRow(email, (r) => markBeforeStep(r, show ? "show" : "hide"));
-        void flip(email, show)
-          .then(() => {
-            if (show) patchRow(email, markAfterShow);
-          })
-          .catch(() => {
-            refused.current.add(key);
-          })
-          .finally(() => inFlight.current.delete(key));
+        if (!show) patchRow(email, (r) => markBeforeStep(r, "hide"));
       }
+      void (async () => {
+        try {
+          const results = await Promise.allSettled(
+            batch.map(({ email, show }) => setMailboxInMailTab(email, show))
+          );
+          if (!aliveRef.current) return;
+          for (let i = 0; i < batch.length; i++) {
+            const { key, email, show } = batch[i];
+            if (results[i].status === "fulfilled") {
+              if (show) patchRow(email, markAfterShow);
+            } else {
+              onVisibilityChange(email, !show);
+              refused.current.add(key);
+            }
+          }
+          await refreshHidden().catch(() => undefined);
+          router.refresh();
+        } finally {
+          for (const { key } of batch) inFlight.current.delete(key);
+        }
+      })();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [pulled, state, minute, visible, hidden, flip]);
+  }, [pulled, hiddenLoaded, state, minute, visible, hidden, onVisibilityChange, refreshHidden, router]);
 
   /*
     The page's own list says what is shown, at once; the hidden list is read
@@ -374,39 +466,56 @@ export function useMailboxHide({
     showWords,
     hideUntil: (email, until, from) => {
       diagEvent("hide set", { mailbox: mailboxNumber(email), until: diagTime(until), from: from ?? "unknown" });
+      setMinute(Date.now());
       patchRow(email, (row) => ({ ...row, hiddenUntil: until, shownUntil: undefined }));
       sayDone(t("mailboxHiddenFor", { email }));
     },
     hideByHand: (email) => {
-      // By hand: until it is shown, or with a schedule until the schedule next changes.
-      const row = patchRow(email, (r) => handHideRow(r, new Date())).accounts[hideKey(email)];
-      diagEvent("hide set", {
-        mailbox: mailboxNumber(email),
-        until: row?.byHandUntil ? diagTime(row.byHandUntil) : row?.autoHidden ? "schedule window end" : "shown by hand",
-      });
-      void flip(email, false)
-        .then(() => sayDone(t("accountHiddenFromMailConnected", { email })))
-        .catch((err: unknown) => toast.error(err instanceof Error ? err.message : t("couldNotUpdate")));
+      const key = hideKey(email);
+      if (inFlight.current.has(key)) return;
+      inFlight.current.add(key);
+      void (async () => {
+        try {
+          await flip(email, false);
+          const now = new Date();
+          setMinute(now.getTime());
+          // By hand: until it is shown, or with a schedule until the schedule next changes.
+          const row = patchRow(email, (r) => handHideRow(r, now)).accounts[key];
+          diagEvent("hide set", {
+            mailbox: mailboxNumber(email),
+            until: row?.byHandUntil ? diagTime(row.byHandUntil) : row?.autoHidden ? "schedule window end" : "shown by hand",
+          });
+          sayDone(t("accountHiddenFromMailConnected", { email }));
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : t("couldNotUpdate"));
+        } finally {
+          inFlight.current.delete(key);
+        }
+      })();
     },
     setHours: (email, windows) => {
       diagEvent("hidden hours set", { mailbox: mailboxNumber(email), hidden: diagHours(windows) });
+      const now = new Date();
+      setMinute(now.getTime());
       // A schedule set again is a schedule meant: a "show now" from before
       // no longer holds it off, and the clock hides it if a window is on.
       patchRow(email, (row) => {
         const next = { ...row, hours: windows.length ? windows : undefined, shownUntil: undefined };
         // Hidden by hand until the old schedule's next window: until the new one's.
-        return row.byHandUntil ? handHideRow(next, new Date()) : next;
+        return row.byHandUntil ? handHideRow(next, now) : next;
       });
     },
     resumeSchedule: (email) => {
       diagEvent("schedule resumed", { mailbox: mailboxNumber(email) });
+      setMinute(Date.now());
       // The clock does the hiding: with shownUntil gone, the window hides it.
       patchRow(email, (row) => ({ ...row, shownUntil: undefined }));
       sayDone(t("mailboxHiddenFor", { email }));
     },
     showNow: (email) => {
       const key = hideKey(email);
-      const row = state.accounts[key];
+      const current = read();
+      const row = current.accounts[key];
       const now = new Date();
       const verdict = mailboxHideVerdict(row, now);
       // Hidden by a time or the schedule. Hidden by hand is shown with no words and no end.
@@ -424,9 +533,8 @@ export function useMailboxHide({
             ? (row?.hiddenUntil ?? null)
             : null;
       // This account's own words and "Hide again after", or every account's.
-      const words = showWordsFor(state, email);
-      const againMinutes = hideAgainFor(state, email);
-      const shownEnd = timed ? shownEarlyEnd(ownEnd, againMinutes, now) : null;
+      const words = showWordsFor(current, email);
+      const againMinutes = hideAgainFor(current, email);
       /*
         The question names how long, when "Hide again after" is what ends
         it: "Show … for 15 minutes?" says that the mailbox goes again. A
@@ -446,19 +554,27 @@ export function useMailboxHide({
           });
           if (!ok) return;
         }
-        diagEvent("shown early", { mailbox: mailboxNumber(email), until: diagTime(shownEnd), words: timed && words > 0 });
-        patchRow(email, (r) => ({
-          ...r,
-          hiddenUntil: verdict.reason === "until" && againMinutes > 0 ? r.hiddenUntil : undefined,
-          autoHidden: undefined,
-          byHandUntil: undefined,
-          shownUntil: timed ? (shownEnd ?? undefined) : r.shownUntil,
-        }));
+        if (inFlight.current.has(key)) return;
+        inFlight.current.add(key);
         try {
           await flip(email, true);
+          const after = new Date();
+          setMinute(after.getTime());
+          const shownEnd = timed ? shownEarlyEnd(ownEnd, againMinutes, after) : null;
+          diagEvent("shown early", { mailbox: mailboxNumber(email), until: diagTime(shownEnd), words: timed && words > 0 });
+          patchRow(email, (r) => ({
+            ...r,
+            hiddenUntil: verdict.reason === "until" && againMinutes > 0 ? r.hiddenUntil : undefined,
+            autoHidden: undefined,
+            byHandUntil: undefined,
+            shownUntil: timed ? (shownEnd ?? undefined) : r.shownUntil,
+          }));
+          onShown?.(email);
           sayDone(t("accountShownInMail", { email }));
         } catch (err) {
           toast.error(err instanceof Error ? err.message : t("couldNotUpdate"));
+        } finally {
+          inFlight.current.delete(key);
         }
       })();
     },

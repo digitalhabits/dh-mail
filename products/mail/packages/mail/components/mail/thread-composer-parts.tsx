@@ -12,7 +12,7 @@
 import { EditingScheduledNote } from "@/components/mail/ScheduledMessageView";
 import { forwardSizeWarning } from "@/lib/mail/forward-size";
 import { useSenderProvider } from "@/lib/mail/use-outlook-accounts";
-import { Check, Expand, Maximize2, Minimize2, Minus, MoreHorizontal, PictureInPicture2 } from "lucide-react";
+import { Check, Maximize2, Minimize2, Minus, MoreHorizontal, PictureInPicture2 } from "lucide-react";
 import * as React from "react";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
@@ -498,17 +498,8 @@ export function ComposerCardButtons({ m }: { m: ThreadPaneModel }) {
         >
           <PictureInPicture2 className="h-4 w-4" />
         </button>
-        <button
-          type="button"
-          data-composer-fill-window
-          title={t("fullScreen")}
-          aria-label={t("fullScreen")}
-          className={button}
-          onClick={() => floatReply(undefined, true)}
-        >
-          {/* The floating card's own Fill the window icon. */}
-          <Expand className="h-4 w-4" />
-        </button>
+        {/* No fill-the-window button here, as in Gmail: pop it out, then
+            make that window full screen (2026-12-20). */}
       </span>
     );
   }

@@ -281,7 +281,7 @@ export const en = {
   yourOtherAddresses: "Your other addresses",
   aliases: "Aliases",
   aliasesHint:
-    "Addresses you never connected — mail to these still counts as yours.",
+    "Addresses that are yours but not connected here. Mail from them shows as sent by you, and replies leave them out.",
   colleagueDomains: "Colleague domains",
   colleagueDomainsHint: "Leave empty unless you have an organization.",
   aliasPlaceholder: "you@old.example",
@@ -699,8 +699,6 @@ export const en = {
   couldNotSaveOtherAddresses: "Couldn't save your other addresses",
   // Custom lists, and the resting panel
   status: "Status",
-  settingsSnoozeScheduleHint:
-    "The times offered when you snooze a thread, send later, or pause fetching new emails. Name each one, then say when. Drag to reorder.",
   snoozeSectionHint: "Offered when you snooze a thread or send later.",
   pauseSection: "Pause fetching",
   pauseSectionHint: "Offered when you pause fetching new emails.",
@@ -1059,7 +1057,6 @@ export const en = {
   settingsReading: "Reading",
   settingsSnoozeSchedule: "Snooze & schedule",
   settingsContacts: "Contacts",
-  settingsAccountsHint: "The mailboxes Mail reads, and the addresses that are also you. Drag to reorder.",
   settingsGeneralHint: "The language and how Mail looks.",
   settingsAdvanced: "Advanced",
   settingsAdvancedHint: "Mail and the other apps on this computer.",
@@ -1071,7 +1068,6 @@ export const en = {
   sendUsageCount: "Send anonymous usage count",
   sendUsageCountHint:
     "At most once a day, on a day you use Mail, it sends one anonymous count with an ID that changes every month, so we know how many people use it. Nothing about your mail or your accounts.",
-  settingsReadingHint: "Where an open thread sits, and what it shows.",
   settingsContactsHint: "Where Mail finds an address when you type a name.",
   settingsShortcutsHint: "Click a shortcut, then press the new keys.",
   // Composer, attachments, and the two timing menus

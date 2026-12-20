@@ -24,8 +24,10 @@ suite(async () => {
   const waiting = [];
   const later = (run) => new Promise((resolve) => waiting.push(() => resolve(run())));
   const answerAll = async () => {
-    while (waiting.length) waiting.shift()();
-    await new Promise((r) => setTimeout(r, 0));
+    while (waiting.length) {
+      waiting.shift()();
+      await new Promise((r) => setTimeout(r, 0));
+    }
   };
   setMailStore({
     settings: {
@@ -56,4 +58,27 @@ suite(async () => {
   look = readSharedHide(() => mine);
   await answerAll();
   check("after the save lands, the two are the same", (await look).step === "same", (await look).step);
+
+  // Overlapping saves serialize and coalesce so the latest write always wins.
+  const first = JSON.stringify({ accounts: { "a@example.org": { autoHidden: true } } });
+  const second = JSON.stringify({ accounts: { "a@example.org": { autoHidden: true }, "b@example.org": { autoHidden: true } } });
+  const third = JSON.stringify({ accounts: { "a@example.org": {}, "b@example.org": {} } });
+  saveSharedHide(first);
+  saveSharedHide(second);
+  saveSharedHide(third);
+  look = readSharedHide(() => third);
+  waiting.pop()(); // read finishes while saves are still in flight
+  check("overlapping saves keep reads busy", (await look).step === "busy");
+  await answerAll();
+  check("coalesced overlapping saves leave the latest state in the store", stored === third, stored);
+
+  // A read error is reported as "error", never as "seed" (empty store).
+  setMailStore({
+    settings: {
+      get: () => Promise.reject(new Error("store unavailable")),
+      set: () => Promise.resolve(),
+    },
+  });
+  const failed = await readSharedHide(() => mine);
+  check("a store read error does not trigger seed", failed.step === "error" && failed.shared === null, failed.step);
 });

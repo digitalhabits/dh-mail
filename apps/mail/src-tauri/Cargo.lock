@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "digital-habits-mail"
-version = "0.14.10"
+version = "0.14.11"
 dependencies = [
  "log",
  "mail-native",

@@ -1,5 +1,14 @@
 ## What is new
 
+**Pop-out fixes, tidier Settings, and hidden mailbox fixes in 0.14.11**
+- Mail no longer quits when you click Bring back on a reply that is in a full-screen window.
+- When you pop a reply out into its own window, the thread shows "Answering in a pop-out window" at once.
+- A reply in its own window is now in the middle of the window.
+- The reply box under a conversation no longer has a full-size button. Pop the reply out, then make that window full screen.
+- Settings is easier to read: less text, less space between sections, and menus and buttons that match.
+- When a mailbox schedule ends, a hidden mailbox now shows again as it should.
+- When you show a hidden mailbox early, Mail now opens that mailbox.
+
 **Exchange alias watch fix and faster Sync in 0.14.10**
 - When you send a watched email from an Exchange send-as alias, it stays out of a paused inbox until another person replies.
 - When you click Sync or press Command+R, Mail now wakes running Gmail and Outlook sync workers right away.

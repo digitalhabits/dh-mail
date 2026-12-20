@@ -41,24 +41,39 @@ export async function loadSharedHide(): Promise<string | null> {
   }
 }
 
-// Saves begun by this window, and how many the store has not answered yet.
+// Saves begun by this window, and whether a write to the store is in flight.
 let saves = 0;
 let unsettled = 0;
+let pendingJson: string | null = null;
 
-export function saveSharedHide(json: string): void {
+function flushSave(): void {
+  const json = pendingJson;
+  if (json == null) {
+    unsettled = 0;
+    return;
+  }
+  pendingJson = null;
+  const done = () => {
+    if (pendingJson != null) flushSave();
+    else unsettled = 0;
+  };
   try {
-    saves += 1;
-    unsettled += 1;
     void mailStore()
       .settings.set(SHARED_HIDE_KEY, json)
       .catch(() => undefined)
-      .finally(() => {
-        unsettled -= 1;
-      });
+      .finally(done);
   } catch {
     /* no store here (a test page): this window's storage holds it */
-    unsettled -= 1;
+    done();
   }
+}
+
+export function saveSharedHide(json: string): void {
+  saves += 1;
+  pendingJson = json;
+  if (unsettled > 0) return;
+  unsettled = 1;
+  flushSave();
 }
 
 /**
@@ -67,16 +82,21 @@ export function saveSharedHide(json: string): void {
  *
  * `busy`: this window saved while the read was on its way, or a save of
  * its own is not answered yet. Then the store's answer can be older than
- * this window's state, and it is not taken; the next look decides. Without
- * this, a change made at the half-minute look (the clock hides or shows a
- * mailbox on that same look) was undone here for half a minute, and a
- * change made from that older state in the meantime overwrote it for good.
+ * this window's state, and it is not taken; the next look decides.
+ *
+ * `error`: the store failed to answer. The caller skips seeding, so a read
+ * failure never overwrites the store with stale local state.
  */
 export async function readSharedHide(
   local: () => string | null
-): Promise<{ step: "take" | "seed" | "same" | "busy"; shared: string | null }> {
+): Promise<{ step: "take" | "seed" | "same" | "busy" | "error"; shared: string | null }> {
   const before = saves;
-  const shared = await loadSharedHide();
+  let shared: string | null;
+  try {
+    shared = await mailStore().settings.get(SHARED_HIDE_KEY);
+  } catch {
+    return { step: "error", shared: null };
+  }
   if (unsettled > 0 || saves !== before) return { step: "busy", shared };
   return { step: sharedHideStep(shared, local()), shared };
 }

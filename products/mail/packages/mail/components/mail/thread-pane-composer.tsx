@@ -312,9 +312,11 @@ export function ThreadComposerBand({
             />
           )}
           {/* Full-width measure root so % width is of the content box, not padding. */}
-          <div className="flex min-h-0 w-full flex-1 flex-col items-end">
+          <div className={cn("flex min-h-0 w-full flex-1 flex-col", floating ? "items-center" : "items-end")}>
           {/* Right-aligned at the width of one's own messages, until an
-              edge is dragged; a double-click on one goes back to that. */}
+              edge is dragged; a double-click on one goes back to that.
+              Centred in a window of its own: there is no thread beside it
+              to line up with (2026-12-20). */}
           <div
             className="relative flex min-h-0 flex-1 flex-col"
             // Its dragged width, until there is not enough pane for a

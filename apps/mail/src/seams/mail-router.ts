@@ -20,10 +20,12 @@ export function onMailRefresh(fn: () => void): () => void {
   };
 }
 
+const ROUTER = {
+  refresh: () => {
+    for (const fn of listeners) fn();
+  },
+};
+
 export function useMailRouter(): { refresh: () => void } {
-  return {
-    refresh: () => {
-      for (const fn of listeners) fn();
-    },
-  };
+  return ROUTER;
 }

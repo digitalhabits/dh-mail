@@ -279,6 +279,9 @@ export function signalMailChanged(account: string, threadId: string, gone = fals
   void notifyMailChanged({ account, threadId, gone }).catch(() => {});
 }
 
+/** Fired on this window once a reply window has opened. */
+export const REPLY_WINDOW_OPENED_EVENT = "mail-reply-window-opened";
+
 /**
  * Open a thread's reply in a window of its own that stays over the others
  * (ReplyReaderWindow). The reply's draft
@@ -299,5 +302,8 @@ export async function openMailReplyWindow(input: {
     subject: input.subject,
     reply: true,
   });
+  // The thread behind it shows its "answering in a pop-out" strip now, not
+  // when this window next comes to the front (use-composer-home).
+  window.dispatchEvent(new Event(REPLY_WINDOW_OPENED_EVENT));
   return true;
 }

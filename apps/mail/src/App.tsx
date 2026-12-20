@@ -124,7 +124,9 @@ export function App() {
     });
   }, []);
 
+  const loadSeq = React.useRef(0);
   const load = React.useCallback(async () => {
+    const seq = ++loadSeq.current;
     // The invented mailbox has no store behind it, and nothing to refresh.
     if (isDemoMode()) {
       setMailboxes(
@@ -147,6 +149,7 @@ export function App() {
           }));
         })
       );
+      if (seq !== loadSeq.current) return;
       const all = perProvider.flat();
       setMailboxes(all);
       // The local copy's workers. Off the critical path: the list draws
@@ -158,8 +161,11 @@ export function App() {
       // window sends them at their time. Once; later loads change nothing.
       startScheduledSender();
       // One token refresh per mailbox, which the first request would do anyway.
-      setProblems(await findMailboxProblems(all));
+      const found = await findMailboxProblems(all);
+      if (seq !== loadSeq.current) return;
+      setProblems(found);
     } catch (err) {
+      if (seq !== loadSeq.current) return;
       toast.error(err instanceof Error ? err.message : "Couldn't read accounts");
       setMailboxes([]);
     }
@@ -277,6 +283,26 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mailboxes, syncedContacts]);
 
+  /**
+   * Hiding a mailbox under Display and accounts has to take it out of the
+   * interface, not just out of the fetch. A server host filters on the server
+   * with `filterAccountsForScope`; this build reads the store directly, and
+   * was handing every connected mailbox through — so a hidden one still
+   * appeared in the mailbox picker and still counted as a mailbox.
+   *
+   * Memoized by value so unrelated App re-renders (avatars, token checks,
+   * updates) do not pass a fresh array reference that resets optimistic
+   * show/hide state inside MailPage.
+   */
+  const shownAccountsKey = (mailboxes ?? [])
+    .filter((m) => m.inMailTab)
+    .map((m) => m.email)
+    .join("\n");
+  const shownAccounts = React.useMemo(
+    () => (shownAccountsKey ? shownAccountsKey.split("\n") : []),
+    [shownAccountsKey]
+  );
+
   // Reading the store is quick. A spinner would flash and say nothing.
   if (mailboxes === null) return null;
 
@@ -323,15 +349,6 @@ export function App() {
    */
   const stale = problems.filter((p) => p.needsReconnect);
 
-  /**
-   * Hiding a mailbox under Display and accounts has to take it out of the
-   * interface, not just out of the fetch. A server host filters on the server
-   * with `filterAccountsForScope`; this build reads the store directly, and
-   * was handing every connected mailbox through — so a hidden one still
-   * appeared in the mailbox picker and still counted as a mailbox.
-   */
-  const shownMailboxes = mailboxes.filter((m) => m.inMailTab);
-
   return (
     <>
       {/* Settings holds the Exchange connect form here (MailListControls). */}
@@ -369,7 +386,7 @@ export function App() {
         </div>
       ) : null}
       <MailPage
-        accounts={shownMailboxes.map((m) => m.email)}
+        accounts={shownAccounts}
         viewerId={OWNER_ID}
         avatars={teamAvatars}
         // Connected mailboxes are yours. Anything else the reader tells us,

@@ -501,10 +501,7 @@ function TimedOptionsEditor({
 export function SnoozeOptionsPanel() {
   const t = useMailT();
   return (
-    <SettingsPane
-      title={t("settingsSnoozeSchedule")}
-      description={t("settingsSnoozeScheduleHint")}
-    >
+    <SettingsPane title={t("settingsSnoozeSchedule")}>
       <SettingsHeading>{t("snoozeOptions")}</SettingsHeading>
       <p className="-mt-1 mb-3 text-sm text-stone-500">{t("snoozeSectionHint")}</p>
       <TimedOptionsEditor store={SNOOZE_OPTIONS} emptyText={t("snoozeNoOptions")} />

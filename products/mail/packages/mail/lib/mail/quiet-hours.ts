@@ -368,9 +368,9 @@ function quietEnd(windows: MailQuietWindow[], now: Date): number | null {
 
 /** The next moment the clock reads `minute`, after `from` (a whole day on, if it reads it now). */
 function stepTo(from: Date, minute: number): Date {
-  const minutes = (minute - minutesOfDay(from) + 1440) % 1440 || 1440;
-  const at = new Date(from.getTime() + minutes * 60_000);
-  at.setSeconds(0, 0);
+  const at = new Date(from.getTime());
+  if (minute <= minutesOfDay(from)) at.setDate(at.getDate() + 1);
+  at.setHours(Math.floor(minute / 60), minute % 60, 0, 0);
   return at;
 }
 

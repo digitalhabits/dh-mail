@@ -237,13 +237,13 @@ export function SettingsTextSizeRow() {
   const biggerHint = `${t("biggerText")} (${formatShortcut({ key: "+", meta: true, alt: true })})`;
   const resetHint = `${t("resetTextSize")} (${formatShortcut({ key: "0", meta: true, alt: true })})`;
   const buttonClass =
-    "rounded-full px-1.5 text-[15px] leading-none text-stone-500 hover:bg-stone-200/70 hover:text-stone-800 disabled:opacity-40 disabled:hover:bg-transparent";
+    "rounded-[3px] px-1.5 text-[15px] leading-none text-stone-500 hover:bg-stone-200/70 hover:text-stone-800 disabled:opacity-40 disabled:hover:bg-transparent";
   return (
     <SettingsRow
       label={t("appTextSize")}
       hint={t("appTextSizeHint")}
       control={
-        <span className="flex items-center gap-0.5 rounded-full border border-stone-200 bg-white px-1.5 py-1">
+        <span className="flex w-[9.5rem] items-center justify-between gap-0.5 rounded-inner border border-stone-200 bg-white px-1.5 py-1">
           <button
             type="button"
             aria-label={smallerHint}
@@ -256,7 +256,7 @@ export function SettingsTextSizeRow() {
           </button>
           {/* The widest label sizes the cell so the row does not shuffle
               as the number changes — the same trick as ZoomControls. */}
-          <span className="grid text-[11px] tabular-nums text-stone-500">
+          <span className="grid text-sm tabular-nums text-stone-700">
             <span className="invisible col-start-1 row-start-1" aria-hidden>
               100%
             </span>
@@ -266,7 +266,7 @@ export function SettingsTextSizeRow() {
               aria-label={resetHint}
               disabled={scale === 1}
               onClick={() => setScale(1)}
-              className="col-start-1 row-start-1 text-center hover:text-stone-800 disabled:hover:text-stone-500"
+              className="col-start-1 row-start-1 text-center hover:text-stone-900 disabled:hover:text-stone-700"
             >
               {percent}%
             </button>
@@ -330,13 +330,13 @@ export function SettingsLanguageRow() {
             onClick={() => setOpen((value) => !value)}
             className={cn(
               // The theme menu beside it is a native select, so this borrows
-              // its box to keep the two rows on one line of type.
-              "flex cursor-pointer items-center gap-2 rounded-inner border border-stone-200 bg-white py-1 pl-2.5 pr-2 text-xs text-stone-700 outline-none hover:bg-stone-50",
+              // its box, type and width, so the two line up.
+              "flex w-[9.5rem] cursor-pointer items-center gap-2 rounded-inner border border-stone-200 bg-white py-1 pl-2.5 pr-2 text-sm text-stone-700 outline-none hover:bg-stone-50",
               open && "ring-1 ring-teal-600/40"
             )}
           >
             <LanguageFlag lang={lang} />
-            <span>{LANGUAGE_NATIVE_LABELS[lang]}</span>
+            <span className="flex-1 text-left">{LANGUAGE_NATIVE_LABELS[lang]}</span>
             <ChevronsUpDown className="h-3.5 w-3.5 text-stone-400" aria-hidden />
           </button>
           {open ? (

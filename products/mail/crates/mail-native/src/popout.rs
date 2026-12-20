@@ -771,6 +771,11 @@ pub async fn open_mail_reader_window(
 /// window: an empty screen with only its three buttons (seen 2026-11-16,
 /// after Archive in a full-screen reader). The close waits for the Mac to
 /// finish the way out, which it reports by `is_fullscreen` turning false.
+
+/// How long the Mac's leave-full-screen animation runs on, after
+/// `is_fullscreen` already says false. About 0.5 s; this leaves room.
+const FULL_SCREEN_EXIT_SETTLE: std::time::Duration = std::time::Duration::from_millis(900);
+
 #[tauri::command]
 pub fn close_mail_reader_window(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
   if !window.label().starts_with("reader-") {
@@ -787,6 +792,14 @@ pub fn close_mail_reader_window(app: tauri::AppHandle, window: tauri::WebviewWin
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
       }
+      /*
+        Out of full screen is reported before the Mac's shrinking animation
+        has ended. A close during it freed the web view while WebKit's
+        display link still drew into it: Mail quit (SIGSEGV in
+        DisplayLink::notifyObserversDisplayDidRefresh, "Bring back" from a
+        full-screen reply, 2026-12-20). So wait for the animation too.
+      */
+      std::thread::sleep(FULL_SCREEN_EXIT_SETTLE);
       let _ = window.close();
       front_main_window(&app);
     });

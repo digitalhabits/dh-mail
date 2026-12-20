@@ -183,4 +183,21 @@ suite(async () => {
     check("a saved show takes the mark away", shown.autoHidden === undefined && hideStep(shown, true, at(15, 3)) === null);
     check("a hide sets the mark first", markBeforeStep({ hours }, "hide").autoHidden === true);
   }
+
+  // Across a DST spring-forward night (2026-03-28 23:00 -> 2026-03-29 07:30 in Europe),
+  // schedule end still lands on the wall-clock hour and minute.
+  {
+    const dstNight = keptFromOnHours([{ start: "07:30", end: "18:00", days: EVERY_DAY }]);
+    const beforeDst = new Date(2026, 2, 28, 23, 0);
+    const verdict = mailboxHideVerdict({ hours: dstNight }, beforeDst);
+    check(
+      "schedule end keeps wall-clock 07:30 across spring-forward night",
+      verdict.hidden &&
+        verdict.endsAt != null &&
+        verdict.endsAt.getDate() === 29 &&
+        verdict.endsAt.getHours() === 7 &&
+        verdict.endsAt.getMinutes() === 30,
+      String(verdict.endsAt)
+    );
+  }
 });

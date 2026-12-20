@@ -46,6 +46,7 @@ import {
   schedulePendingDiscard,
 } from "@/lib/mail/pending-discard";
 import { openMailChatPopout } from "@/lib/mail/popout";
+import { REPLY_WINDOW_OPENED_EVENT } from "@/lib/mail/reader-window";
 import {
   focusChatPopout,
   handBackChatPopout,
@@ -414,7 +415,13 @@ export function useComposerHome(input: {
     void refreshPopoutOpen();
     const onFocus = () => void refreshPopoutOpen();
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    // A reply popped out into its own window takes the focus away, so focus
+    // alone left the strip missing until this window was clicked again.
+    window.addEventListener(REPLY_WINDOW_OPENED_EVENT, onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener(REPLY_WINDOW_OPENED_EVENT, onFocus);
+    };
   }, [refreshPopoutOpen]);
 
   /**

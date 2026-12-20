@@ -43,14 +43,29 @@ export function useMailAccountsState(accounts: string[]) {
   const [accountEmails, setAccountEmails] = React.useState(() =>
     sortAccountsByOrder(accounts, readAccountOrder())
   );
+  // Sync from the host only when the set of accounts actually changes, so a
+  // parent re-render with a fresh array reference does not overwrite an
+  // optimistic hide/show before router.refresh() lands.
+  const accountsKey = accounts
+    .map((e) => e.toLowerCase())
+    .sort()
+    .join("\n");
+  const latestAccounts = React.useRef(accounts);
+  latestAccounts.current = accounts;
+  const syncedKey = React.useRef(accountsKey);
   React.useEffect(() => {
-    const follow = () =>
-      setAccountEmails(sortAccountsByOrder(accounts, readAccountOrder()));
-    follow();
+    if (syncedKey.current !== accountsKey) {
+      syncedKey.current = accountsKey;
+      setAccountEmails(sortAccountsByOrder(latestAccounts.current, readAccountOrder()));
+    }
+  }, [accountsKey]);
+  React.useEffect(() => {
+    const reorder = () =>
+      setAccountEmails((prev) => sortAccountsByOrder(prev, readAccountOrder()));
     // The settings panel arranges them too, and it is a different tree.
-    window.addEventListener(MAIL_ACCOUNT_ORDER_EVENT, follow);
-    return () => window.removeEventListener(MAIL_ACCOUNT_ORDER_EVENT, follow);
-  }, [accounts]);
+    window.addEventListener(MAIL_ACCOUNT_ORDER_EVENT, reorder);
+    return () => window.removeEventListener(MAIL_ACCOUNT_ORDER_EVENT, reorder);
+  }, []);
   const accountLabels = React.useMemo(
     () => accountChipLabels(accountEmails),
     [accountEmails]
@@ -251,9 +266,17 @@ export function useAccountsState({
     accountEmails,
     accountLabels,
     mailboxScopeEmails,
+    setMailboxScopeEmails,
     onMailboxVisibilityChange,
   } = accountsState;
-  return { accountEmails, accountLabels, accountsState, mailboxScopeEmails, onMailboxVisibilityChange };
+  return {
+    accountEmails,
+    accountLabels,
+    accountsState,
+    mailboxScopeEmails,
+    setMailboxScopeEmails,
+    onMailboxVisibilityChange,
+  };
 }
 
 export function usePausing({
@@ -299,15 +322,24 @@ export function useReconnectRequests({
 export function useHiding({
   accountEmails,
   onMailboxVisibilityChange,
-}: Pick<ReturnType<typeof useAccountsState>, "accountEmails" | "onMailboxVisibilityChange">) {
+  setMailboxScopeEmails,
+}: Pick<
+  ReturnType<typeof useAccountsState>,
+  "accountEmails" | "onMailboxVisibilityChange" | "setMailboxScopeEmails"
+>) {
   /*
     Hiding mailboxes for a while. Its clock runs as long as the page does.
     MailPage called this right after this hook, so it is the last call here
     and its effects keep their place.
   */
+  const onShown = React.useCallback(
+    (email: string) => setMailboxScopeEmails([email]),
+    [setMailboxScopeEmails]
+  );
   const mailboxHide = useMailboxHide({
     visible: accountEmails,
     onVisibilityChange: onMailboxVisibilityChange,
+    onShown,
   });
   return { mailboxHide };
 }

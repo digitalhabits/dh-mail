@@ -10,6 +10,7 @@
 import * as React from "react";
 
 import { SettingsRow } from "@/components/mail/settings-ui";
+import { Button } from "@/components/ui/button";
 import { useMailT } from "@/lib/mail/i18n";
 
 type Invoke = (cmd: string) => Promise<unknown>;
@@ -61,20 +62,18 @@ export function DraftsFolderSetting() {
       window.setTimeout(() => setCopied(null), 1500);
     });
   };
-  const button =
-    "rounded-inner border border-stone-200 bg-white px-2 py-1 text-xs text-stone-700 hover:bg-stone-50";
   return (
     <SettingsRow
       label={t("draftsFolder")}
       hint={t("draftsFolderHint")}
       control={
-        <span className="flex shrink-0 gap-1.5">
-          <button type="button" className={button} onClick={() => copy("path")}>
+        <span className="flex shrink-0 gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => copy("path")}>
             {copied === "path" ? t("copied") : t("draftsFolderCopyPath")}
-          </button>
-          <button type="button" className={button} onClick={() => copy("instructions")}>
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => copy("instructions")}>
             {copied === "instructions" ? t("copied") : t("draftsFolderCopyInstructions")}
-          </button>
+          </Button>
         </span>
       }
     />

@@ -230,7 +230,7 @@ export function MailLayoutMenu({
     accounts: exchange.request ? (
       <ExchangeSettingsPane request={exchange.request} onClose={exchange.clear} />
     ) : (
-      <SettingsPane title={t("accounts")} description={t("settingsAccountsHint")}>
+      <SettingsPane title={t("accounts")}>
         <MailAccountsPanel
           knownEmails={knownEmails}
           onVisibilityChange={onVisibilityChange}
@@ -261,7 +261,7 @@ export function MailLayoutMenu({
                   aria-label={t("theme")}
                   value={theme}
                   onChange={(e) => setTheme(e.target.value as MailTheme)}
-                  className="cursor-pointer appearance-none rounded-inner border border-stone-200 bg-white py-1 pl-2.5 pr-7 text-xs text-stone-700 outline-none hover:bg-stone-50"
+                  className="w-[9.5rem] cursor-pointer appearance-none rounded-inner border border-stone-200 bg-white py-1 pl-2.5 pr-7 text-sm text-stone-700 outline-none hover:bg-stone-50"
                 >
                   <option value="system">{t("themeSystem")}</option>
                   <option value="light">{t("themeLight")}</option>
@@ -294,7 +294,7 @@ export function MailLayoutMenu({
       </SettingsPane>
     ),
     reading: (
-      <SettingsPane title={t("settingsReading")} description={t("settingsReadingHint")}>
+      <SettingsPane title={t("settingsReading")}>
         <SettingsGroup>
           <SettingsRow
             label={t("readingPane")}
@@ -393,8 +393,6 @@ export function MailLayoutMenu({
               </Button>
             }
           />
-        </SettingsGroup>
-        <SettingsGroup>
           <DraftsFolderSetting />
         </SettingsGroup>
       </SettingsPane>
@@ -532,13 +530,13 @@ export function MailLayoutMenu({
                   ref={scrollRef}
                   className={cn(
                     "min-w-0 flex-1 overflow-y-auto overscroll-contain",
-                    wide ? "px-10 pb-12 pt-7" : "px-[18px] pb-8 pt-5"
+                    wide ? "px-10 pb-12 pt-4" : "px-[18px] pb-8 pt-5"
                   )}
                 >
-                  {/* A fine line between sections, and air either side of it. */}
-                  <div className="flex max-w-[760px] flex-col divide-y divide-stone-200">
+                  {/* Air between sections, no line. */}
+                  <div className="flex max-w-[760px] flex-col">
                     {sections.map(({ id }) => (
-                      <section key={id} data-settings-section={id} className="py-11 first:pt-0">
+                      <section key={id} data-settings-section={id} className="py-5 first:pt-0">
                         {panes[id]}
                       </section>
                     ))}
