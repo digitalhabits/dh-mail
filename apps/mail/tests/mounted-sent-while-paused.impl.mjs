@@ -7,8 +7,14 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 
+import { useMailPause } from "@/components/mail/use-mail-pause";
+import { noteLiveRead } from "@/components/mail/use-paused-snooze-wakes";
+import { useMoveActions } from "@/components/mail/use-thread-actions";
 import { useThreadListData } from "@/components/mail/use-thread-list-data";
 import { setMailApiTransport } from "@/lib/mail/api";
+import { mailListCacheKey, readCachedList, writeCachedList } from "@/lib/mail/list-cache";
+import { readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
+import { MAIL_PAUSE_KEY } from "@/lib/mail/storage-keys";
 
 const pass = (line) => console.log(`PASS  ${line}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +45,11 @@ setMailApiTransport(async (path) => {
       });
     }
     return new Response(JSON.stringify({ success: true, threads: [], nextCursor: null }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  if (url.pathname === "/api/mail/folders/move") {
+    return new Response(JSON.stringify({ success: true, folderName: "Inbox", movedOut: false }), {
       headers: { "Content-Type": "application/json" },
     });
   }
@@ -280,6 +291,112 @@ async function walk() {
     root.unmount();
     host.remove();
     pass("toggling Include deleted mail changes the client cache key and re-fetches");
+  }
+
+  // Mounting with a paused mailbox already stored in localStorage must NOT
+  // fire an initial inbox fetch for that mailbox before effects flush, and
+  // must NOT overwrite its live-read cut-off.
+  {
+    await sleep(200);
+    const oldCut = Date.now() - 2 * 60 * 60_000;
+    localStorage.setItem(MAIL_PAUSE_KEY, JSON.stringify({ quietHours: [], accounts: { [PAUSED]: { pausedUntil: LATER } } }));
+    writeLiveReads({ [PAUSED]: oldCut });
+    function RealPauseInbox() {
+      const pause = useMailPause([PAUSED, LIVE]);
+      useThreadListData({
+        viewerId: "viewer-boot-pause",
+        pageSnapKey: "snap-boot-pause",
+        initialList: null,
+        accountCount: 2,
+        accountEmails: [PAUSED, LIVE],
+        mailboxScopeEmails: [],
+        folder: "inbox",
+        activeFolder: null,
+        debouncedSearch: "",
+        searchScopeKey: "",
+        pauseState: pause.state,
+        noneFetching: pause.noneFetching,
+        mailSurfaceRef: { current: null },
+        reconcileSelection: () => {},
+      });
+      return null;
+    }
+    asked = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    root.render(React.createElement(RealPauseInbox));
+    await sleep(200);
+    assert.ok(asked.some((r) => r.account === LIVE), "boot mount still fetches the live mailbox");
+    assert.ok(!asked.some((r) => r.account === PAUSED), "boot mount never fetches the paused mailbox on first render");
+    assert.equal(readLastLiveReads()[PAUSED], oldCut, "boot mount preserves the paused mailbox cut-off");
+    const liveNow = Date.now();
+    noteLiveRead([PAUSED, LIVE], liveNow, { [PAUSED]: liveNow, [LIVE]: liveNow });
+    assert.equal(readLastLiveReads()[PAUSED], oldCut, "noteLiveRead refuses to advance a paused mailbox");
+    assert.equal(readLastLiveReads()[LIVE], liveNow, "noteLiveRead still advances a live mailbox");
+    root.unmount();
+    host.remove();
+    localStorage.removeItem(MAIL_PAUSE_KEY);
+    pass("booting with a stored pause never fetches the paused inbox or moves its cut-off");
+  }
+
+  // Moving a Sent thread to Inbox keeps the row in Sent (for non-Outlook
+  // mailboxes) and inserts it into the cached Inbox list so a paused Inbox
+  // shows it right away.
+  {
+    const sentRow = row("sent-copy-1");
+    const viewer = "viewer-move-inbox";
+    const inboxKey = mailListCacheKey("inbox", "");
+    writeCachedList(viewer, inboxKey, { threads: [row("existing-inbox")], nextCursor: null, cachedAt: Date.now() });
+    let actions = null;
+    const removedKeys = [];
+    const hiddenKeys = [];
+    function MoveProbe() {
+      actions = useMoveActions({
+        activeFolder: null,
+        dropMailUndo: () => {},
+        folder: "sent",
+        hideRemovedRows: (keys) => hiddenKeys.push(...keys),
+        listCacheKey: mailListCacheKey("sent", ""),
+        loadAbortRef: { current: null },
+        noteLeftOpenFolder: () => {},
+        openFolderName: null,
+        pushMailUndo: () => "u1",
+        removeThread: (k) => removedKeys.push(k),
+        setThreads: () => {},
+        threads: [sentRow],
+        unhideRows: () => {},
+        viewerId: viewer,
+      });
+      return null;
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    root.render(React.createElement(MoveProbe));
+    await sleep(50);
+    await actions.moveToInbox({ account: PAUSED, threadId: "sent-copy-1" });
+    assert.equal(removedKeys.length, 0, "moveToInbox from Sent leaves the Sent row in place");
+    assert.equal(hiddenKeys.length, 0, "moveToInbox does not hide the row across lists");
+    const cachedAfter = readCachedList(viewer, inboxKey);
+    assert.ok(
+      cachedAfter?.threads.some((t) => t.threadId === "sent-copy-1"),
+      "moveToInbox inserts the thread into the cached Inbox list"
+    );
+
+    // Dragging onto the account's Inbox folder does the same without hiding.
+    writeCachedList(viewer, inboxKey, { threads: [row("existing-inbox")], nextCursor: null, cachedAt: Date.now() });
+    await actions.moveToFolder({ account: PAUSED, threadId: "sent-copy-1" }, "Inbox", false);
+    assert.equal(removedKeys.length, 0, "moveToFolder to Inbox from Sent leaves the Sent row in place");
+    assert.equal(hiddenKeys.length, 0, "moveToFolder to Inbox does not hide the row across lists");
+    const cachedAfterDrop = readCachedList(viewer, inboxKey);
+    assert.ok(
+      cachedAfterDrop?.threads.some((t) => t.threadId === "sent-copy-1"),
+      "moveToFolder to Inbox inserts the thread into the cached Inbox list"
+    );
+    root.unmount();
+    host.remove();
+    pass("moving a Sent thread to Inbox keeps it in Sent and updates the cached Inbox list");
   }
 }
 

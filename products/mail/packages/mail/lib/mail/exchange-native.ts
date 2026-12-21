@@ -257,6 +257,11 @@ export function moveExchangeItems(account: string, itemIds: string[], toFolderId
   return call("mail_ews_move", { account, itemIds, toFolderId });
 }
 
+/** Copy items to a folder, keeping the originals in place. Answers the new id of each copy. */
+export function copyExchangeItems(account: string, itemIds: string[], toFolderId: string): Promise<ExchangeMoved> {
+  return call("mail_ews_copy", { account, itemIds, toFolderId });
+}
+
 /** Make a mail folder under a folder. Answers the new folder. */
 export function createExchangeFolder(account: string, parentId: string, name: string): Promise<ExchangeFolder> {
   return call("mail_ews_create_folder", { account, parentId, name });

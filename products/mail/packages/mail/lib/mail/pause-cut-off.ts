@@ -70,6 +70,17 @@ export function cutOffFor(
   return typeof at === "number" && Number.isFinite(at) ? at : null;
 }
 
+/** Whether this mailbox is currently paused according to stored pause settings. Pure read. */
+export function isAccountPausedNow(account: string, now = new Date()): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const pause = readPauseState(JSON.parse(window.localStorage.getItem(MAIL_PAUSE_KEY) ?? "null"));
+    return mailPauseVerdictForAccount(pause, account, now).paused;
+  } catch {
+    return false;
+  }
+}
+
 /** The same, from the settings this app keeps. Null outside a window. */
 export function pauseCutOff(account: string, now = new Date()): number | null {
   if (typeof window === "undefined") return null;

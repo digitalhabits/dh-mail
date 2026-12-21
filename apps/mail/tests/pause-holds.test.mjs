@@ -9,9 +9,9 @@
  */
 
 import { holdPausedFolderCounts, bumpHeldFolderCount } from "@/lib/mail/folder-counts";
-import { readUpTo } from "@/lib/mail/live-read";
+import { readsUpTo, readUpTo } from "@/lib/mail/live-read";
 import { detailWithoutHeldBack, threadFromLocalStore } from "@/lib/mail/local-thread";
-import { pauseCutOff, readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
+import { isAccountPausedNow, pauseCutOff, readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
 import { MAIL_LAST_LIVE_READ_KEY, MAIL_PAUSE_KEY } from "@/lib/mail/storage-keys";
 import { setMailStore } from "@/lib/mail/store";
 import { setOwnMailIdentity } from "@/lib/own-addresses";
@@ -172,6 +172,19 @@ suite(async () => {
   newest = null;
   check("an empty copy: the time of the read", (await readUpTo(me, "gmail", now)) === now);
   check("a mailbox with no copy: the time of the read", (await readUpTo("nocopy@faculty.test", "gmail", now)) === now);
+
+  // ---- Paused mailboxes never advance their live-read cut-off -------------
+  const live = "live@faculty.test";
+  items.set(MAIL_PAUSE_KEY, JSON.stringify({ quietHours: [], accounts: { [me]: { pausedUntil: now + HOUR } } }));
+  writeLiveReads({ [me]: cut, [live]: cut });
+  check("isAccountPausedNow reports the paused mailbox as paused and the live one as live", isAccountPausedNow(me, new Date(now)) && !isAccountPausedNow(live, new Date(now)));
+  const upTo = await readsUpTo(
+    [me, live],
+    (a) => (a === me ? "exchange" : "gmail"),
+    now
+  );
+  check("readsUpTo omits the paused mailbox and keeps the live one", upTo[me] === undefined && upTo[live] === now, JSON.stringify(upTo));
+  resume();
 
   // ---- Folder counts ------------------------------------------------------
   const held = new Map();

@@ -15,7 +15,7 @@
 import { itemsFor, placeOf, runIfExchange } from "@/lib/mail/exchange-actions";
 import { exchangeListTarget } from "@/lib/mail/exchange-folders";
 import { invalidateConnectedMailAccountsCache } from "@/lib/mail/connected-accounts-cache";
-import { archiveMailThread, deleteMailThreadForever, fetchMailMessageSource, markMailThreadRead, trashMailThread } from "@/lib/mail/inbox";
+import { archiveMailThread, deleteMailThreadForever, fetchMailMessageSource, markMailThreadRead, trashMailThread, unarchiveMailThread } from "@/lib/mail/inbox";
 import { createMailFolder, deleteMailFolder, moveMailThreadToFolder, renameMailFolder } from "@/lib/mail/folders";
 
 import { fakeActionQueue } from "./fake-action-queue.mjs";
@@ -120,6 +120,9 @@ globalThis.window = {
         if (cmd === "mail_store_call") return storeCall(args.op, args.args);
         if (cmd === "mail_ews_move") {
           return { moved: args.itemIds.map((id) => ({ id, newId: `${id}-new` })), failed: [] };
+        }
+        if (cmd === "mail_ews_copy") {
+          return { moved: args.itemIds.map((id) => ({ id, newId: `${id}-copy` })), failed: [] };
         }
         if (cmd === "mail_ews_set_read" || cmd === "mail_ews_set_flag" || cmd === "mail_ews_delete_forever") {
           return { done: args.itemIds, failed: [] };
@@ -271,6 +274,34 @@ suite(async () => {
   check("Show original on a stale id says the message moved", stale.startsWith("ews:gone:"), stale);
   check("the stale row goes from the copy", removed.includes("i1"));
   check("and its folder is read again", readAgain.includes("f-inbox"), readAgain);
+
+  // ---- Moving to Inbox from custom folders and Sent Items ----------------
+  clear();
+  rows = [row("p7", ["Inbox/Projects"]), row("s3", ["SENT"])];
+  await unarchiveMailThread(EX, THREAD);
+  const movedFromCustom = last("mail_ews_move");
+  check("unarchive moves a custom-folder item to Inbox and leaves Sent alone", movedFromCustom?.toFolderId === "f-inbox" && movedFromCustom.itemIds.join(",") === "p7", JSON.stringify(movedFromCustom));
+  check("unarchive does not copy Sent when a non-Sent item moved", ews("mail_ews_copy").length === 0);
+
+  clear();
+  rows = [row("s3", ["SENT"])];
+  await unarchiveMailThread(EX, THREAD);
+  const copiedViaUnarchive = last("mail_ews_copy");
+  check("unarchive on a sent-only thread copies it to Inbox", copiedViaUnarchive?.toFolderId === "f-inbox" && copiedViaUnarchive.itemIds.join(",") === "s3", JSON.stringify(copiedViaUnarchive));
+  check("copying to Inbox keeps the original Sent row", removed.length === 0, removed.join(","));
+  check("and writes the Inbox copy under its new id", upserts.length === 1 && upserts[0].messageId === "s3-copy" && upserts[0].labels.join(",") === "INBOX", JSON.stringify(upserts));
+
+  clear();
+  rows = [row("s3", ["SENT"])];
+  await moveMailThreadToFolder({ account: EX, threadId: THREAD, folderName: "Inbox" });
+  const copiedViaDrop = last("mail_ews_copy");
+  check("dropping a sent-only thread on Inbox copies it to Inbox", copiedViaDrop?.toFolderId === "f-inbox" && copiedViaDrop.itemIds.join(",") === "s3", JSON.stringify(copiedViaDrop));
+  check("dropping a sent-only thread on Inbox keeps the Sent row", removed.length === 0);
+
+  clear();
+  rows = [row("i1", ["INBOX"]), row("s3", ["SENT"])];
+  await unarchiveMailThread(EX, THREAD);
+  check("unarchive does not duplicate a Sent item when the thread is already in Inbox", ews("mail_ews_copy").length === 0 && ews("mail_ews_move").length === 0);
 
   // ---- Other providers ----------------------------------------------------------------
   // Snooze is built: exchange-snooze-internal.test.mjs has it.

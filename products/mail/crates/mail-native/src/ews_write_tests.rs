@@ -43,6 +43,14 @@ fn the_move_request_asks_for_the_new_ids() {
 }
 
 #[test]
+fn the_copy_request_asks_for_the_new_ids() {
+  let xml = copy_request(&ids(1..=1), &fx::folder_id(7)).unwrap();
+  assert!(xml.contains("<CopyItem"), "{xml}");
+  assert!(xml.contains(&format!(r#"<ToFolderId><t:FolderId Id="{}"/></ToFolderId>"#, fx::folder_id(7))), "{xml}");
+  assert!(xml.contains("<ReturnNewItemIds>true</ReturnNewItemIds>"), "{xml}");
+}
+
+#[test]
 fn the_delete_request_is_hard_and_names_each_item() {
   let xml = delete_request(&ids(1..=2)).unwrap();
   assert!(xml.contains(r#"DeleteType="HardDelete""#), "{xml}");
@@ -56,6 +64,8 @@ fn no_request_is_made_with_no_item() {
   assert!(matches!(delete_request(&["  ".to_string()]), Err(EwsError::Invalid(_))));
   assert!(matches!(move_request(&[], &fx::folder_id(1)), Err(EwsError::Invalid(_))));
   assert!(matches!(move_request(&ids(1..=1), " "), Err(EwsError::Invalid(_))));
+  assert!(matches!(copy_request(&[], &fx::folder_id(1)), Err(EwsError::Invalid(_))));
+  assert!(matches!(copy_request(&ids(1..=1), " "), Err(EwsError::Invalid(_))));
   assert!(matches!(read_flag_request(&[], true), Err(EwsError::Invalid(_))));
 }
 
@@ -113,6 +123,16 @@ fn a_move_answers_the_new_ids_in_order() {
 }
 
 #[test]
+fn a_copy_answers_the_new_ids_in_order() {
+  let handler: Handler = Arc::new(|_, _| (200, fx::copy_answer(&[Some(201), None, Some(203)])));
+  let server = fx::serve(handler);
+  let out = run(copy_items(&fx::client(&server.url), &ids(1..=3), &fx::folder_id(7))).unwrap();
+  assert_eq!(out.moved[0], Moved { id: fx::item_id(1), new_id: Some(fx::item_id(201)) });
+  assert_eq!(out.moved[1], Moved { id: fx::item_id(2), new_id: None });
+  assert_eq!(out.moved[2].new_id.as_deref(), Some(fx::item_id(203).as_str()));
+}
+
+#[test]
 fn a_failed_item_is_reported_and_the_rest_are_done() {
   let handler: Handler = Arc::new(|_, _| {
     let messages = vec![
@@ -133,6 +153,7 @@ fn the_strict_server_takes_every_write_request() {
   let handler: Handler = Arc::new(|operation, body| match operation {
     "UpdateItem" => (200, fx::update_answer(&[(1, true)])),
     "MoveItem" => (200, fx::move_answer(&[Some(9)])),
+    "CopyItem" => (200, fx::copy_answer(&[Some(10)])),
     "DeleteItem" => (200, fx::delete_answer(&[true])),
     _ => (500, fx::fault("ErrorInvalidRequest", body)),
   });
@@ -142,6 +163,7 @@ fn the_strict_server_takes_every_write_request() {
   assert!(run(set_read(&client, &one, false)).unwrap().failed.is_empty());
   assert!(run(set_flag(&client, &one, true)).unwrap().failed.is_empty());
   assert_eq!(run(move_items(&client, &one, &fx::folder_id(2))).unwrap().moved.len(), 1);
+  assert_eq!(run(copy_items(&client, &one, &fx::folder_id(2))).unwrap().moved.len(), 1);
   assert_eq!(run(delete_forever(&client, &one)).unwrap().done.len(), 1);
 }
 

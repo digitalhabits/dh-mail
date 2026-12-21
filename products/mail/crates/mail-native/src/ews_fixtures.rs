@@ -762,17 +762,27 @@ pub fn update_answer(items: &[(u32, bool)]) -> String {
 /// A `MoveItem` answer with `ReturnNewItemIds`: the new id of each item, or
 /// `None` for one that was gone.
 pub fn move_answer(new_ids: &[Option<u32>]) -> String {
+  copy_or_move_answer("MoveItem", new_ids)
+}
+
+/// A `CopyItem` answer with `ReturnNewItemIds`: the new id of each copied
+/// item, or `None` for one that was gone.
+pub fn copy_answer(new_ids: &[Option<u32>]) -> String {
+  copy_or_move_answer("CopyItem", new_ids)
+}
+
+fn copy_or_move_answer(operation: &str, new_ids: &[Option<u32>]) -> String {
   let messages: Vec<String> = new_ids
     .iter()
     .map(|n| match n {
       Some(n) => success(
-        "MoveItem",
+        operation,
         &format!(r#"<m:Items><t:Message><t:ItemId Id="{}" ChangeKey="{}"/></t:Message></m:Items>"#, item_id(*n), change_key(*n)),
       ),
-      None => error("MoveItem", "ErrorItemNotFound", "The specified object was not found in the store."),
+      None => error(operation, "ErrorItemNotFound", "The specified object was not found in the store."),
     })
     .collect();
-  response("MoveItem", &messages)
+  response(operation, &messages)
 }
 
 /// A `DeleteItem` answer: one message for each item, with no content.

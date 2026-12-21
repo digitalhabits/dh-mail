@@ -760,6 +760,29 @@ fn a_paused_mailbox_s_sent_list_says_nothing_of_a_reply_held_back() {
 }
 
 #[test]
+fn a_held_back_reply_does_not_rank_an_old_sent_thread_ahead_of_newer_ones() {
+  let db = db();
+  // t_old was sent at 1_000, and got a held-back reply at 9_000 (after cut-off 5_000).
+  // t_mid was sent at 4_000 (before cut-off 5_000).
+  let old_sent = msg("m1", "t_old", 1, 1_000, &[SENT]);
+  let held_reply = msg("m2", "t_old", 2, 9_000, &[INBOX]);
+  let mid_sent = msg("m3", "t_mid", 3, 4_000, &[SENT]);
+  db.messages_upsert("vera@example.com", &[old_sent, held_reply, mid_sent]).unwrap();
+  // With limit 1 and asOf 5_000, candidate selection must pick t_mid (4_000),
+  // not t_old bumped by its held-back reply (9_000).
+  let out = db
+    .messages_list(&json!({ "accounts": ["vera@example.com"], "view": "sent", "limit": 1, "asOf": 5_000 }))
+    .unwrap();
+  let ids: Vec<&str> = out["threads"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|t| t["threadId"].as_str().unwrap())
+    .collect();
+  assert_eq!(ids, vec!["t_mid"], "held-back reply must not push old thread into top-limit window");
+}
+
+#[test]
 fn marking_read_under_a_pause_leaves_the_held_back_mail_unread() {
   let db = db();
   let mut old = msg("m1", "t1", 1, 1_000, &[INBOX]);

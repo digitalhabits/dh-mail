@@ -292,6 +292,8 @@ macro_rules! mail_commands {
       #[cfg(feature = "exchange")]
       mail_native::ews_write::commands::mail_ews_move,
       #[cfg(feature = "exchange")]
+      mail_native::ews_write::commands::mail_ews_copy,
+      #[cfg(feature = "exchange")]
       mail_native::ews_write::commands::mail_ews_delete_forever,
       mail_native::ews_folder_edits::commands::mail_ews_create_folder,
       mail_native::ews_folder_edits::commands::mail_ews_rename_folder,

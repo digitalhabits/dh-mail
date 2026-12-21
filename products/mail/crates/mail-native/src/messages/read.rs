@@ -145,7 +145,7 @@ impl MailDb {
     let conn = self.conn_mut();
     let mut rows: Vec<ThreadRow> = Vec::new();
     for account in &accounts {
-      let candidates = candidate_threads(&conn, account, &view, before, limit)?;
+      let candidates = candidate_threads(&conn, account, &view, before, limit, as_of, &except_vec)?;
       let ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
       let mut loaded = load_threads(&conn, account, &ids, &view, view.hidden_mode(), as_of, &except)?;
       // The forward arrow of a row. Not under a pause: a forward sent during
@@ -777,16 +777,49 @@ fn candidate_threads(
   view: &View,
   before: i64,
   limit: i64,
+  as_of: Option<i64>,
+  except: &[String],
 ) -> DbResult<Vec<(String, i64)>> {
   let (hidden_filter, membership) = view_filters(view);
+  let label = view.member_label().unwrap_or_default();
+  let mut binds: Vec<SqlValue> = vec![
+    SqlValue::Text(account.to_string()),
+    SqlValue::Text(label),
+    SqlValue::Integer(before),
+    SqlValue::Integer(limit),
+  ];
+  let cut_filter = match as_of {
+    None => String::new(),
+    Some(cut) => {
+      binds.push(SqlValue::Integer(cut));
+      if except.is_empty() {
+        "AND (m.sent_at < ?5 OR EXISTS (SELECT 1 FROM message_labels l \
+           WHERE l.account_email = m.account_email AND l.message_id = m.message_id \
+           AND l.label IN ('SENT','DRAFT')))"
+          .to_string()
+      } else {
+        let ex_marks = (0..except.len())
+          .map(|i| format!("?{}", 6 + i))
+          .collect::<Vec<_>>()
+          .join(",");
+        for tid in except {
+          binds.push(SqlValue::Text(tid.clone()));
+        }
+        format!(
+          "AND (m.sent_at < ?5 OR m.thread_id IN ({ex_marks}) OR EXISTS (SELECT 1 FROM message_labels l \
+             WHERE l.account_email = m.account_email AND l.message_id = m.message_id \
+             AND l.label IN ('SENT','DRAFT')))"
+        )
+      }
+    }
+  };
   let sql = format!(
     "SELECT m.thread_id, MAX(m.sent_at) AS last_at FROM messages m
-     WHERE m.account_email = ?1 {hidden_filter} {membership}
+     WHERE m.account_email = ?1 {hidden_filter} {membership} {cut_filter}
      GROUP BY m.thread_id HAVING last_at < ?3 ORDER BY last_at DESC, m.thread_id DESC LIMIT ?4"
   );
-  let label = view.member_label().unwrap_or_default();
   let mut stmt = conn.prepare(&sql)?;
-  let rows = stmt.query_map(params![account, label, before, limit], |r| {
+  let rows = stmt.query_map(params_from_iter(binds.iter()), |r| {
     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
   })?;
   Ok(rows.collect::<Result<Vec<_>, _>>()?)

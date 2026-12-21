@@ -28,7 +28,7 @@ import { noteWatchedThreadArchived, unwatchThreadWhilePaused } from "@/lib/mail/
 import { invalidateCachedMailThread } from "@/lib/mail/thread-cache";
 import { mailProviderFor, mailProviderLabel, useIsOutlookAccount } from "@/lib/mail/use-outlook-accounts";
 import { hideRow, unhideRow, type HiddenRows } from "@/lib/mail/hidden-rows";
-import { everyCopy, rowStandsFor, threadKey, withRowsBack } from "@/lib/mail/thread-copies";
+import { dedupeThreadsByTip, everyCopy, rowStandsFor, threadKey, withRowsBack } from "@/lib/mail/thread-copies";
 import { releaseRead } from "@/lib/mail/held-reads";
 import { mailSay } from "@/lib/mail/i18n";
 import { describeTargets, type MailUndoWords } from "@/components/mail/use-mail-undo";
@@ -36,7 +36,8 @@ import type { PersonRow } from "@/lib/mail/person-participants";
 import type { MailViewMode } from "@/components/mail/MailListControls";
 import type { MailThreadSummary } from "@/lib/mail/types";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
-import { patchCachedThreads, type ActiveMailFolder } from "@/components/mail/mail-list-state";
+import { mailListCacheKey, readCachedList, writeCachedList } from "@/lib/mail/list-cache";
+import { listShowsSentOnly, patchCachedThreads, type ActiveMailFolder } from "@/components/mail/mail-list-state";
 
 
 type OpenThread = {
@@ -175,6 +176,28 @@ export function useMoveActions({
     },
     [listCacheKey, setThreads, threads, viewerId]
   );
+  /*
+   * Toasts name the provider that did the deed, so they ask which one it
+   * was. "Archived in Gmail" over an Outlook mailbox is the app talking
+   * about itself instead of the account in front of it. The mail went to
+   * Outlook, and the sentence says otherwise.
+   */
+  const isOutlookAccount = useIsOutlookAccount();
+  const insertIntoCachedInbox = React.useCallback(
+    (summary: MailThreadSummary | undefined) => {
+      if (!summary || (folder === "inbox" && !activeFolder)) return;
+      const inboxKey = mailListCacheKey("inbox", "");
+      const cachedInbox = readCachedList(viewerId, inboxKey);
+      const key = threadKey(summary);
+      if (cachedInbox && !cachedInbox.threads.some((row) => threadKey(row) === key)) {
+        writeCachedList(viewerId, inboxKey, {
+          ...cachedInbox,
+          threads: dedupeThreadsByTip([summary, ...cachedInbox.threads]),
+        });
+      }
+    },
+    [activeFolder, folder, viewerId]
+  );
   const moveToFolder = React.useCallback(
     async (
       t: { account: string; threadId: string },
@@ -184,8 +207,19 @@ export function useMoveActions({
       const key = threadKey(t);
       const before = threads;
       const summary = threads.find((x) => threadKey(x) === key);
-      removeThread(key);
-      hideRemovedRows([key]);
+      const toInbox = !create && folderName.trim().toLowerCase() === "inbox";
+      const sentOnly = listShowsSentOnly(folder, activeFolder);
+      const leaves = !(toInbox && sentOnly && !isOutlookAccount(t.account));
+      if (leaves) {
+        removeThread(key);
+        if (toInbox) {
+          // Do not hide across lists when moving into Inbox: the row must
+          // remain visible in Inbox right after the move.
+          loadAbortRef.current?.abort();
+        } else {
+          hideRemovedRows([key]);
+        }
+      }
       try {
         const json = await apiJson<{
           folderName: string;
@@ -204,9 +238,10 @@ export function useMoveActions({
           }
         );
         bumpMailFolderCount(t.account, json.folderName, 1);
+        if (toInbox) insertIntoCachedInbox(summary);
         // Outlook keeps a message in one folder, so it has left this one.
         // Gmail keeps every label it had, so it has not.
-        if (json.movedOut) noteLeftOpenFolder(t.account);
+        if (json.movedOut && leaves) noteLeftOpenFolder(t.account);
         if (summary) {
           pushMailUndo(
             "move",
@@ -219,14 +254,21 @@ export function useMoveActions({
           toast.success(mailSay("movedToFolder", { name: json.folderName }));
         }
       } catch (err) {
-        unhideRows([key]);
-        setThreads((current) => withRowsBack(current, before, [key]));
+        if (leaves) {
+          if (!toInbox) unhideRows([key]);
+          setThreads((current) => withRowsBack(current, before, [key]));
+        }
         throw err;
       }
     },
     [
       threads,
+      folder,
+      activeFolder,
+      isOutlookAccount,
       removeThread,
+      loadAbortRef,
+      insertIntoCachedInbox,
       pushMailUndo,
       noteLeftOpenFolder,
       openFolderName,
@@ -235,13 +277,6 @@ export function useMoveActions({
       setThreads,
     ]
   );
-  /*
-   * Toasts name the provider that did the deed, so they ask which one it
-   * was. "Archived in Gmail" over an Outlook mailbox is the app talking
-   * about itself instead of the account in front of it. The mail went to
-   * Outlook, and the sentence says otherwise.
-   */
-  const isOutlookAccount = useIsOutlookAccount();
   const archive = React.useCallback(
     async (t: { account: string; threadId: string }) => {
       const key = threadKey(t);
@@ -340,8 +375,13 @@ export function useMoveActions({
       const copies = everyCopy(t, threads);
       const keys = copies.map(threadKey);
       // Where the reader is standing decides whether the row should go: in
-      // the inbox it has arrived, anywhere else it has left.
-      const leaves = folder !== "inbox" || Boolean(activeFolder);
+      // the inbox it has arrived. In Sent on Gmail and Exchange, the message
+      // stays in Sent (Gmail adds the Inbox label; Exchange copies into Inbox),
+      // so the row stays in Sent.
+      const sentOnly = listShowsSentOnly(folder, activeFolder);
+      const leaves =
+        (folder !== "inbox" || Boolean(activeFolder)) &&
+        !(sentOnly && !isOutlookAccount(t.account));
       /*
         And where it comes back from decides how.
 
@@ -375,6 +415,9 @@ export function useMoveActions({
             })
           )
         );
+        // Keep the cached Inbox list up to date so a thread moved to Inbox
+        // while the mailbox is paused shows up right away when switching back.
+        insertIntoCachedInbox(summary);
         toast(
           summary
             ? `"${summary.subject}" moved to ${mailSay("viewInbox")}`
@@ -385,7 +428,7 @@ export function useMoveActions({
         toast.error(err instanceof Error ? err.message : "Couldn't move");
       }
     },
-    [threads, folder, activeFolder, removeThread, loadAbortRef, setThreads]
+    [threads, folder, activeFolder, isOutlookAccount, insertIntoCachedInbox, removeThread, loadAbortRef, setThreads]
   );
   return { archive, isOutlookAccount, markUnread, moveToFolder, moveToInbox };
 }

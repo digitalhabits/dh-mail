@@ -20,6 +20,7 @@
  */
 
 import {
+  copyExchangeItems,
   deleteExchangeForever,
   moveExchangeItems,
   type ExchangeFailure,
@@ -114,7 +115,9 @@ export function itemsFor(kind: ExchangeActionKind, place: ThreadPlace, payload: 
     case "snooze":
       return inAny("INBOX");
     case "unarchive":
-      return inAny("");
+      // Move items from Archive or any custom folder back to Inbox, keeping
+      // Sent, Draft, Trash, Spam, and already-in-Inbox items in place.
+      return notIn("INBOX", "SENT", "DRAFT", "TRASH", "SPAM");
     case "untrash":
       return inAny("TRASH");
     case "notjunk":
@@ -188,6 +191,35 @@ async function applyMove(account: string, place: ThreadPlace, items: Row[], targ
   failures(result.failed);
 }
 
+async function applyCopy(account: string, place: ThreadPlace, items: Row[], target: string): Promise<void> {
+  const result = await copyExchangeItems(account, items.map((r) => r.messageId), target);
+  const label = labelOfFolder(place, target);
+  const byId = new Map(items.map((r) => [r.messageId, r]));
+  const arrived = result.moved
+    .filter((m) => m.newId && byId.has(m.id))
+    .map((m) => asRow(byId.get(m.id)!, { messageId: m.newId!, labels: relabel(byId.get(m.id)!, label) }));
+  if (arrived.length) await mailStore().messages.upsertMany(account, arrived);
+  failures(result.failed);
+}
+
+/**
+ * Sent items to copy into Inbox when a thread has no movable non-Sent items
+ * and is not already in Inbox. Keeps the originals in Sent Items.
+ */
+function sentItemsToCopyToInbox(
+  kind: ExchangeActionKind,
+  place: ThreadPlace,
+  payload: Record<string, unknown>
+): { items: Row[]; target: string } | null {
+  if (kind !== "unarchive" && kind !== "move") return null;
+  const target = targetFor(kind, place, payload);
+  if (!target || target !== place.wellKnown.inbox) return null;
+  const where = (row: Row) => folderLabelOf(row, place.folderOf);
+  if (place.rows.some((r) => where(r) === "INBOX")) return null;
+  const sent = place.rows.filter((r) => where(r) === "SENT");
+  return sent.length ? { items: sent, target } : null;
+}
+
 async function applyDelete(account: string, items: Row[]): Promise<void> {
   const change = await deleteExchangeForever(account, items.map((r) => r.messageId));
   if (change.done.length) await mailStore().messages.removeMessages(account, change.done);
@@ -214,7 +246,18 @@ export async function exchangeThreadAction(
   const rows = (await mailStore().messages.thread(email, threadId)) as Row[];
   const place = placeOf(await readExchangeFolders(email), rows);
   const items = itemsFor(kind, place, payload);
-  if (!items.length) return;
+  if (!items.length) {
+    const sentCopy = sentItemsToCopyToInbox(kind, place, payload);
+    if (!sentCopy) return;
+    try {
+      await applyCopy(email, place, sentCopy.items, sentCopy.target);
+    } finally {
+      invalidateInboxCache();
+      notifySyncChanged(email);
+      wakeExchangeSync(email, "inbox");
+    }
+    return;
+  }
   if (QUEUED_EXCHANGE_KINDS.has(kind)) {
     const target = targetFor(kind, place, payload);
     await queueExchangeAction({

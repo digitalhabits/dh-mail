@@ -13,6 +13,7 @@
 
 use serde::Serialize;
 
+use ews::copy_item::{CopyItem, CopyItemResponse};
 use ews::delete_item::{DeleteItem, DeleteItemResponse};
 use ews::move_item::{MoveItem, MoveItemResponse};
 use ews::update_item::{
@@ -170,6 +171,20 @@ pub fn move_request(ids: &[String], to_folder: &str) -> EwsResult<String> {
   })
 }
 
+pub fn copy_request(ids: &[String], to_folder: &str) -> EwsResult<String> {
+  check_ids(ids)?;
+  if to_folder.trim().is_empty() {
+    return Err(EwsError::Invalid("No folder was named. Nothing was sent to the server.".into()));
+  }
+  document(CopyItem {
+    inner: CopyMoveItemData {
+      to_folder_id: BaseFolderId::FolderId { id: to_folder.to_string(), change_key: None },
+      item_ids: ids.iter().map(|id| item_id(id)).collect(),
+      return_new_item_ids: Some(true),
+    },
+  })
+}
+
 /// `DeleteItem` with `HardDelete`: gone, not to Deleted Items. Only for
 /// the items named, and never with none.
 pub fn delete_request(ids: &[String]) -> EwsResult<String> {
@@ -219,8 +234,11 @@ pub fn read_delete(xml: &str, ids: &[String]) -> EwsResult<Changed> {
   changed_from::<DeleteItemResponse>(xml, ids)
 }
 
-pub fn read_move(xml: &str, ids: &[String]) -> EwsResult<MoveResult> {
-  let messages = read::<MoveItemResponse>(xml)?;
+fn read_item_results<R: OperationResponse<Message = ews::ItemResponseMessage>>(
+  xml: &str,
+  ids: &[String],
+) -> EwsResult<MoveResult> {
+  let messages = read::<R>(xml)?;
   let mut out = MoveResult::default();
   for (index, id) in ids.iter().enumerate() {
     match messages.get(index) {
@@ -234,6 +252,14 @@ pub fn read_move(xml: &str, ids: &[String]) -> EwsResult<MoveResult> {
     }
   }
   Ok(out)
+}
+
+pub fn read_move(xml: &str, ids: &[String]) -> EwsResult<MoveResult> {
+  read_item_results::<MoveItemResponse>(xml, ids)
+}
+
+pub fn read_copy(xml: &str, ids: &[String]) -> EwsResult<MoveResult> {
+  read_item_results::<CopyItemResponse>(xml, ids)
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +295,17 @@ pub async fn move_items(client: &EwsClient, ids: &[String], to_folder: &str) -> 
   let mut out = MoveResult::default();
   for batch in ews_ops::batches(ids) {
     let part = read_move(&client.call_many(&move_request(batch, to_folder)?).await?, batch)?;
+    out.moved.extend(part.moved);
+    out.failed.extend(part.failed);
+  }
+  Ok(out)
+}
+
+pub async fn copy_items(client: &EwsClient, ids: &[String], to_folder: &str) -> EwsResult<MoveResult> {
+  check_ids(ids)?;
+  let mut out = MoveResult::default();
+  for batch in ews_ops::batches(ids) {
+    let part = read_copy(&client.call_many(&copy_request(batch, to_folder)?).await?, batch)?;
     out.moved.extend(part.moved);
     out.failed.extend(part.failed);
   }
@@ -328,6 +365,19 @@ pub mod commands {
   ) -> Result<MoveResult, String> {
     let client = accounts.client(&secrets, &account).map_err(|e| e.to_string())?;
     move_items(&client, &item_ids, &to_folder_id).await.map_err(|e| e.to_string())
+  }
+
+  /// Copy items to a folder. Answers the new id of each copied item.
+  #[tauri::command]
+  pub async fn mail_ews_copy(
+    secrets: tauri::State<'_, Secrets>,
+    accounts: tauri::State<'_, EwsAccounts>,
+    account: String,
+    item_ids: Vec<String>,
+    to_folder_id: String,
+  ) -> Result<MoveResult, String> {
+    let client = accounts.client(&secrets, &account).map_err(|e| e.to_string())?;
+    copy_items(&client, &item_ids, &to_folder_id).await.map_err(|e| e.to_string())
   }
 
   /// Delete these items for good. Only the items named, never a folder.

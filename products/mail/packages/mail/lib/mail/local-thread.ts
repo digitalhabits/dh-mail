@@ -85,7 +85,8 @@ async function withCopiesAndHeld(
 function ownInMailbox(row: StoredWithBody, mailbox: string): boolean {
   if (row.isDraft) return true;
   if (row.labels?.some((label) => label === "SENT" || label === "DRAFT")) return true;
-  return normalizeEmail(row.fromEmail) === normalizeEmail(mailbox);
+  const sender = normalizeEmail(row.fromEmail);
+  return mailboxAddresses(mailbox).includes(sender);
 }
 
 /**

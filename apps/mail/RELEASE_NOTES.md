@@ -1,5 +1,10 @@
 ## What is new
 
+**Paused Sent and Exchange Inbox fixes in 0.14.13**
+- While a mailbox is paused, new incoming replies stay hidden in Sent after Mail restarts. Your own sent messages still appear in Sent.
+- On Exchange, Move to Inbox copies a sent email into Inbox and keeps the original in Sent. Emails in custom folders also move back to Inbox.
+- When you move an email to Inbox while a mailbox is paused, the email appears in Inbox right away.
+
 **Drafts keys fix in 0.14.12**
 - In Drafts, Down and Up now go on to the next draft when you press them quickly. Before, a quick press could open the top draft again.
 

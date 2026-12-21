@@ -18,6 +18,7 @@
 import "server-only";
 
 import { localStoreComplete, localStoreServes } from "@/lib/mail/local-store";
+import { isAccountPausedNow } from "@/lib/mail/pause-cut-off";
 import { mailStore } from "@/lib/mail/store";
 
 /** The moment (ms) a read of this mailbox, begun at `readAt`, reached. */
@@ -44,8 +45,10 @@ export async function readsUpTo(
   readAt: number
 ): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
+  const at = new Date(readAt);
   await Promise.all(
     accounts.map(async (account) => {
+      if (isAccountPausedNow(account, at)) return;
       out[account] = await readUpTo(account, providerOf(account), readAt);
     })
   );

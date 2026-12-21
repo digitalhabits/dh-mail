@@ -219,7 +219,7 @@ export function useMailPause(): {
    */
   setUnpauseWords: (count: number, account?: string | null) => void;
 } {
-  const [state, setState] = React.useState<MailPauseState>(MAIL_PAUSE_DEFAULT);
+  const [state, setState] = React.useState<MailPauseState>(read);
   // The clock, as a minute that changes. Rendering on it is what makes a
   // window that ends at noon end at noon.
   const [minute, setMinute] = React.useState(() => Date.now());

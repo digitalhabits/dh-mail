@@ -25,7 +25,7 @@ import {
   withWokenRows,
 } from "@/lib/mail/snooze-wake-paused";
 import { threadKey } from "@/lib/mail/thread-copies";
-import { readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
+import { isAccountPausedNow, readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
 import type { MailThreadSummary } from "@/lib/mail/types";
 
 /**
@@ -40,12 +40,16 @@ import type { MailThreadSummary } from "@/lib/mail/types";
 export function noteLiveRead(emails: readonly string[], upTo?: Readonly<Record<string, number>> | null): void {
   if (!emails.length) return;
   const now = Date.now();
+  const atNow = new Date(now);
   const reads: Record<string, number> = {};
   for (const email of emails) {
+    // Never advance a paused mailbox's cut-off (e.g. from an in-flight read
+    // that started before the pause or a mount-time read before state settled).
+    if (isAccountPausedNow(email, atNow)) continue;
     const at = upTo?.[email] ?? upTo?.[email.toLowerCase()];
     reads[email] = typeof at === "number" && Number.isFinite(at) ? Math.min(at, now) : now;
   }
-  writeLiveReads(reads);
+  if (Object.keys(reads).length) writeLiveReads(reads);
 }
 
 /** The list is the inbox: not a folder, not a search. */
