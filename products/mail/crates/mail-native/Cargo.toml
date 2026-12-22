@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "The native side of Digital Habits Mail: SQLite store, keychain, OAuth loopback, images, attachments, printing."
 edition = "2021"
 rust-version = "1.77.2"
-license = ""
+license = "GPL-3.0-only"
 publish = false
 
 [lib]

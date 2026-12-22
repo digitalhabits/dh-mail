@@ -14,8 +14,10 @@ with computer scientists and human-computer interaction researchers at the Unive
 > tools we use daily in our team. We export major releases here whole, so one commit
 > is one version rather than one change.
 >
-> It is published so the code can be read and checked. Issues are welcome; see
-> the note on pull requests at the end.
+> It is open source, so you can read, change and share the code. Tell us about
+> a fault or an idea in the
+> [issues](https://github.com/digitalhabits/dh-mail/issues). For a pull
+> request, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## Why
 
@@ -163,8 +165,8 @@ your own mailbox. The demo mailbox needs none of them.
 
 ## Licence
 
-None yet. All rights reserved: you may read this and fork it on GitHub, and
-nothing further is granted for now.
+Copyright © Centre for Digital Habits CIC and contributors.
 
-Not accepting pull requests yet, for the same reason — without licence terms
-there is nothing to say what either of us may do with a contribution.
+The code is licensed under the GNU General Public License, version 3 only
+(`GPL-3.0-only`). See [`LICENSE`](LICENSE). The licence does not cover our
+name, logos and icons, or those of others. See [`NOTICE.md`](NOTICE.md).

@@ -1,6 +1,7 @@
 {
   "name": "digital-habits-mail",
   "private": true,
+  "license": "GPL-3.0-only",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev": "pnpm --dir apps/mail app:dev",
