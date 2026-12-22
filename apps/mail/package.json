@@ -2,6 +2,7 @@
   "name": "digital-habits-mail",
   "version": "0.14.13",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "description": "Digital Habits: Mail — desktop and phone mail app (Tauri + Vite).",
