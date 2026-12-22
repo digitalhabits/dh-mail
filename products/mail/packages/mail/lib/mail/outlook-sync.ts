@@ -58,6 +58,7 @@ import {
 */
 const INBOX_EVERY_MS = 10_000;
 const ALL_EVERY_MS = 60_000;
+const SENT_RETRY_DELAYS_MS = [1_500, 4_000, 10_000];
 const BACKOFF_MS = [10_000, 30_000, 60_000, 300_000];
 
 type Worker = {
@@ -73,6 +74,10 @@ type Worker = {
   lastAll: number;
   /** Sync Sent Items right away on the next pass (after a send succeeds). */
   sentSoon: boolean;
+  /** Remaining follow-up delays (ms) while waiting for a just-sent item in Sent Items. */
+  sentFollowUps: number[];
+  /** Woken during a pass: run again soon after this pass ends. */
+  again: boolean;
   /** The folder list from the last full walk, for the inbox-only passes. */
   folders: OutlookFolder[] | null;
   /**
@@ -91,14 +96,14 @@ const workers = new Map<string, Worker>();
  */
 const wroteRows = new Set<string>();
 
-registerOutlookOutboxWake((email) => wakeOutlookSync(email, "sent"));
+registerOutlookOutboxWake((email) => wakeOutlookSync(email, "sent", { followUpSent: true }));
 
 export function startOutlookSync(account: string): boolean {
   const email = account.trim().toLowerCase();
   if (workers.has(email)) return false;
   const unlistenOnline = registerOnlineOutboxWake(`outlook:${email}`, () => {
     void flushOutlookOutbox(email);
-    wakeOutlookSync(email, "sent");
+    wakeOutlookSync(email, "sent", { followUpSent: true });
   });
   const worker: Worker = {
     timer: null,
@@ -108,6 +113,8 @@ export function startOutlookSync(account: string): boolean {
     failures: 0,
     lastAll: 0,
     sentSoon: false,
+    sentFollowUps: [],
+    again: false,
     folders: null,
     firstReadDone: false,
     unlistenOnline,
@@ -143,7 +150,11 @@ async function overallRow(email: string): Promise<MailSyncState | undefined> {
 }
 
 /** Look at the server now rather than at the next tick. */
-export function wakeOutlookSync(account: string, scope: "all" | "inbox" | "sent" = "all"): void {
+export function wakeOutlookSync(
+  account: string,
+  scope: "all" | "inbox" | "sent" = "all",
+  options?: { followUpSent?: boolean }
+): void {
   const email = account.trim().toLowerCase();
   const worker = workers.get(email);
   if (!worker) return;
@@ -151,6 +162,7 @@ export function wakeOutlookSync(account: string, scope: "all" | "inbox" | "sent"
   // pass walks them all. Read or unread moved nothing: the inbox is enough.
   if (scope === "all") worker.lastAll = 0;
   if (scope === "sent") worker.sentSoon = true;
+  if (options?.followUpSent) worker.sentFollowUps = [...SENT_RETRY_DELAYS_MS];
   void runSoon(email, 500);
 }
 
@@ -170,20 +182,29 @@ async function runSoon(email: string, delay: number): Promise<void> {
 
 async function pass(email: string): Promise<void> {
   const worker = workers.get(email);
-  if (!worker || worker.stop || worker.running) return;
+  if (!worker || worker.stop) return;
+  if (worker.running) {
+    worker.again = true;
+    return;
+  }
   worker.running = true;
+  worker.again = false;
   wroteRows.delete(email);
   const all = Date.now() - worker.lastAll >= ALL_EVERY_MS || !worker.folders;
   const wantSent = worker.sentSoon;
   worker.sentSoon = false;
   const scope: "all" | "inbox" | "sent" = all ? "all" : wantSent ? "sent" : "inbox";
+  let sentChanged = false;
   // Flush queued sends and actions first so the pass reads Graph as the
   // reader left it.
   const run = flushOutlookOutbox(email)
     .catch((err: unknown) => console.warn(`[mail-outbox] ${email}: Outlook outbox flush failed:`, err))
     .then(() => flushOutlookActions(email))
     .catch((err: unknown) => console.warn(`[mail-sync] ${email}: the queued actions did not go: ${err instanceof Error ? err.message : String(err)}`))
-    .then(() => syncFolders(email, scope, worker));
+    .then(async () => {
+      const outcome = await syncFolders(email, scope, worker);
+      sentChanged = outcome.sentChanged;
+    });
   worker.current = run;
   // Set when a refused token is dropped: the pass runs again once it is over.
   let againFresh = false;
@@ -199,7 +220,13 @@ async function pass(email: string): Promise<void> {
       );
     }
     if (worker.stop) return;
-    void runSoon(email, INBOX_EVERY_MS);
+    if (sentChanged) worker.sentFollowUps = [];
+    let nextDelay = worker.again ? 500 : INBOX_EVERY_MS;
+    if (!worker.again && !sentChanged && worker.sentFollowUps.length > 0) {
+      nextDelay = worker.sentFollowUps.shift()!;
+      worker.sentSoon = true;
+    }
+    void runSoon(email, nextDelay);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     console.warn(`[mail-sync] ${email}: ${reason}`);
@@ -470,29 +497,26 @@ async function dropReplacedAndRemoved(
   return changed;
 }
 
-async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worker: Worker): Promise<void> {
+function selectFoldersForScope(known: OutlookFolder[], scope: "all" | "inbox" | "sent"): OutlookFolder[] {
+  const rank = (role: string | undefined) =>
+    scope === "sent"
+      ? role === "sent" ? 0 : role === "inbox" ? 1 : 2
+      : role === "inbox" ? 0 : role === "sent" ? 1 : 2;
+  const ordered = [...known].sort((a, b) => rank(a.role) - rank(b.role));
+  if (scope === "sent") return ordered.filter((f) => f.role === "sent" || f.role === "inbox");
+  if (scope === "inbox") return ordered.filter((f) => f.role === "inbox");
+  return ordered;
+}
+
+async function syncFolders(
+  email: string,
+  scope: "all" | "inbox" | "sent",
+  worker: Worker
+): Promise<{ sentChanged: boolean }> {
   const known = scope === "all" || !worker.folders ? await listOutlookFolders(email) : worker.folders;
   worker.folders = known;
   // The inbox and sent items first, whatever order Graph lists them in.
-  const rank = (role: string | undefined) =>
-    scope === "sent"
-      ? role === "sent"
-        ? 0
-        : role === "inbox"
-          ? 1
-          : 2
-      : role === "inbox"
-        ? 0
-        : role === "sent"
-          ? 1
-          : 2;
-  const ordered = [...known].sort((a, b) => rank(a.role) - rank(b.role));
-  const folders =
-    scope === "sent"
-      ? ordered.filter((f) => f.role === "sent" || f.role === "inbox")
-      : scope === "inbox"
-        ? ordered.filter((f) => f.role === "inbox")
-        : ordered;
+  const folders = selectFoldersForScope(known, scope);
   const store = mailStore();
   const states = await store.sync.list();
   const overall = states.find((s) => s.account === email && s.folder === "");
@@ -530,6 +554,7 @@ async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worke
     await publish({ account: email, folder: "", phase: "full", fullSyncTotal: Math.max(total, done), fullSyncDone: done });
   }
   let changed = false;
+  let sentChanged = false;
   for (const folder of folders) {
     const label = labelFor(folder.role, folder.path);
     const state = states.find((s) => s.account === email && s.folder === folder.id);
@@ -541,8 +566,9 @@ async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worke
     // The folder was partway through its first read when the last pass ended.
     let resumed = link != null && state?.phase === "reading";
     let deltaLink: string | undefined;
+    let folderChanged = false;
     for (;;) {
-      if (worker.stop) return;
+      if (worker.stop) return { sentChanged };
       /*
         A token for each page, and not one for the whole pass. The first read
         of a big mailbox takes hours and an access token lives about one. With
@@ -582,12 +608,18 @@ async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worke
       if (rows.length) {
         await storePageRows(email, rows, bodies);
         changed = true;
+        folderChanged = true;
+        if (folder.role === "sent") sentChanged = true;
         done += rows.length;
         if (firstTime) {
           await publish({ account: email, folder: "", phase: "full", fullSyncTotal: Math.max(total, done), fullSyncDone: done });
         }
       }
-      if (await dropReplacedAndRemoved(email, rows, removed, label)) changed = true;
+      if (await dropReplacedAndRemoved(email, rows, removed, label)) {
+        changed = true;
+        folderChanged = true;
+        if (folder.role === "sent") sentChanged = true;
+      }
       if (page.nextLink) {
         link = page.nextLink;
         /*
@@ -605,11 +637,16 @@ async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worke
       deltaLink = page.deltaLink;
       break;
     }
-    if (worker.stop) return;
+    if (worker.stop) return { sentChanged };
     await publish({ account: email, folder: folder.id, phase: "live", deltaLink: deltaLink ?? link, lastOkAt: Date.now() });
     if (repairing) repairDone(email, folder.id);
+    if (scope === "all" && folderChanged && (folder.role === "inbox" || folder.role === "sent")) {
+      invalidateInboxCache();
+      notifySyncChanged(email);
+      changed = false;
+    }
   }
-  if (worker.stop) return;
+  if (worker.stop) return { sentChanged };
   // An inbox-only pass says nothing about the whole: the first read may
   // still be under way, and its bar stays up.
   if (scope === "all") {
@@ -628,6 +665,7 @@ async function syncFolders(email: string, scope: "all" | "inbox" | "sent", worke
     invalidateInboxCache();
     notifySyncChanged(email);
   }
+  return { sentChanged };
 }
 
 function rowFrom(m: GraphMessage, label: string | null): MailStoredMessage {

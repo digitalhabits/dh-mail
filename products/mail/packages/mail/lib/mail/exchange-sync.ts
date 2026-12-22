@@ -61,6 +61,8 @@ import type { MailStoredMessage, MailSyncState } from "@/lib/mail/store/types";
 */
 export const INBOX_EVERY_MS = 60_000;
 export const ALL_EVERY_MS = 300_000;
+/** Follow-up delays after a send when Exchange has not yet written Sent Items. */
+export const SENT_RETRY_DELAYS_MS = [1_500, 4_000, 10_000];
 /** The Outlook worker's back-off list, for a network error or a busy server. */
 export const BACKOFF_MS = [10_000, 30_000, 60_000, 300_000];
 /** More pages than this in one folder in one pass means a loop. */
@@ -76,13 +78,17 @@ type Worker = {
   lastAll: number;
   /** Sync Sent Items right away on the next pass (after a send succeeds). */
   sentSoon: boolean;
+  /** Explicit inbox-only wake: skip Sent Items on this single pass. */
+  inboxOnly: boolean;
+  /** Remaining follow-up delays (ms) while waiting for a just-sent item in Sent Items. */
+  sentFollowUps: number[];
   /** Woken during a pass: another one soon after, not at the next tick. */
   again: boolean;
   unlistenOnline: () => void;
 };
 const workers = new Map<string, Worker>();
 
-registerExchangeOutboxWake((email) => wakeExchangeSync(email, "sent"));
+registerExchangeOutboxWake((email) => wakeExchangeSync(email, "sent", { followUpSent: true }));
 
 export function startExchangeSync(account: string): boolean {
   const email = account.trim().toLowerCase();
@@ -91,7 +97,7 @@ export function startExchangeSync(account: string): boolean {
   resumeExchangeActions(email);
   const unlistenOnline = registerOnlineOutboxWake(`exchange:${email}`, () => {
     void flushExchangeOutbox(email);
-    wakeExchangeSync(email, "sent");
+    wakeExchangeSync(email, "sent", { followUpSent: true });
   });
   workers.set(email, {
     timer: null,
@@ -101,6 +107,8 @@ export function startExchangeSync(account: string): boolean {
     failures: 0,
     lastAll: 0,
     sentSoon: false,
+    inboxOnly: false,
+    sentFollowUps: [],
     again: false,
     unlistenOnline,
   });
@@ -121,12 +129,26 @@ export async function stopExchangeSync(account: string): Promise<void> {
 }
 
 /** Look at the server now rather than at the next tick. */
-export function wakeExchangeSync(account: string, scope: "all" | "inbox" | "sent" = "all"): void {
+export function wakeExchangeSync(
+  account: string,
+  scope: "all" | "inbox" | "sent" = "all",
+  options?: { followUpSent?: boolean }
+): void {
   const email = account.trim().toLowerCase();
   const worker = workers.get(email);
   if (!worker) return;
-  if (scope === "all") worker.lastAll = 0;
-  if (scope === "sent") worker.sentSoon = true;
+  if (scope === "all") {
+    worker.lastAll = 0;
+    worker.inboxOnly = false;
+  } else if (scope === "sent") {
+    worker.sentSoon = true;
+    worker.inboxOnly = false;
+  } else if (scope === "inbox" && !worker.sentSoon) {
+    worker.inboxOnly = true;
+  }
+  if (options?.followUpSent) {
+    worker.sentFollowUps = [...SENT_RETRY_DELAYS_MS];
+  }
   runSoon(email, 500);
 }
 
@@ -156,12 +178,21 @@ async function pass(email: string): Promise<void> {
   worker.again = false;
   const all = Date.now() - worker.lastAll >= ALL_EVERY_MS;
   const wantSent = worker.sentSoon;
+  const inboxOnly = worker.inboxOnly;
   worker.sentSoon = false;
-  const scope: "all" | "inbox" | "sent" = all ? "all" : wantSent ? "sent" : "inbox";
+  worker.inboxOnly = false;
+  // Regular periodic ticks check both Inbox and Sent Items so sent mail never
+  // waits five minutes for a full pass. Explicit "inbox" wakes stay Inbox-only.
+  const scope: "all" | "inbox" | "sent" = all
+    ? "all"
+    : wantSent || !inboxOnly
+      ? "sent"
+      : "inbox";
   // Flush queued actions first so the pass reads the server as the reader left it.
   // Flush the Exchange outbox ahead of Sent sync (or when we know sends are queued),
   // and after a full pass so rows left from before a restart still go out.
   const flushFirst = scope === "sent" || hasPendingOutbox("exchange", email);
+  let sentChanged = false;
   const run = flushExchangeActions(email)
     .then(() =>
       flushFirst
@@ -170,7 +201,10 @@ async function pass(email: string): Promise<void> {
           })
         : undefined
     )
-    .then(() => syncMailbox(email, scope, worker));
+    .then(async () => {
+      const outcome = await syncMailbox(email, scope, worker);
+      sentChanged = outcome.sentChanged;
+    });
   worker.current = run;
   try {
     await run;
@@ -182,7 +216,15 @@ async function pass(email: string): Promise<void> {
         console.warn(`[mail-outbox] ${email}: Exchange outbox flush failed:`, err);
       });
     }
-    runSoon(email, worker.again ? 500 : INBOX_EVERY_MS);
+    if (sentChanged) {
+      worker.sentFollowUps = [];
+    }
+    let nextDelay = worker.again ? 500 : INBOX_EVERY_MS;
+    if (!worker.again && !sentChanged && worker.sentFollowUps.length > 0) {
+      nextDelay = worker.sentFollowUps.shift()!;
+      worker.sentSoon = true;
+    }
+    runSoon(email, nextDelay);
     // The bodies of the last year, slowly, beside the passes (section 14.2).
     void fillExchangeBodies(email, () => worker.stop || !workers.has(email));
     // Snoozed threads whose time came go back to the inbox (section 16.3).
@@ -266,7 +308,11 @@ async function syncFolderTree(email: string, state: ExchangeFolderState): Promis
   return next;
 }
 
-async function syncMailbox(email: string, scope: "all" | "inbox" | "sent", worker: Worker): Promise<void> {
+async function syncMailbox(
+  email: string,
+  scope: "all" | "inbox" | "sent",
+  worker: Worker
+): Promise<{ sentChanged: boolean }> {
   let tree = await readExchangeFolders(email);
   if (scope === "all" || !Object.keys(tree.folders).length) tree = await syncFolderTree(email, tree);
   const rows = exchangeFolderRows(tree);
@@ -284,21 +330,34 @@ async function syncMailbox(email: string, scope: "all" | "inbox" | "sent", worke
   const states = await mailStore().sync.list();
   const progress = await startProgress(email, scope === "all" ? "all" : "inbox", folders, states);
   const changed: string[] = [];
+  let sentChanged = false;
+  let notifiedCount = 0;
   for (const folder of folders) {
-    if (worker.stop) return;
+    if (worker.stop) return { sentChanged };
     const state = states.find((s) => s.account === email && s.folder === folder.id);
-    if (await syncFolder(email, folder, state?.deltaLink ?? null, worker, progress)) changed.push(folder.id);
+    if (await syncFolder(email, folder, state?.deltaLink ?? null, worker, progress)) {
+      changed.push(folder.id);
+      if (folder.role === "sent") sentChanged = true;
+      // Surface Inbox and Sent changes right away instead of waiting for every
+      // custom folder in an "all" pass to finish (or survive a later error).
+      if (scope === "all" && (folder.role === "inbox" || folder.role === "sent")) {
+        invalidateInboxCache();
+        notifySyncChanged(email);
+        notifiedCount = changed.length;
+      }
+    }
   }
-  if (worker.stop) return;
+  if (worker.stop) return { sentChanged };
   await refreshCounts(email, changed, scope === "all");
   if (scope === "all") {
     const whole = progress ? Math.max(progress.total, progress.done) : undefined;
     await publish({ account: email, folder: "", phase: "live", fullSyncTotal: whole, fullSyncDone: whole, lastOkAt: Date.now() });
   }
-  if (changed.length) {
+  if (changed.length > notifiedCount) {
     invalidateInboxCache();
     notifySyncChanged(email);
   }
+  return { sentChanged };
 }
 
 /**

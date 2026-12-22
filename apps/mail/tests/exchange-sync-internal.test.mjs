@@ -95,6 +95,9 @@ const item = (id, fields = {}) => ({
 const calls = [];
 let refuseNext = false;
 let badStateOnce = false;
+let delayedSentPending = 0;
+let delayedSentId = null;
+let failProjOnce = false;
 function hierarchy(args) {
   if (args.syncState) return { folders: [], deleted: [], wellKnown: null, syncState: "h-2" };
   return { folders: FOLDERS, deleted: [], wellKnown: WELL_KNOWN, syncState: "h-1" };
@@ -104,6 +107,19 @@ function items(args) {
   if (args.folderId === "f-inbox" && args.syncState === "i-2" && badStateOnce) {
     badStateOnce = false;
     throw "ews:fault: ErrorInvalidSyncStateData: Synchronization state data is corrupt or otherwise invalid.";
+  }
+  if (args.folderId === "f-proj" && failProjOnce) {
+    failProjOnce = false;
+    throw "ews:network: connection timed out";
+  }
+  if (args.folderId === "f-sent" && args.syncState && delayedSentId) {
+    if (delayedSentPending > 0) {
+      delayedSentPending -= 1;
+      return { items: [], deleted: [], syncState: args.syncState, lastPage: true };
+    }
+    const id = delayedSentId;
+    delayedSentId = null;
+    return { items: [item(id)], deleted: [], syncState: `f-sent-${id}`, lastPage: true };
   }
   if (args.folderId === "f-inbox" && !args.syncState) {
     return { items: [item("in-1")], deleted: [], syncState: "i-1", lastPage: false };
@@ -260,6 +276,41 @@ suite(async () => {
   const readAt = sent.findIndex((c) => c.cmd === "mail_ews_set_read");
   check("a queued action goes out first in the pass", readAt === 0 && sent[0].itemIds.join(",") === "in-1", sent.map((c) => c.cmd).join(","));
   check("and leaves the queue", queue.rows.length === 0);
+
+  // ---- Post-send Sent Items follow-up retries ---------------------------------------
+  // Exchange can finish placing a just-sent copy in Sent Items after the first
+  // 500 ms check. A follow-up wake checks Sent Items again until the row lands,
+  // then stops retrying.
+  {
+    const sentBefore = itemCalls().filter((c) => c.folderId === "f-sent").length;
+    const toldBefore = listTold.length;
+    delayedSentPending = 1;
+    delayedSentId = "se-delayed";
+    wakeExchangeSync(EX, "sent", { followUpSent: true });
+    await until(() => upserts.some((r) => r.messageId === "se-delayed"), "delayed sent copy lands on follow-up");
+    const sentAfter = itemCalls().filter((c) => c.folderId === "f-sent").length;
+    const delayedRow = upserts.find((r) => r.messageId === "se-delayed");
+    check("a delayed sent copy lands with the SENT label", delayedRow?.labels.includes("SENT") === true, JSON.stringify(delayedRow));
+    check("the list is told when the delayed sent copy lands", listTold.length > toldBefore, listTold.length - toldBefore);
+    check("Sent Items was read once empty and once on follow-up", sentAfter - sentBefore === 2, sentAfter - sentBefore);
+  }
+
+  // ---- Early notification on Sent Items during an all-folder pass -------------------
+  // If a custom folder errors later in an "all" pass, a Sent Items change that
+  // already landed still notifies the list immediately.
+  {
+    const toldBefore = listTold.length;
+    delayedSentPending = 0;
+    delayedSentId = "se-early";
+    failProjOnce = true;
+    wakeExchangeSync(EX, "all");
+    await until(() => stateOf("")?.phase === "paused", "custom folder error pauses the pass");
+    check("Sent Items landed before the later custom folder failed", upserts.some((r) => r.messageId === "se-early"));
+    check("and the list was notified before the pass failed", listTold.length > toldBefore, listTold.length - toldBefore);
+    // Recover back to live before the refused-password test checks for a fresh pause.
+    wakeExchangeSync(EX, "all");
+    await until(() => stateOf("")?.phase === "live", "worker recovers to live after transient error");
+  }
 
   // ---- A refused password ------------------------------------------------------------
   refuseNext = true;

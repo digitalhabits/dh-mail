@@ -1,5 +1,11 @@
 ## What is new
 
+**Sent sync and draft window fixes in 0.14.14**
+- After you send on Exchange or Outlook, Mail checks Sent Items again until your sent message appears.
+- Exchange now checks Sent Items every minute instead of every five minutes.
+- Opening Sent checks the server right away for new sent messages.
+- In a popped-out draft window, the Aa text-size button now opens when you click it.
+
 **Paused Sent and Exchange Inbox fixes in 0.14.13**
 - While a mailbox is paused, new incoming replies stay hidden in Sent after Mail restarts. Your own sent messages still appear in Sent.
 - On Exchange, Move to Inbox copies a sent email into Inbox and keeps the original in Sent. Emails in custom folders also move back to Inbox.

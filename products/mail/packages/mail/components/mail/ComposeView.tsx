@@ -289,7 +289,10 @@ export function ComposeView(props: ComposeViewProps) {
               className="mx-auto flex justify-end"
               style={{ width: cardW * zoom, maxWidth: "100%" }}
             >
-              <ZoomTextSize zoom={zoom} onAdjust={onZoomAdjust} />
+              {/* Above ReaderWindowStrip overlay (z-20) in pop-out draft windows so Aa stays clickable. */}
+              <div className="relative z-30">
+                <ZoomTextSize zoom={zoom} onAdjust={onZoomAdjust} />
+              </div>
             </div>
           </div>
         )}

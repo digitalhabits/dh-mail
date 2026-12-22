@@ -25,6 +25,8 @@ import {
   type HiddenRows,
 } from "@/lib/mail/hidden-rows";
 import { SYNC_CHANGED_WINDOW_EVENT } from "@/lib/mail/local-store";
+import { exchangeSyncRunning, wakeExchangeSync } from "@/lib/mail/exchange-sync";
+import { outlookSyncRunning, wakeOutlookSync } from "@/lib/mail/outlook-sync";
 import * as React from "react";
 import { toast } from "@/lib/mail/toast";
 import { CONTACTS_CHANGED_EVENT } from "@/components/mail/ContactSourcesDialog";
@@ -96,6 +98,13 @@ function plainFailure(failure: { email: string; reason: string }): {
   return { email: failure.email, reason: plain.slice(0, 160) };
 }
 
+function wakeSentWorkers(only: string | null, followUpSent = false): void {
+  const opts = followUpSent ? { followUpSent: true } : undefined;
+  const pick = (a: string) => !only || a === only;
+  for (const a of exchangeSyncRunning().filter(pick)) wakeExchangeSync(a, "sent", opts);
+  for (const a of outlookSyncRunning().filter(pick)) wakeOutlookSync(a, "sent", opts);
+}
+
 /** Whether two lists hold the same strings in the same order. */
 function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, i) => value === b[i]);
@@ -156,6 +165,9 @@ export function useThreadListData(input: ThreadListDataInput) {
   const { loadThreads } = useListLoad({ activeFolder, appendListParams, debouncedSearch, folder, hiddenRowsRef, inFlightRef, listEmails, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, pastPause, pauseStateRef, reconcileSelection, reloadAfterRef, searchScopeKey: effectiveSearchScopeKey, setListCursor, setListError, setLoadingList, setRefreshing, setResultsQuery, setSnoozedCount, setThreads, setUnreadable, threadsKeyRef, threadsRef, viewerId });
   const { loadMoreThreads, refreshSentForAccount, scheduleSentRefreshForAccount, shownListCursor } = useListMore({ accountEmails, activeFolder, appendListParams, folder, hiddenRowsRef, listCacheKey, listCursor, listQueryRef, listViewIdRef, loadingList, loadingMore, mailboxScopeEmails, refreshing, setListCursor, setLoadingMore, setSnoozedCount, setThreads, viewerId });
   useListPolls({ debouncedSearch, loadThreads, loadingListRef, mailSurfaceRef, pausedRef, refreshingRef, scheduleSentRefreshForAccount });
+  const showsSent = !debouncedSearch && listShowsSentOnly(folder, activeFolder);
+  const sentFolderAccount = activeFolder?.account?.trim().toLowerCase() ?? null;
+  React.useEffect(() => { if (showsSent) wakeSentWorkers(sentFolderAccount); }, [showsSent, sentFolderAccount]);
   // Snoozes waking on time and watched threads surface into a paused inbox
   // without loading the rest of the paused mailbox.
   usePausedInboxOverlays({ inboxShown: showsInbox(debouncedSearch, activeFolder, folder), listEmails, pauseState, threadsRef, setThreads, viewerId, listCacheKey, hiddenRowsRef, listViewIdRef });
@@ -1103,6 +1115,7 @@ export function useListMore({
     (accountEmail: string) => {
       const email = accountEmail.trim();
       if (!email) return;
+      wakeSentWorkers(email.toLowerCase(), true);
       for (const delay of [1_200, 5_000]) {
         window.setTimeout(() => {
           void refreshSentForAccount(email);

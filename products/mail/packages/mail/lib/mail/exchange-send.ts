@@ -35,5 +35,5 @@ export async function sendExchangeMessage(account: string, mime: string, bcc: st
   const email = account.trim().toLowerCase();
   await exchangeInvoke("mail_ews_send", { account: email, mime: utf8ToBase64(mime), bcc });
   // The copy in Sent Items, and a reply's place in its thread.
-  wakeExchangeSync(email, "all");
+  wakeExchangeSync(email, "sent", { followUpSent: true });
 }

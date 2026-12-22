@@ -117,6 +117,9 @@ let partialInboxOnce = false;
 let failArchiveOnce = false;
 /** Graph refuses the token "stale": one that expired while the Mac slept. */
 let refuseStale = false;
+/** Graph returns empty Sent Items before delivering a delayed just-sent copy. */
+let delayedSentPending = 0;
+let delayedSentId = null;
 globalThis.fetch = async (url, init) => {
   const json = (body, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -175,6 +178,21 @@ globalThis.fetch = async (url, init) => {
       return json({
         value: [{ id: "inbox-1", "@removed": { reason: "deleted" } }],
         "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=inbox-t${deltaCalls.length}`,
+      });
+    }
+    if (folder === "sentitems" && token && delayedSentId) {
+      if (delayedSentPending > 0) {
+        delayedSentPending -= 1;
+        return json({
+          value: [],
+          "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages/delta?$deltatoken=sentitems-t${deltaCalls.length}`,
+        });
+      }
+      const id = delayedSentId;
+      delayedSentId = null;
+      return json({
+        value: [message(id, "sentitems")],
+        "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages/delta?$deltatoken=sentitems-t${deltaCalls.length}`,
       });
     }
     const value = token ? [] : [message(`${folder}-1`, folder)];
@@ -456,4 +474,28 @@ suite(async () => {
   );
   await stopOutlookSync(sleepy);
   refuseStale = false;
+
+  // Post-send Sent Items follow-up retry: when Graph has not written the just-sent
+  // copy on the first 500 ms check, a follow-up check picks it up automatically.
+  {
+    const sentBox = "sent@outlook.example";
+    rememberOutlookAccessToken(sentBox, "tok");
+    FOLDERS.push({ id: "sentitems", displayName: "Sent Items", wellKnownName: "sentitems", count: 1 });
+    try {
+      check("a worker starts for the Sent follow-up check", startOutlookSync(sentBox) === true);
+      await until(() => states.find((x) => x.account === sentBox && x.folder === "")?.phase === "live", "initial sentBox walk");
+      const sentCallsBefore = deltaCalls.filter((c) => c.folder === "sentitems").length;
+      delayedSentPending = 1;
+      delayedSentId = "sent-delayed";
+      wakeOutlookSync(sentBox, "sent", { followUpSent: true });
+      await until(() => upserts.some((r) => r.account === sentBox && r.messageId === "sent-delayed"), "delayed Outlook sent item");
+      const sentCallsAfter = deltaCalls.filter((c) => c.folder === "sentitems").length;
+      const delayedRow = upserts.find((r) => r.account === sentBox && r.messageId === "sent-delayed");
+      check("delayed Outlook sent copy lands with the SENT label", delayedRow?.labels.includes("SENT") === true, JSON.stringify(delayedRow));
+      check("Outlook Sent Items was polled once empty and once on follow-up", sentCallsAfter - sentCallsBefore === 2, sentCallsAfter - sentCallsBefore);
+    } finally {
+      FOLDERS.pop();
+      await stopOutlookSync(sentBox);
+    }
+  }
 });
