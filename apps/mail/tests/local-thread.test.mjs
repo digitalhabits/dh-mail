@@ -72,6 +72,7 @@ setMailStore({
       marks.push({ account, threadId, unread });
     },
   },
+  accounts: { exists: async (provider) => provider === "gmail", getToken: async () => null },
   chats: {
     findBinding: async () => null,
     reconcilePartCount: async () => {},

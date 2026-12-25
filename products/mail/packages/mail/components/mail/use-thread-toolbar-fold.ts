@@ -115,9 +115,13 @@ export function useThreadToolbarFold(
     fold: 0,
   });
   const packRef = React.useRef(pack);
-  packRef.current = pack;
+  React.useInsertionEffect(() => {
+    packRef.current = pack;
+  });
   const slotsRef = React.useRef(slots);
-  slotsRef.current = slots;
+  React.useInsertionEffect(() => {
+    slotsRef.current = slots;
+  });
   const rejectedRef = React.useRef<(ToolbarPack & { width: number }) | null>(
     null
   );

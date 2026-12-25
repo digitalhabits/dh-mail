@@ -409,7 +409,9 @@ export function useMailListWidth(options: {
   const lastNormalWidthRef = React.useRef(DEFAULT_LIST_WIDTH);
   /** The options as of this render, for a drag that outlives it. */
   const optionsRef = React.useRef(options);
-  optionsRef.current = options;
+  React.useInsertionEffect(() => {
+    optionsRef.current = options;
+  });
 
   const rememberNormalWidth = React.useCallback((size: number) => {
     if (size >= MIN_LIST_WIDTH) lastNormalWidthRef.current = size;
@@ -629,9 +631,11 @@ export function useMailListHeight(options: {
   const canCollapseRef = React.useRef(options.canCollapse);
   const onCollapseRef = React.useRef(options.onCollapse);
   const invertRef = React.useRef(Boolean(options.invertDrag));
-  canCollapseRef.current = options.canCollapse;
-  onCollapseRef.current = options.onCollapse;
-  invertRef.current = Boolean(options.invertDrag);
+  React.useInsertionEffect(() => {
+    canCollapseRef.current = options.canCollapse;
+    onCollapseRef.current = options.onCollapse;
+    invertRef.current = Boolean(options.invertDrag);
+  });
 
   React.useEffect(() => {
     try {

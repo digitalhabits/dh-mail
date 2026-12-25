@@ -30,9 +30,12 @@ export type InlineImage = {
  * Deliberately not a parser: this runs on a string the composer just made,
  * where every such image is one this app put there. A `data:` URI in an
  * attribute the sender typed is not something to go looking for.
+ *
+ * Either kind of quote, and parameters before `;base64`: a forwarded
+ * message's markup is not all written by this app.
  */
 const DATA_IMG_SRC =
-  /<img\b[^>]*?\bsrc\s*=\s*"data:(image\/[a-z0-9.+-]+);base64,([^"]+)"/gi;
+  /(<img\b[^>]*?\bsrc\s*=\s*)(["'])data:(image\/[a-z0-9.+-]+)(?:;[a-z0-9_-]+=[^;,"']*)*;base64,([^"']+)\2/gi;
 
 const EXTENSION: Record<string, string> = {
   "image/png": "png",
@@ -64,7 +67,7 @@ export function extractInlineImages(html: string): {
   const stamp = Math.random().toString(36).slice(2, 10);
   const out = html.replace(
     DATA_IMG_SRC,
-    (whole, mimeType: string, base64: string) => {
+    (whole, before: string, _quote: string, mimeType: string, base64: string) => {
       const clean = base64.replace(/\s+/g, "");
       // A src that decodes to nothing is not a picture. Left as it is, so
       // that whatever it was arrives looking the way the sender saw it.
@@ -78,11 +81,56 @@ export function extractInlineImages(html: string): {
         mimeType: mimeType.toLowerCase(),
         contentBase64: clean,
       });
-      return whole.replace(
-        /\bsrc\s*=\s*"data:[^"]+"/i,
-        `src="cid:${contentId}"`
-      );
+      return `${before}"cid:${contentId}"`;
     }
   );
   return { html: out, images };
+}
+
+/** The `src` of every picture in a body, "" for a picture without one. */
+function pictureSources(html: string): string[] {
+  return (html.match(/<img\b[^>]*>/gi) ?? []).map((tag) => {
+    const src = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    return (src?.[1] ?? src?.[2] ?? src?.[3] ?? "").trim();
+  });
+}
+
+/**
+ * The pictures of a body that would not arrive.
+ *
+ * Asked after the lift, of the mail as it will go. A picture arrives when it
+ * is a part of the message (`cid:` and a part with that id), or when it is
+ * on a server. A `blob:` or `file:` address, a `cid:` with no part behind it
+ * or a `data:` address that the lift did not take is a hole at the other
+ * end. `//:0` is what the editor writes for an address it refuses, so the
+ * writer never saw a picture there, and it does not count.
+ */
+export function picturesThatWouldBeLost(html: string, partIds: readonly string[]): string[] {
+  return pictureSources(html).filter((src) => {
+    if (!src || src === "//:0") return false;
+    if (/^(?:https?:)?\/\//i.test(src)) return false;
+    const cid = /^cid:(.+)$/i.exec(src)?.[1];
+    return !(cid && partIds.includes(cid));
+  });
+}
+
+/**
+ * The pictures a stored message refers to by `cid:`, back as `data:`
+ * pictures, for a body that goes into the editor. One with no bytes keeps
+ * its `cid:`, and Send then stops at it (`picturesThatWouldBeLost`).
+ */
+export function putPicturesBack(html: string, inlineImages: Record<string, string> | undefined): string {
+  if (!inlineImages || !/cid:/i.test(html)) return html;
+  return html.replace(/<img\b[^>]*>/gi, (tag) =>
+    tag.replace(/(\ssrc\s*=\s*)(["'])cid:([^"']+)\2/i, (whole, before: string, _q: string, cid: string) => {
+      let id = cid.trim();
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // Not encoded: the id is as it is written.
+      }
+      const data = inlineImages[id] ?? inlineImages[cid.trim()] ?? inlineImages[id.toLowerCase()];
+      return data ? `${before}"${data}"` : whole;
+    })
+  );
 }

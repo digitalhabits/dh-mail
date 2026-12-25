@@ -44,7 +44,8 @@ import {
 } from "@/lib/mail/reaction-message";
 import { useSendLaunch, type Deliver } from "@/components/mail/use-send-launch";
 import { formatSnoozeWakeLabel } from "@/components/mail/SnoozeMenu";
-import { bodyToEmailHtml } from "@/lib/client-email-html";
+import { bodyHasContent, bodyHasPicture, bodyToEmailHtml } from "@/lib/client-email-html";
+import { whySendStops } from "@/lib/mail/send-check";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { noteReplyUnderNewSubject } from "@/components/mail/reply-link-note";
 import type { MailChatRef } from "@/lib/mail/chat-types";
@@ -104,6 +105,7 @@ export type ThreadSendInput = {
   signatureHtml: string | null;
   fromAccount: string;
   quoteMessageId: string | null;
+  replacesScheduled: ScheduledOriginal | null;
   updateRecordsAfterSend: boolean;
   // What the pane works out from them and from the thread.
   forwardSource: MailMessage | undefined;
@@ -163,6 +165,7 @@ export function useThreadSend(input: ThreadSendInput) {
     signatureHtml,
     fromAccount,
     quoteMessageId,
+    replacesScheduled,
     updateRecordsAfterSend,
     forwardSource,
     forwardFiles,
@@ -190,16 +193,14 @@ export function useThreadSend(input: ThreadSendInput) {
     onChatThreadChanged,
   } = input;
   const { clearForgottenAttachment, confirmingIds, dispatchOutboxSend, forgottenAttachment, outbox, paneAliveRef, putBackFromOutbox, sending, setConfirmingIds, setForgottenAttachment, setOutbox } = useSendOutbox({ account, focusReply, mode, onChatPromoted, onChatThreadChanged, onSent, readableAttachments, restoreComposer, restoreForwardBoxes, setThread, threadId });
-  const { armedSendAt, armedSendAtRef, editingScheduled, replacesRef, setArmedSendAt, setReplacesScheduled } = useSendSchedule({ mode });
-  const { deliver } = useSendLaunch({ account, closeComposer, closeFloatingCardRef, dispatchOutboxSend, floating, handOverComposer, handsOverSend, loadScheduled, mode, paneAliveRef, putBackFromOutbox, readableAttachments, setArmedSendAt, setOutbox, setThread, threadId });
+  const { armedSendAt, armedSendAtRef, replacesRef, restoreArmedSendAt, setArmedSendAt } = useSendSchedule({ mode, replacesScheduled });
+  const { deliver } = useSendLaunch({ account, closeComposer, closeFloatingCardRef, dispatchOutboxSend, floating, handOverComposer, handsOverSend, loadScheduled, mode, paneAliveRef, putBackFromOutbox, readableAttachments, restoreArmedSendAt, setArmedSendAt, setOutbox, setThread, threadId });
   const { cancelOutboxSend, editOutboxSend, retryOutboxSend, send } = useSendReply({ account, armedSendAtRef, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, fromAccount, historyAppendix, importedDraftRef, includeSignature, mode, olderParts, outbox, outgoingSubject, putBackFromOutbox, quoteMessageId, quotePayload, replacesRef, reply, replyText, sending, setForgottenAttachment, setOutbox, setThread, showCc, signatureHtml, startsNewThread, subjectDraft, thread, threadId, toList, updateRecordsAfterSend });
-  const { dropSettledOutboxRows, resetOutbox, sendForward, sendQuickReply } = useSendOthers({ account, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, forwardFiles, forwardSource, fromAccount, includeSignature, olderParts, outgoingSubject, quoteMessageId, quotePayload, reply, replySubject, replyText, sending, setConfirmingIds, setOutbox, setThread, showCc, signatureHtml, subjectDraft, thread, threadId, toList });
+  const { dropSettledOutboxRows, resetOutbox, sendForward, sendQuickReply } = useSendOthers({ account, attachItems, attachmentPayload, attachmentsReady, bccList, ccList, deliver, dispatchOutboxSend, editRecipients, forwardFiles, forwardSource, fromAccount, includeSignature, olderParts, outgoingSubject, quoteMessageId, quotePayload, replacesRef, reply, replySubject, replyText, sending, setConfirmingIds, setOutbox, setThread, showCc, signatureHtml, subjectDraft, thread, threadId, toList });
 
   return {
     armedSendAt,
     setArmedSendAt,
-    setReplacesScheduled,
-    editingScheduled,
     sending,
     outbox,
     confirmingIds,
@@ -273,7 +274,7 @@ export function useSendOutbox({
    * and may be older than the newest render.
    */
   const putBackFromOutbox = React.useCallback(
-    (localId: string, entry: OutboxEntry) => {
+    (localId: string, entry: OutboxEntry, original: ScheduledOriginal | null = null) => {
       setOutbox((prev) => {
         if (!(localId in prev)) return prev;
         const next = { ...prev };
@@ -302,6 +303,7 @@ export function useSendOutbox({
           signatureHtml: entry.signatureHtml,
           fromAccount: entry.fromAccount,
           updateRecordsAfterSend: Boolean(entry.request.updateCrmNotes),
+          replacesScheduled: original,
           // A forward names the message it carries. A reply leaves the pick
           // as it is, which is what it always did.
           ...(entry.forward
@@ -336,7 +338,9 @@ export function useSendOutbox({
     }, 220);
   }, []);
   const outboxRef = React.useRef(outbox);
-  outboxRef.current = outbox;
+  React.useInsertionEffect(() => {
+    outboxRef.current = outbox;
+  });
   /*
     Listen for background outbox worker events (`mail-sync-sent`,
     `mail-sync-send-failed`, `mail-sync-send-stuck`). While a message is
@@ -617,40 +621,56 @@ export function useSendOutbox({
   );
   /* Through a ref so the failure toast's Retry reaches the newest version
      of the dispatch rather than the one closed over when it was shown. */
-  dispatchOutboxSendRef.current = dispatchOutboxSend;
+  React.useInsertionEffect(() => {
+    dispatchOutboxSendRef.current = dispatchOutboxSend;
+  });
   return { clearForgottenAttachment, confirmingIds, dispatchOutboxSend, forgottenAttachment, outbox, paneAliveRef, putBackFromOutbox, sending, setConfirmingIds, setForgottenAttachment, setOutbox };
 }
 
 /** A send set for later, and the scheduled message this one replaces. */
 export function useSendSchedule({
   mode,
-}: Pick<ThreadSendInput, "mode">) {
+  replacesScheduled,
+}: Pick<ThreadSendInput, "mode" | "replacesScheduled">) {
   /*
    * A time set in the Send later menu, not sent yet: the Send button says
    * "Send at …" and the next send — the button or the keys — goes then.
    */
   const [armedSendAt, setArmedSendAt] = React.useState<string | null>(null);
   const armedSendAtRef = React.useRef<string | null>(null);
-  armedSendAtRef.current = armedSendAt;
+  React.useInsertionEffect(() => {
+    armedSendAtRef.current = armedSendAt;
+  });
   /*
-   * Opened with Edit on a scheduled reply: the one this replaces when it is
-   * sent, and not before (lib/mail/scheduled-replace). A closed composer
-   * replaces nothing and has no time on its Send.
+   * An edit of a scheduled reply opens with the original's time on its
+   * Send: from the Scheduled list, from Undo and from the stored draft. A
+   * closed composer has no time.
    */
   const replacesRef = React.useRef<ScheduledOriginal | null>(null);
-  const [editingScheduled, setEditingScheduled] = React.useState<ScheduledOriginal | null>(null);
-  const setReplacesScheduled = React.useCallback((original: ScheduledOriginal | null) => {
-    replacesRef.current = original;
-    setEditingScheduled(original);
-    setArmedSendAt(original && Date.parse(original.sendAt) > Date.now() ? original.sendAt : null);
-  }, []);
+  React.useInsertionEffect(() => {
+    replacesRef.current = replacesScheduled;
+  });
+  /* Undo gives back the time that this message had on its Send, which is
+     not always the original's. Null: it was to go now. */
+  const undoneSendAtRef = React.useRef<string | null | undefined>(undefined);
   React.useEffect(() => {
     if (mode) return;
-    replacesRef.current = null;
-    setEditingScheduled(null);
     setArmedSendAt(null);
+    // Not used by the message it was for: it is not for the next one.
+    undoneSendAtRef.current = undefined;
   }, [mode]);
-  return { armedSendAt, armedSendAtRef, editingScheduled, replacesRef, setArmedSendAt, setReplacesScheduled };
+  const restoreArmedSendAt = React.useCallback((sendAt: string | null, isEdit: boolean) => {
+    if (isEdit) undoneSendAtRef.current = sendAt;
+    setArmedSendAt(sendAt);
+  }, []);
+  React.useEffect(() => {
+    if (!replacesScheduled) return;
+    const undone = undoneSendAtRef.current;
+    undoneSendAtRef.current = undefined;
+    if (undone !== undefined) return;
+    setArmedSendAt(Date.parse(replacesScheduled.sendAt) > Date.now() ? replacesScheduled.sendAt : null);
+  }, [replacesScheduled]);
+  return { armedSendAt, armedSendAtRef, replacesRef, restoreArmedSendAt, setArmedSendAt };
 }
 
 /** Sending the reply, and sending it again or editing it from the Outbox. */
@@ -711,14 +731,17 @@ export function useSendReply({
       !thread ||
       !flatTo.emails.length ||
       sending ||
-      (!replyText.trim() && !attachments.length) ||
+      // The strip as shown, with a file that could not be read: that one
+      // stops the send below, with words.
+      (!bodyHasContent(reply) && !attachItems.length) ||
       !mode ||
       mode === "forward"
     ) {
       return;
     }
-    if (!attachmentsReady) {
-      toast.error(mailSay("stillPreparingAttachments"));
+    const stop = whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: reply });
+    if (stop) {
+      toast.error(stop);
       return;
     }
     /*
@@ -726,12 +749,13 @@ export function useSendReply({
 
       Asked before the message goes, because afterwards the only remedy is
       a second message saying sorry. Only when the words promise a file and
-      there is none: a prompt that cries wolf is one people learn to click
+      there is none, in the strip or in the text: a prompt that cries wolf is one people learn to click
       through, and then it is worth nothing on the day it is right.
     */
     if (
       !pastAttachmentCheck &&
       !attachments.length &&
+      !bodyHasPicture(reply) &&
       promisesAnAttachment({
         subject: subjectDraft.trim() || thread.subject,
         bodyText: replyText,
@@ -782,9 +806,9 @@ export function useSendReply({
     const composed = quotedReplyMessage(
       replyText,
       pickedQuote,
-      replyText.trim() ? bodyToEmailHtml(reply) : undefined
+      bodyHasContent(reply) ? bodyToEmailHtml(reply) : undefined
     );
-    const replyHtml = replyText.trim() || pickedQuote
+    const replyHtml = bodyHasContent(reply) || pickedQuote
       ? composed.html
       : undefined;
     const entry: OutboxEntry = {
@@ -1055,6 +1079,7 @@ export function useSendOthers({
   outgoingSubject,
   quoteMessageId,
   quotePayload,
+  replacesRef,
   reply,
   replySubject,
   replyText,
@@ -1070,6 +1095,7 @@ export function useSendOthers({
   toList,
 }: { deliver: Deliver } &
   Pick<ReturnType<typeof useSendOutbox>, "dispatchOutboxSend" | "sending" | "setConfirmingIds" | "setOutbox"> &
+  Pick<ReturnType<typeof useSendSchedule>, "replacesRef"> &
   Pick<ThreadSendInput, "account" | "attachItems" | "attachmentPayload" | "attachmentsReady" | "bccList" | "ccList" | "editRecipients" | "forwardFiles" | "forwardSource" | "fromAccount" | "includeSignature" | "olderParts" | "outgoingSubject" | "quoteMessageId" | "quotePayload" | "reply" | "replySubject" | "replyText" | "setThread" | "showCc" | "signatureHtml" | "subjectDraft" | "thread" | "threadId" | "toList">) {
   /**
    * Forward, with the same few seconds as a reply.
@@ -1093,8 +1119,9 @@ export function useSendOthers({
     const flatTo = flattenRecipientsForSend(toList);
     const flatCc = flattenRecipientsForSend(ccList);
     if (!thread || !forwardSource || !flatTo.emails.length || sending) return;
-    if (!attachmentsReady) {
-      toast.error(mailSay("stillPreparingAttachments"));
+    const stop = whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: reply });
+    if (stop) {
+      toast.error(stop);
       return;
     }
     const attachments = attachmentPayload();
@@ -1129,7 +1156,7 @@ export function useSendOthers({
         bcc: bcc.length ? bcc : undefined,
         subject: outgoingSubject,
         body: replyText,
-        html: replyText.trim() ? bodyToEmailHtml(reply) : undefined,
+        html: bodyHasContent(reply) ? bodyToEmailHtml(reply) : undefined,
         includeSignature,
         signatureHtml: signatureHtml ?? undefined,
         attachments: attachments.length ? attachments : undefined,
@@ -1158,7 +1185,9 @@ export function useSendOthers({
         }
       : null;
     // No bubble. The count and Undo: see send-launch.ts.
-    deliver({ account, threadId, localId, entry, bubble: null, quoteMessageId, original: null, later });
+    deliver({ account, threadId, localId, entry, bubble: null,
+      // An edit of a scheduled reply that became a forward: still the edit.
+      quoteMessageId, original: replacesRef.current, later });
   }, [thread,
     forwardSource,
     forwardFiles,

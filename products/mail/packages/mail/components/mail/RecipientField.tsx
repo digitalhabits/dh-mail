@@ -17,6 +17,8 @@ import {
 import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { copyTextToClipboard } from "@/lib/mail/copy-text";
 import { useAddressMenu } from "@/components/mail/AddressMenu";
+import { RecipientChipBox } from "@/components/mail/recipient-chip-box";
+import { RecipientSortButton } from "@/components/mail/recipient-sort-button";
 import { TypingLine } from "@/components/mail/recipient-typing-line";
 import { cn } from "@/lib/utils";
 import { type ContactSuggestion, HIGHLIGHT_ROW, avatarTone, formatSearchingFooter, initials, nameForEmail, parseEmails, provenanceBadgeClass } from "@/components/mail/recipient-suggestions";
@@ -264,7 +266,7 @@ export function RecipientField({
   const { blurTimerRef, chipNavRef, fieldElRef, hideHistory, inputElRef, menu, selected, setAnchor, setFocusIndex, setInputRef, setMenuOpen, setSelected, setUnfolded, setWriting, showMenu, unfolded, writing } = useRecipientMenu({ contacts, directory, draft, inputRef, lists, ownAccounts, setContacts, setHighlight, setSourceSummaries, t, values });
   const { cancelBlurTimer, clearChipSelection, focusDraftInput, handleChipArrowKey, handleChipSelect, removeSelectedChips, selectAllChips, selectOnly } = useChipSelection({ blurTimerRef, chipNavRef, draft, inputElRef, onChange, setAnchor, setFocusIndex, setMenuOpen, setSelected, values });
   const { commitDraft, contactItems, editingList, emailPeople, listItems, menuBox, openListEditor, pickItem, setEditingList, showSaveList } = useRecipientCommit({ allowSaveList, cancelBlurTimer, clearChipSelection, contacts, fieldElRef, lists, menu, onChange, setDraft, setMenuOpen, showMenu, values });
-  const { carryProps, drop, foldedCount, folding, layout, shownValues } = useRecipientLayout({ clearChipSelection, collapseAfter, onChange, unfolded, values, variant, writing });
+  const { carryProps, crowded, drop, foldedCount, folding, layout, shownValues } = useRecipientLayout({ clearChipSelection, collapseAfter, onChange, unfolded, values, variant, writing });
 
   return (
     <div
@@ -332,7 +334,9 @@ export function RecipientField({
             {label}
           </span>
         ) : null}
-        <RecipientChips carryProps={carryProps} clearChipSelection={clearChipSelection} contacts={contacts} focusDraftInput={focusDraftInput} handleChipSelect={handleChipSelect} onChange={onChange} selected={selected} shownValues={shownValues} values={values} variant={variant} />
+        <RecipientChipBox scrolls={crowded} count={values.length} selected={selected} focusIndexRef={chipNavRef} onEmptyPress={focusDraftInput}>
+          <RecipientChips carryProps={carryProps} clearChipSelection={clearChipSelection} contacts={contacts} focusDraftInput={focusDraftInput} handleChipSelect={handleChipSelect} onChange={onChange} selected={selected} shownValues={shownValues} values={values} variant={variant} />
+        </RecipientChipBox>
         {folding ? (
           <button
             type="button"
@@ -351,6 +355,16 @@ export function RecipientField({
         {/* One line for the box and the lists button: see TypingLine. */}
         <TypingLine inline={variant === "inline"}>
         <RecipientInput blurTimerRef={blurTimerRef} cancelBlurTimer={cancelBlurTimer} chipNavRef={chipNavRef} clearChipSelection={clearChipSelection} commitDraft={commitDraft} draft={draft} editingList={editingList} fieldElRef={fieldElRef} folding={folding} handleChipArrowKey={handleChipArrowKey} highlight={highlight} keyMovedRef={keyMovedRef} layout={layout} menu={menu} menuId={menuId} onChange={onChange} onTabOut={onTabOut} pickItem={pickItem} placeholder={placeholder} removeSelectedChips={removeSelectedChips} selectAllChips={selectAllChips} selectOnly={selectOnly} setDraft={setDraft} setHighlight={setHighlight} setInputRef={setInputRef} setMenuOpen={setMenuOpen} setUnfolded={setUnfolded} setWriting={setWriting} showMenu={showMenu} values={values} variant={variant} />
+        {crowded ? (
+          <RecipientSortButton
+            values={values}
+            onSort={(next) => {
+              clearChipSelection();
+              onChange(next);
+              fieldElRef.current?.querySelector("[data-recipient-chips]")?.scrollTo({ top: 0 });
+            }}
+          />
+        ) : null}
         {lists.length ? (
           <ListsMenu
             lists={lists}

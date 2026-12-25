@@ -17,6 +17,7 @@ import { applyStoredBubbleWidth } from "@/lib/mail/bubble-width";
 import { BubbleWidthHandle } from "@/components/mail/bubble-width-handle";
 
 applyStoredBubbleWidth();
+import { AlertTriangle } from "lucide-react";
 import {
   SendStatusCaption,
   type OutboxStatus,
@@ -220,6 +221,8 @@ type BubbleMessage = {
   bodyHtml?: string;
   inlineImages?: Record<string, string>;
   attachments?: MailAttachment[];
+  /** What could not be read: see `MailMessage.notLoaded`. */
+  notLoaded?: "body" | "files";
   own: boolean;
   /** The RFC Message-ID, when the message has one. */
   rfcMessageId?: string;
@@ -530,6 +533,12 @@ function BubbleWords({
             fileAttachments={fileAttachments}
             onPreviewAttachment={onPreviewAttachment}
           />
+        ) : null}
+        {message.notLoaded ? (
+          <p role="status" className="flex items-center gap-1.5 px-3.5 pt-2 text-[12px] text-amber-700">
+            <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+            {t(message.notLoaded === "body" ? "messageNotLoaded" : "filesNotLoaded")}
+          </p>
         ) : null}
         <BubbleBody
           showHtml={showHtml}

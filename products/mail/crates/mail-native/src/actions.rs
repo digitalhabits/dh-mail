@@ -16,13 +16,16 @@
 //! There is no "empty the folder" action, on purpose. Mail is deleted for
 //! good one chosen thread at a time, and never by the folder.
 
+mod scope;
+use scope::{excepted, folder_rows, thread_query};
+
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::db::{now_ms, DbResult, MailDb};
 use crate::imap::{self, Client};
-use crate::messages::{DRAFT, INBOX, SPAM, STARRED, TRASH};
+use crate::messages::{DRAFT, INBOX, SENT, SPAM, STARRED, TRASH};
 
 pub const SCHEMA: &str = r#"
   CREATE TABLE IF NOT EXISTS pending_actions (
@@ -309,12 +312,14 @@ impl MailDb {
       }
     }
     let labels = |tx: &rusqlite::Connection, add: &[&str], remove: &[&str]| -> DbResult<()> {
-      let ids: Vec<String> = {
+      let ids: Vec<String> = if payload.get("folders").and_then(Value::as_bool) == Some(true) {
+        folder_rows(tx, account, thread_id, kind, label.as_deref())?
+      } else {
         let mut stmt = tx.prepare("SELECT message_id FROM messages WHERE account_email = ?1 AND thread_id = ?2")?;
         let rows = stmt.query_map(params![account, thread_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
         rows
       };
-      for id in ids {
+      for id in ids.into_iter().filter(|id| !excepted(payload).any(|kept| kept == id)) {
         for l in remove {
           tx.execute(
             "DELETE FROM message_labels WHERE account_email = ?1 AND message_id = ?2 AND label = ?3",
@@ -797,7 +802,7 @@ fn deliver(client: &mut Client, action: &PendingAction, folders: &Folders) -> Re
   let label = action.payload.get("label").and_then(Value::as_str).unwrap_or("");
   let create = action.payload.get("create").and_then(Value::as_bool).unwrap_or(false);
   let in_all_mail = |client: &mut Client| -> Result<Vec<u32>, imap::ImapError> {
-    let uids = client.uid_search(&format!("X-GM-THRID {thrid}"))?;
+    let uids = client.uid_search(&thread_query(thrid, &action.payload))?;
     /*
       Nothing found is taken as done, and the action leaves the queue. If
       the thread is in fact on the server, it was not changed there, and
@@ -1005,6 +1010,66 @@ mod tests {
     let kinds: Vec<&str> = pending.iter().map(|a| a.kind.as_str()).collect();
     assert_eq!(kinds, vec!["archive", "read", "move", "unmove"]);
     assert_eq!(db.actions_count("vera@example.com").unwrap(), 4);
+  }
+
+  /// A pause hides a reply. The reader puts away what they see, and the reply
+  /// stays in the inbox, in the copy and on the server.
+  #[test]
+  fn an_action_leaves_the_messages_a_pause_hides() {
+    for kind in ["archive", "trash", "junk"] {
+      let db = db();
+      seed(&db);
+      db.actions_apply_and_enqueue("vera@example.com", "1a", kind, &json!({ "except": ["m2"] })).unwrap();
+      assert!(!labels_of(&db, "m1").contains(&INBOX.to_string()), "{kind}");
+      assert_eq!(labels_of(&db, "m2"), vec![INBOX], "{kind}");
+      // Also after a pass puts the queue on the copy again.
+      db.actions_replay("vera@example.com").unwrap();
+      assert_eq!(labels_of(&db, "m2"), vec![INBOX], "{kind}");
+    }
+    assert_eq!(thread_query(26, &json!({ "except": ["1b", "x"] })), "X-GM-THRID 26 NOT X-GM-MSGID 27");
+    assert_eq!(thread_query(26, &json!({})), "X-GM-THRID 26");
+  }
+
+  /// Outlook: a sent reply is in Sent, and an action on the conversation
+  /// leaves it there. It used to follow the mail to Trash.
+  #[test]
+  fn in_a_mailbox_of_folders_the_sent_replies_stay() {
+    let db = db();
+    let me = "vera@example.com";
+    let row = |id: &str, thread: &str, sent_at: i64, label: &str| MessageRow {
+      message_id: id.into(), thread_id: thread.into(), sent_at,
+      labels: if label.is_empty() { vec![] } else { vec![label.into()] }, ..Default::default()
+    };
+    db.messages_upsert(me, &[
+      row("in", "t", 1, INBOX), row("mine", "t", 2, SENT), row("work", "t", 3, "Work"), row("draft", "t", 4, DRAFT),
+      row("only", "s", 5, SENT),
+    ]).unwrap();
+    let act = |thread: &str, kind: &str, payload: Value| {
+      let id = db.call("actions.enqueue", &json!({ "account": me, "threadId": thread, "kind": kind, "payload": payload })).unwrap();
+      db.actions_replay(me).unwrap();
+      db.call("actions.done", &json!({ "id": id })).unwrap();
+    };
+    act("t", "trash", json!({ "folders": true }));
+    assert_eq!(labels_of(&db, "in"), vec![TRASH]);
+    assert_eq!(labels_of(&db, "work"), vec![TRASH, "Work"]);
+    assert_eq!(labels_of(&db, "mine"), vec![SENT]);
+    assert_eq!(labels_of(&db, "draft"), vec![DRAFT]);
+    act("t", "untrash", json!({ "folders": true }));
+    assert_eq!(labels_of(&db, "in"), vec![INBOX]);
+    assert_eq!(labels_of(&db, "mine"), vec![SENT], "an Undo does not put it in the inbox");
+    act("t", "archive", json!({ "folders": true }));
+    assert!(labels_of(&db, "in").is_empty());
+    act("t", "unarchive", json!({ "folders": true }));
+    assert_eq!(labels_of(&db, "in"), vec![INBOX]);
+    assert_eq!(labels_of(&db, "mine"), vec![SENT]);
+    act("t", "move", json!({ "folders": true, "label": "Receipts" }));
+    assert_eq!(labels_of(&db, "in"), vec!["Receipts"]);
+    assert_eq!(labels_of(&db, "mine"), vec![SENT]);
+    // Sent mail with no answer: the reader deletes the sent mail itself.
+    act("s", "trash", json!({ "folders": true }));
+    assert_eq!(labels_of(&db, "only"), vec![SENT, TRASH]);
+    act("s", "untrash", json!({ "folders": true }));
+    assert_eq!(labels_of(&db, "only"), vec![INBOX, SENT]);
   }
 
   #[test]

@@ -13,15 +13,16 @@ import {
   markOutlookMessageRead,
   unreadMessageIds,
   updateOutlookAutomaticReplies,
-  moveOutlookConversation,
   deleteOutlookMessage,
   type GraphMessage,
 } from "@/lib/outlook/api";
+import { moveOutlookThread } from "@/lib/mail/outlook-thread-move";
 import {
   createOutlookDraft,
   sendOutlookMail,
   clearOutlookDeferredSend,
   rescheduleOutlookDeferredSend,
+  deferredSendTimeOf,
   listOutlookScheduledMessages,
   sendOutlookDraftNow,
 } from "@/lib/outlook/send";
@@ -30,7 +31,7 @@ import {
   getOutlookAttachmentBytes,
   listOutlookAttachmentMeta,
   listOutlookFileAttachments,
-  resolveOutlookInlineImages,
+  outlookPicturesAndFiles,
   getOutlookMessageSource,
 } from "@/lib/outlook/attachments";
 import { findOutlookFolder } from "@/lib/mail/outlook-folders";
@@ -45,6 +46,7 @@ import {
   parseCalendarInvite,
 } from "@/lib/mail/ics";
 import { getChatForThread, noteChatMessageIds } from "@/lib/mail/chats";
+import { mailSay } from "@/lib/mail/i18n-strings";
 import { mailStore } from "@/lib/mail/store";
 import type {
   MailMessage,
@@ -269,35 +271,26 @@ async function graphMessageToMailMessage(
     | { attachmentId: string; filename: string; mimeType: string; size: number }[]
     | undefined;
   let inlineImages: Record<string, string> | undefined;
+  let filesNotLoaded = false;
 
   if (m.hasAttachments || wantsInline) {
     // Listed once and used for both. Not silently: a Graph refusal here is
     // why an Outlook mail with a file showed none for as long as it did.
     const meta = await listOutlookAttachmentMeta(token, m.id).catch((err) => {
       console.warn(`[mail] outlook attachments for ${m.id}:`, err);
+      filesNotLoaded = true;
       return [];
     });
 
-    const files = meta.filter((a) => !a.isInline);
-    if (files.length) {
-      attachments = files.map((f) => ({
+    const parts = await outlookPicturesAndFiles(token, m.id, bodyHtml, meta);
+    inlineImages = parts.inlineImages;
+    if (parts.files.length) {
+      attachments = parts.files.map((f) => ({
         attachmentId: f.id,
         filename: f.name || "attachment",
         mimeType: f.contentType || "application/octet-stream",
         size: f.size ?? 0,
       }));
-    }
-
-    if (wantsInline) {
-      inlineImages = await resolveOutlookInlineImages(
-        token,
-        m.id,
-        bodyHtml ?? "",
-        meta
-      ).catch((err) => {
-        console.warn(`[mail] outlook inline images for ${m.id}:`, err);
-        return {};
-      });
     }
 
     // Something was expected and nothing came back. The listing is answered
@@ -327,6 +320,7 @@ async function graphMessageToMailMessage(
     inlineImages:
       inlineImages && Object.keys(inlineImages).length ? inlineImages : undefined,
     attachments,
+    ...(filesNotLoaded ? { notLoaded: "files" as const } : null),
     own,
     ...(m.isRead === false ? { unread: true as const } : null),
     // Graph hands the RFC id over in every list. References would cost a
@@ -474,11 +468,13 @@ export async function getOutlookMailThread(
 
   // A reply the reader started in Outlook and never sent. Only on the newest
   // page — paging back through an old thread should not reopen a composer.
-  const draft =
+  const drafts =
     options?.before || options?.after || options?.around
-      ? null
-      : ((await listOutlookConversationDrafts(token, threadId).catch(() => []))
-          .at(-1) ?? null);
+      ? []
+      : await listOutlookConversationDrafts(token, threadId).catch(() => []);
+  // Not one that waits for its time: that is a scheduled message, not a
+  // started reply. Discard in the reply box would delete it.
+  const draft = drafts.filter((d) => !deferredSendTimeOf(d)).at(-1) ?? null;
 
   // A conversation holding nothing but a draft is a new message the reader
   // started and never sent. It opens as an empty thread with that draft in
@@ -486,7 +482,7 @@ export async function getOutlookMailThread(
   // view relies on both doing the same thing.
   if (
     !rawMessages.length &&
-    !draft &&
+    !drafts.length &&
     !options?.before &&
     !options?.after
   ) {
@@ -506,7 +502,8 @@ export async function getOutlookMailThread(
   const tipPage = await listConversationMessages(token, threadId, { top: 1 });
   const tip = tipPage.messages[tipPage.messages.length - 1] ?? rawMessages.at(-1);
   const last = tip;
-  const subject = (last?.subject || "").trim() || "(no subject)";
+  // A conversation that is only a scheduled message has that one's subject.
+  const subject = ((last ?? drafts.at(-1))?.subject || "").trim() || "(no subject)";
 
   const reply = replyTargets({
     from: last ? graphAddress(last.from).email : "",
@@ -551,6 +548,9 @@ export async function getOutlookMailThread(
     );
   }
 
+  // Our draft as a message, for its files and the pictures in its text.
+  const draftParts = draft ? await graphMessageToMailMessage(token, account, draft) : null;
+
   return {
     account,
     threadId,
@@ -566,12 +566,15 @@ export async function getOutlookMailThread(
           providerDraft: {
             // Graph deletes a draft by its message id — no second id to find.
             ref: draft.id,
+            inlineImages: draftParts?.inlineImages,
+            attachments: draftParts?.attachments,
             bodyText: messageHtml(draft)
               ? htmlToText(messageHtml(draft)!)
               : (draft.bodyPreview || "").trim(),
             bodyHtml: messageHtml(draft) || undefined,
             to: graphAddresses(draft.toRecipients).map((p) => p.email),
             cc: graphAddresses(draft.ccRecipients).map((p) => p.email),
+            bcc: graphAddresses(draft.bccRecipients).map((p) => p.email),
             updatedAt:
               draft.lastModifiedDateTime || draft.sentDateTime || null,
           },
@@ -609,6 +612,9 @@ export async function listScheduledOutlookMessages(
       ...(html ? { bodyHtml: html } : null),
       to: to.map((p) => p.email),
       cc: graphAddresses(message.ccRecipients).map((p) => p.email),
+      bcc: graphAddresses(message.bccRecipients).map((p) => p.email),
+      // The draft was saved with its signature: Edit does not add another.
+      signed: true,
       reschedulable: true,
     };
   });
@@ -623,13 +629,23 @@ export async function cancelScheduledOutlookMessage(
   await deleteOutlookMessage(token, messageId);
 }
 
+/** A change to a scheduled message. Microsoft's own words go to the log, not to the reader. */
+async function scheduledChange(change: () => Promise<unknown>): Promise<void> {
+  try {
+    await change();
+  } catch (err) {
+    console.warn("[mail] a scheduled Outlook message could not be changed:", err);
+    throw new Error(mailSay("scheduledChangeRefused"));
+  }
+}
+
 /** Take the time off: it stays in Drafts, an ordinary draft with its files. */
 export async function unscheduleScheduledOutlookMessage(
   account: string,
   messageId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await clearOutlookDeferredSend(token, messageId);
+  await scheduledChange(() => clearOutlookDeferredSend(token, messageId));
 }
 
 /** Hold it until another time (`rescheduleOutlookDeferredSend`). */
@@ -639,7 +655,7 @@ export async function rescheduleScheduledOutlookMessage(
   sendAt: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await rescheduleOutlookDeferredSend(token, messageId, new Date(sendAt).toISOString());
+  await scheduledChange(() => rescheduleOutlookDeferredSend(token, messageId, new Date(sendAt).toISOString()));
 }
 
 /** Take the time off and let it go now. */
@@ -648,8 +664,10 @@ export async function sendScheduledOutlookMessageNow(
   messageId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await clearOutlookDeferredSend(token, messageId);
-  await sendOutlookDraftNow(token, messageId);
+  await scheduledChange(async () => {
+    const draft = await clearOutlookDeferredSend(token, messageId);
+    await sendOutlookDraftNow(token, draft);
+  });
 }
 
 /**
@@ -799,7 +817,7 @@ export async function archiveOutlookThread(
   threadId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await moveOutlookConversation(token, threadId, "archive");
+  await moveOutlookThread(account, token, threadId, "archive");
 }
 
 export async function unarchiveOutlookThread(
@@ -807,7 +825,7 @@ export async function unarchiveOutlookThread(
   threadId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await moveOutlookConversation(token, threadId, "inbox");
+  await moveOutlookThread(account, token, threadId, "unarchive");
 }
 
 export async function trashOutlookThread(
@@ -815,7 +833,7 @@ export async function trashOutlookThread(
   threadId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await moveOutlookConversation(token, threadId, "deleteditems");
+  await moveOutlookThread(account, token, threadId, "trash");
 }
 
 export async function untrashOutlookThread(
@@ -823,7 +841,7 @@ export async function untrashOutlookThread(
   threadId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(account);
-  await moveOutlookConversation(token, threadId, "inbox");
+  await moveOutlookThread(account, token, threadId, "untrash");
 }
 
 export async function markOutlookThreadUnread(

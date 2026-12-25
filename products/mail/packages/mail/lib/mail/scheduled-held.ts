@@ -5,12 +5,15 @@
  * are in components/mail/scheduled-undo.ts.
  */
 
+import { toast } from "sonner";
+
 import type { MailComposeSlice } from "@/components/mail/mail-page-slices";
 import { plainTextToEditorHtml } from "@/lib/client-email-html";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { recipientsFromEmails } from "@/lib/mail/contact-list-types";
 import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
-import type { OutboxAttachment, UnscheduleResult } from "@/lib/mail/inbox";
+import { mailSay } from "@/lib/mail/i18n-strings";
+import type { OutboxAttachment } from "@/lib/mail/inbox";
 import {
   listMailDrafts,
   newComposeDraftKey,
@@ -18,6 +21,7 @@ import {
   type ComposeMailDraft,
   type DraftAttachmentSnapshot,
 } from "@/lib/mail/local-drafts";
+import { baseSubject, hasReplyMark } from "@/lib/mail/reply-subject";
 import type { ComposerPatch } from "@/lib/mail/thread-composer-state";
 import type { MailScheduledMessage } from "@/lib/mail/types";
 
@@ -49,6 +53,21 @@ export function draftFromHeld(
 }
 
 /**
+ * The subject a held message must keep in the thread composer, or "" when
+ * it is the thread's own.
+ *
+ * The composer names a reply after the thread, with "Re:" before it. A new
+ * message that is scheduled is a conversation of its own, so its edit went
+ * out as "Re: Plan", an answer to a message that nobody got. A forward, and
+ * a reply that was given a new subject, lost theirs too.
+ */
+export function ownSubjectOf(held: string, thread: string | undefined): string {
+  const subject = held.trim();
+  if (!subject || thread === undefined) return "";
+  return hasReplyMark(subject) && baseSubject(subject) === baseSubject(thread) ? "" : subject;
+}
+
+/**
  * A held or outbox reply back in the thread composer.
  *
  * Opening the composer must populate its recipients: `initialComposerState`
@@ -59,11 +78,14 @@ export function threadReplyPatchFromHeld(
   held: MailScheduledMessage,
   options: {
     account: string;
+    /** The subject of the thread that the composer is in. */
+    threadSubject?: string;
     threadReply?: { to: string[]; cc: string[] } | null;
     defaultIncludeSignature: boolean;
     html?: string | null;
     text?: string;
     cc?: string[];
+    bcc?: string[];
   }
 ): ComposerPatch {
   const to = held.to.length ? held.to : (options.threadReply?.to ?? []);
@@ -74,11 +96,14 @@ export function threadReplyPatchFromHeld(
       : held.to.length
         ? []
         : (options.threadReply?.cc ?? []);
-  const bcc = held.bcc ?? [];
+  const bcc = options.bcc?.length ? options.bcc : (held.bcc ?? []);
   const html = options.html !== undefined ? options.html : held.bodyHtml;
   const text = options.text !== undefined ? options.text : held.bodyText;
+  const subject = ownSubjectOf(held.subject, options.threadSubject);
   return {
     mode: "reply",
+    subjectDraft: subject,
+    subjectOpen: Boolean(subject),
     fromAccount: held.account || options.account,
     toList: recipientsFromEmails(to),
     ccList: recipientsFromEmails(cc),
@@ -109,6 +134,25 @@ export function asSnapshot(file: OutboxAttachment): DraftAttachmentSnapshot {
   };
 }
 
+/**
+ * A scheduled message's files, and its words with their pictures. Throws
+ * when they cannot be read: an edit without them would send without them,
+ * and the original goes away when the edit is sent.
+ */
+export async function filesForEdit(
+  held: MailScheduledMessage
+): Promise<{ attachments: OutboxAttachment[]; html?: string | null }> {
+  const said = await apiJson<{ attachments?: OutboxAttachment[]; html?: string | null }>("/api/mail/scheduled", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account: held.account, id: held.id, action: "files" }),
+  }).catch((err) => {
+    console.warn("[mail] the files of a scheduled message could not be read:", err);
+    throw new Error(mailSay("scheduledFilesNotLoaded"));
+  });
+  return { attachments: said.attachments ?? [], html: said.html };
+}
+
 /** The draft key of an edit of this message already under way, if one is. */
 async function editUnderWay(held: MailScheduledMessage): Promise<string | null> {
   const drafts = await listMailDrafts().catch(() => []);
@@ -126,30 +170,30 @@ async function editUnderWay(held: MailScheduledMessage): Promise<string | null> 
  * Edit: the scheduled message in a composer, with its time on Send. It
  * goes on as scheduled until Send is pressed (lib/mail/scheduled-replace).
  * There is one edit per message: Edit again opens the same one, with the
- * changes made so far. An outbox message comes with its files.
+ * changes made so far. It comes with its files. When they cannot be read,
+ * it says so and no composer opens.
  */
 export async function editHeldInComposer(
   startCompose: MailComposeSlice["startCompose"],
   held: MailScheduledMessage
 ): Promise<void> {
-  const key = (await editUnderWay(held)) ?? (await newEditDraft(held));
+  let key: string;
+  try {
+    key = (await editUnderWay(held)) ?? (await newEditDraft(held));
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : mailSay("scheduledFilesNotLoaded"));
+    return;
+  }
   startCompose({ to: [], subject: "", continuedFromLabel: "", draftKey: key });
 }
 
 async function newEditDraft(held: MailScheduledMessage): Promise<string> {
   const key = newComposeDraftKey();
-  let files: DraftAttachmentSnapshot[] = [];
-  if (held.heldHere) {
-    // The outbox hands over its files and changes nothing (inbox-send.ts).
-    const result = await apiJson<Partial<UnscheduleResult>>("/api/mail/scheduled", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ account: held.account, id: held.id, action: "unschedule" }),
-    }).catch(() => null);
-    if (result?.kept === "local") files = (result.attachments ?? []).map(asSnapshot);
-  }
+  const { attachments, html } = await filesForEdit(held);
+  const files = attachments.map(asSnapshot);
+  const words = html ? { ...held, bodyHtml: html } : held;
   await saveComposeDraft({
-    ...draftFromHeld(held, key, files),
+    ...draftFromHeld(words, key, files),
     replacesScheduled: { account: held.account, id: held.id, sendAt: held.sendAt },
   });
   return key;

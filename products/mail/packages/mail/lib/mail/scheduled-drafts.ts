@@ -191,6 +191,25 @@ export async function listScheduledDrafts(account: string, threadId?: string): P
     .map(toScheduledMessage);
 }
 
+/** The schedule of one message, or null when it was sent or cancelled. */
+export async function scheduledDraftRow(
+  account: string,
+  id: string
+): Promise<{ provider: DraftProvider; draftId: string } | null> {
+  const rows = ((await invokeOrThrow()("mail_scheduled_list", { account })) as Row[] | null) ?? [];
+  return rows.find((row) => row.id === rowIdOf(id)) ?? null;
+}
+
+/** The drafts that this computer sends later, and that still wait. A late one is an ordinary draft. */
+export async function draftsWaitingToGo(account: string): Promise<{ draftId: string; threadId: string | null }[]> {
+  const invoke = tauriInvoke();
+  if (!invoke) return [];
+  const rows = (await invoke("mail_scheduled_list", { account: account.trim().toLowerCase() })) as Row[] | null;
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row.status === "waiting" || row.status === "sending")
+    .map((row) => ({ draftId: row.draftId, threadId: row.threadId ?? null }));
+}
+
 /**
  * Cancel a message waiting for its time: the schedule goes, and so does
  * its draft — as a cancel of an Outlook message does. Edit is a cancel that

@@ -12,6 +12,7 @@ import {
   bodyHasInlineImage,
   contentIdOf,
   inlineImagesReferencedBy,
+  outlookPicturesAndFiles,
   OUTLOOK_ATTACHMENT_META_QUERY,
   referencedContentIds,
 } from "@/lib/outlook/attachments";
@@ -229,5 +230,32 @@ suite(async () => {
   check(
     "a cid written in the text but not in a src is not a picture",
     bodyHasInlineImage("<p>the cid:abc123 part is the id</p>") === false
+  );
+
+  // --- What the body does not show is in the list --------------------------
+  // Pictures are fetched by id; "lost" cannot be fetched.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const id = String(url).split("/attachments/")[1]?.split("?")[0];
+    if (id === "lost") return new Response("{}", { status: 404 });
+    const contentId = { shown: "one", unused: "nine" }[id];
+    return new Response(JSON.stringify({ contentBytes: "AAEC", contentId }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const parts = await outlookPicturesAndFiles("token", "m1", '<img src="cid:one"><img src="cid:two">', [
+    attachment({ id: "shown", contentId: undefined }),
+    attachment({ id: "unused", contentId: undefined }),
+    attachment({ id: "lost", contentId: undefined }),
+    attachment({ id: "large", size: 2_000_000 }),
+    attachment({ id: "letter", contentType: "application/pdf" }),
+    attachment({ id: "file", isInline: false }),
+  ]);
+  globalThis.fetch = realFetch;
+  check("a picture with its place in the body is in the body", Object.keys(parts.inlineImages).join() === "one");
+  check(
+    "one that the body does not show, or that is too large or did not come, is a file in the list",
+    parts.files.map((f) => f.id).join() === "unused,lost,large,letter,file",
+    parts.files.map((f) => f.id).join()
   );
 });

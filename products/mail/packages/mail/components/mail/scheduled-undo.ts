@@ -175,7 +175,9 @@ export async function unscheduleHeldWithUndo(held: MailScheduledMessage): Promis
     const result = await post<{ success?: boolean } & Partial<UnscheduleResult>>(held, "unschedule");
     draftKey = newComposeDraftKey();
     const files = result.kept === "local" ? (result.attachments ?? []) : [];
-    await saveComposeDraft(draftFromHeld(held, draftKey, files.map(asSnapshot)));
+    // The words with their pictures: the list's own copy has `cid:`.
+    const words = result.kept === "local" && result.html ? { ...held, bodyHtml: result.html } : held;
+    await saveComposeDraft(draftFromHeld(words, draftKey, files.map(asSnapshot)));
     // A draft save says nothing when it fails (a full disk, a private
     // window). So the draft is read back. Without it, the message stays in
     // the outbox.

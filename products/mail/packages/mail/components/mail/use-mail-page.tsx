@@ -75,7 +75,7 @@ export function useMailPage(props: MailPageProps) {
   const draftsList = useDraftsList(accountsState.accountEmails);
   const readerState = useReaderState();
   const listQuery = useListQuery();
-  const draftsView = useDraftsView({ ...listTabsAndPins, ...accountsState, ...listQuery });
+  const draftsView = useDraftsView({ ...listTabsAndPins, ...accountsState, ...listQuery, ...draftsList });
   const listFolders = useListFolders(props);
   const rail = useRail();
   const listView = useListView({ ...listTabsAndPins, ...accountsState, ...listQuery });

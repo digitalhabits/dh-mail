@@ -15,6 +15,7 @@ import { extractAttachments, extractBodyHtml, extractBodyText, getMessageFull, g
 import { mailStore } from "@/lib/mail/store";
 import { dedupeMessagesByRfcId } from "@/lib/mail/thread-copies";
 import { replyTargets } from "@/lib/mail/reply-target";
+import { startedReplies } from "@/lib/mail/held-drafts";
 import { accessTokenFor } from "@/lib/mail/mail-gmail-token";
 import { adoptSplitThread, getChatForThread, noteChatMessageIds } from "@/lib/mail/chats";
 import { getOutlookMailThread, markOutlookThreadRead } from "@/lib/mail/outlook-inbox";
@@ -160,6 +161,7 @@ async function fromProvider<O extends { before?: string; after?: string; around?
  * of the page asked for are read after.
  */
 async function readGmailThreadIds(
+  account: string,
   token: string,
   threadId: string,
   fitsOnePage: boolean
@@ -171,11 +173,14 @@ async function readGmailThreadIds(
   const notDraft = (m: { labelIds?: string[] }) =>
     !(m.labelIds ?? []).includes("DRAFT");
 
-  /** The last draft in a thread. More than one is possible; the newest wins. */
-  const newestDraft = <T extends { id: string; labelIds?: string[] }>(
+  /**
+   * The last draft in a thread. More than one is possible; the newest wins.
+   * A scheduled message is a draft too, and not one for the reply box.
+   */
+  const newestDraft = async <T extends { id: string; labelIds?: string[] }>(
     rows: T[]
-  ): T | null => {
-    const drafts = rows.filter((m) => !notDraft(m));
+  ): Promise<T | null> => {
+    const drafts = await startedReplies(account, threadId, rows.filter((m) => !notDraft(m)));
     return drafts.length ? drafts[drafts.length - 1] : null;
   };
 
@@ -187,7 +192,7 @@ async function readGmailThreadIds(
 
   if (fitsOnePage) {
     const full = await getThreadFull(token, threadId);
-    draftMessage = newestDraft(full.messages ?? []);
+    draftMessage = await newestDraft(full.messages ?? []);
     const messages = (full.messages ?? []).filter(notDraft);
     // Take the single call only when it really carried every body. Anything
     // else falls through to the id list, which is correct but slower.
@@ -200,7 +205,7 @@ async function readGmailThreadIds(
   if (!allIds) {
     // Cheap id list (oldest → newest); hydrate only the requested page bodies.
     const minimal = await getThreadMinimal(token, threadId);
-    const draftRow = newestDraft(minimal.messages ?? []);
+    const draftRow = await newestDraft(minimal.messages ?? []);
     // The id list carries no bodies, so a draft costs one more call — and only
     // when there is one.
     if (draftRow) {
@@ -271,7 +276,7 @@ async function getGmailApiThread(
     options.messageCountHint > 0 &&
     options.messageCountHint <= limit;
 
-  const { allIds, prefetched, draftMessage } = await readGmailThreadIds(token, threadId, fitsOnePage);
+  const { allIds, prefetched, draftMessage } = await readGmailThreadIds(account, token, threadId, fitsOnePage);
 
   // Which page of the thread, and whether more lie either side.
   const page = threadWindow(allIds, options, limit);
@@ -324,6 +329,8 @@ async function getGmailApiThread(
     : "";
 
   const names = participantNames(messages);
+  // Our draft as a message, for its files and the pictures in its text.
+  const draftParts = draftMessage ? await gmailMailMessage(token, account, draftMessage) : null;
 
   // Opening a window (not paging) marks the thread read (best-effort).
   // Prefetch passes markRead: false so unread badges stay until a real open.
@@ -380,12 +387,17 @@ async function getGmailApiThread(
             // The message id. `sendMailMessage` turns it into a draft id when
             // it is time to discard — see findGmailDraftIdForMessage.
             ref: draftMessage.id,
+            inlineImages: draftParts?.inlineImages,
+            attachments: draftParts?.attachments,
             bodyText: extractBodyText(draftMessage),
             bodyHtml: extractBodyHtml(draftMessage) || undefined,
             to: parseAddressList(headerValue(draftMessage, "To")).map(
               (p) => p.email
             ),
             cc: parseAddressList(headerValue(draftMessage, "Cc")).map(
+              (p) => p.email
+            ),
+            bcc: parseAddressList(headerValue(draftMessage, "Bcc")).map(
               (p) => p.email
             ),
             updatedAt: messageDate(draftMessage)

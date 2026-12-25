@@ -32,7 +32,7 @@
 import { confirmWithUndo } from "@/components/mail/undo-confirm";
 import * as React from "react";
 import { toast } from "@/lib/mail/toast";
-import { htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent } from "@/lib/client-email-html";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { draftNotDiscarded } from "@/lib/mail/draft-not-discarded";
 import {
@@ -88,7 +88,6 @@ export function useComposerHome(input: {
   // The composer's fields that this hook reads, one by one.
   mode: ComposerMode | null;
   reply: string;
-  replyText: string;
   attachItems: ReturnType<typeof useDraftAttachments>["items"];
   confirmDiscard: boolean | "andTrash";
   setConfirmDiscard: (value: boolean | "andTrash") => void;
@@ -113,7 +112,6 @@ export function useComposerHome(input: {
     draftRef,
     mode,
     reply,
-    replyText,
     attachItems,
     confirmDiscard,
     setConfirmDiscard,
@@ -175,7 +173,9 @@ export function useComposerHome(input: {
   /* Through a ref: the callbacks that close the card are held for seconds
      after they are made, and one of them outlives its own composer. */
   const closeFloatingCardRef = React.useRef(closeFloatingCard);
-  closeFloatingCardRef.current = closeFloatingCard;
+  React.useInsertionEffect(() => {
+    closeFloatingCardRef.current = closeFloatingCard;
+  });
 
   /**
    * This card has held a composer at least once.
@@ -231,7 +231,7 @@ export function useComposerHome(input: {
       importedDraftRef.current ?? thread?.providerDraft?.ref ?? draftRef ?? null;
     const restoreAttachments = readyAttachmentsForDraft(snapshot.attachItems);
     const hadSomething =
-      Boolean(htmlToPlainText(snapshot.reply).trim()) ||
+      bodyHasContent(snapshot.reply) ||
       restoreAttachments.length > 0;
     const key = threadDraftKey(account, threadId);
 
@@ -291,11 +291,13 @@ export function useComposerHome(input: {
             toList: snapshot.toList,
             ccList: snapshot.ccList,
             showCc: snapshot.showCc,
+            bccList: snapshot.bccList,
             editRecipients: snapshot.editRecipients,
             includeSignature: snapshot.includeSignature,
             signatureHtml: snapshot.signatureHtml,
             fromAccount: snapshot.fromAccount,
             replyFocus: snapshot.replyFocus,
+            replacesScheduled: snapshot.replacesScheduled,
             showPreview: false,
           },
           restoreAttachments
@@ -317,7 +319,7 @@ export function useComposerHome(input: {
   ]);
 
   const composerHasWords =
-    Boolean(replyText.trim()) || attachItems.length > 0;
+    bodyHasContent(reply) || attachItems.length > 0;
 
   /**
    * Ask before throwing away something that was written — on Escape only.
@@ -393,7 +395,9 @@ export function useComposerHome(input: {
    * behaves as it always did.
    */
   const popoutKeyRef = React.useRef("");
-  popoutKeyRef.current = `${account}|${threadId}`;
+  React.useInsertionEffect(() => {
+    popoutKeyRef.current = `${account}|${threadId}`;
+  });
 
   const refreshPopoutOpen = React.useCallback(async () => {
     const key = `${account}|${threadId}`;
@@ -461,9 +465,11 @@ export function useComposerHome(input: {
    * reader comes back from another app, so it happened only sometimes.
    */
   const replyFloatingRef = React.useRef(replyFloating);
-  replyFloatingRef.current = replyFloating;
+  React.useInsertionEffect(() => {
+    replyFloatingRef.current = replyFloating;
+  });
   const adoptStoredDraft = React.useCallback(() => {
-    if (replyText.trim() || replyFloatingRef.current) return;
+    if (bodyHasContent(reply) || replyFloatingRef.current) return;
     void (async () => {
       /*
         Nor while the reply is in a window of its own (ReplyReaderWindow):
@@ -476,7 +482,7 @@ export function useComposerHome(input: {
     })().then((raw) => {
       // Asked again: the reply can go to the card while the store answers.
       if (!raw || replyFloatingRef.current) return;
-      if (raw?.kind !== "thread" || !raw.body.trim()) return;
+      if (raw?.kind !== "thread" || (!raw.body.trim() && !raw.attachments.length)) return;
       restoreComposer(
         {
           mode: raw.mode,
@@ -497,7 +503,7 @@ export function useComposerHome(input: {
       );
       focusReply(raw.caret ?? null);
     });
-  }, [account, threadId, replyText, focusReply, restoreComposer, floating]);
+  }, [account, threadId, reply, focusReply, restoreComposer, floating]);
 
   /**
    * Bring the answer back here: the pop-out hands its draft over and goes.
@@ -559,7 +565,7 @@ export function useComposerHome(input: {
     const answering = mode === "reply" || mode === "replyAll";
     // Whether anything has been written is still a question about words:
     // an empty editor is not an empty string, it is an empty paragraph.
-    const carried = answering && replyText.trim() ? reply : "";
+    const carried = answering && bodyHasContent(reply) ? reply : "";
     // Where in it the writing had got to. Read before the composer closes,
     // because a box that has gone has no caret to ask about.
     const carriedCaret = carried ? replyEditorHandle.current?.getCaret() : null;
@@ -599,7 +605,6 @@ export function useComposerHome(input: {
     refreshPopoutOpen,
     // Which way the key goes this time.
     popoutOpen,
-    replyText,
     bringBackPopout,
     replyEditorHandle,
   ]);

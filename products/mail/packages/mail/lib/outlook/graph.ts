@@ -89,11 +89,11 @@ async function withGraphSlot<T>(
 }
 
 /** Statuses Graph uses for "not now, ask again" rather than "no". */
-const GRAPH_RETRY_STATUS = new Set([429, 503, 504]);
-const GRAPH_ATTEMPTS = 3;
+export const GRAPH_RETRY_STATUS = new Set([429, 503, 504]);
+export const GRAPH_ATTEMPTS = 3;
 const GRAPH_MAX_WAIT_MS = 20_000;
 
-function retryAfterMs(res: Response, attempt: number): number {
+export function retryAfterMs(res: Response, attempt: number): number {
   const header = Number(res.headers.get("retry-after"));
   // Graph says how long in seconds. Without it, back off on our own.
   const wait = Number.isFinite(header) && header > 0 ? header * 1000 : 2 ** attempt * 700;

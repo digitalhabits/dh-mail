@@ -7,7 +7,7 @@
  * network off, every request fails as fetch does, with no status.
  */
 
-import { archiveMailThread, markMailThreadRead, trashMailThread, unarchiveMailThread } from "@/lib/mail/inbox";
+import { archiveMailThread, markMailThreadRead, trashMailThread, unarchiveMailThread, untrashMailThread } from "@/lib/mail/inbox";
 import { moveMailThreadToFolder } from "@/lib/mail/folders";
 import { forgetSyncStates } from "@/lib/mail/local-store";
 import { forgetOutlookMoves, heldOutlookMoveCount } from "@/lib/mail/outlook-moves";
@@ -76,6 +76,9 @@ globalThis.fetch = async (url, init) => {
       .map(([id, m]) => ({ id, conversationId: m.conversationId, isRead: m.isRead, receivedDateTime: m.at, parentFolderId: m.folder }));
     return json({ value });
   }
+  // Graph takes a well-known name for an id. Here a folder's id is its name.
+  const named = at.match(/\/mailFolders\/([a-z]+)\?/);
+  if (named) return json({ id: named[1] });
   if (at.includes("/mailFolders")) {
     return json({ value: [{ id: "f-receipts", displayName: "Receipts", childFolderCount: 0, totalItemCount: 0, unreadItemCount: 0 }] });
   }
@@ -86,11 +89,13 @@ globalThis.fetch = async (url, init) => {
 
 const applied = [];
 const replays = [];
+let lastPayload = null;
 const queue = fakeActionQueue({
   // As the Rust store does with `apply`: the copy changes, and the action
   // keeps how each message of the thread was.
   onApply: (row) => {
     applied.push(`${row.kind}:${row.threadId}`);
+    lastPayload = row.payload;
     const ids = [...graph.entries()].filter(([, m]) => m.conversationId === row.threadId).map(([id]) => id);
     row.payload.before = Object.fromEntries(ids.map((id) => [id, { labels: ["INBOX"], unread: true, starred: false }]));
   },
@@ -182,6 +187,31 @@ suite(async () => {
   online = true;
   await flushOutlookActions(ME);
   check("and goes there once online", [...graph.values()].filter((m) => m.conversationId === "c-3").every((m) => m.folder === "f-receipts"));
+
+  // ---- The reader's own sent replies stay in Sent -----------------------------------------
+  const foldersOf = (conversation) =>
+    Object.fromEntries([...graph.entries()].filter(([, m]) => m.conversationId === conversation).map(([id, m]) => [id.split("~")[0], m.folder]));
+  const says = (conversation, want) => JSON.stringify(foldersOf(conversation)) === JSON.stringify(want);
+  const place = (conversation, folders) => {
+    seed(conversation, Object.keys(folders));
+    for (const [id, folder] of Object.entries(folders)) graph.get(id).folder = folder;
+  };
+  const sorted = (conversation) => JSON.stringify(Object.entries(foldersOf(conversation)).sort());
+  place("s-1", { in1: "inbox", mine1: "sentitems", filed1: "f-receipts" });
+  await archiveMailThread(ME, "s-1");
+  check("Archive takes what is in the inbox, and no more", sorted("s-1") === '[["filed1","f-receipts"],["in1","archive"],["mine1","sentitems"]]', sorted("s-1"));
+  await trashMailThread(ME, "s-1");
+  check("Delete takes the conversation, and leaves the sent reply", sorted("s-1") === '[["filed1","deleteditems"],["in1","deleteditems"],["mine1","sentitems"]]', sorted("s-1"));
+  await untrashMailThread(ME, "s-1");
+  check("its Undo leaves it too", sorted("s-1") === '[["filed1","inbox"],["in1","inbox"],["mine1","sentitems"]]', sorted("s-1"));
+  await moveMailThreadToFolder({ account: ME, threadId: "s-1", folderName: "Receipts" });
+  check("and so does a move to a folder", sorted("s-1") === '[["filed1","f-receipts"],["in1","f-receipts"],["mine1","sentitems"]]', sorted("s-1"));
+  await archiveMailThread(ME, "s-1");
+  check("Archive from a folder of the reader's own", sorted("s-1") === '[["filed1","archive"],["in1","archive"],["mine1","sentitems"]]', sorted("s-1"));
+  place("s-2", { mine2: "sentitems" });
+  await trashMailThread(ME, "s-2");
+  check("sent mail with no answer is deleted when the reader deletes it", says("s-2", { mine2: "deleteditems" }), sorted("s-2"));
+  check("the copy is told that a message is in one folder", queue.rows.length === 0 && lastPayload?.folders === true, JSON.stringify(lastPayload));
 
   // ---- Undo before Graph is back: neither goes out ---------------------------------------
   seed("c-7", ["m7"]);

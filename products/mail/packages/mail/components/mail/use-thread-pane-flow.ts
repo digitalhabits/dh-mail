@@ -24,6 +24,7 @@ import {
   threadAuthorship,
   type MessageMeta,
 } from "@/lib/mail/message-meta";
+import { bodyHasContent } from "@/lib/client-email-html";
 import { useReplyContent } from "./use-reply-content";
 import { useThreadKeys } from "./use-thread-keys";
 import type { useThreadPaneSetup } from "@/components/mail/use-thread-pane-setup";
@@ -37,6 +38,7 @@ export function useComposerAndStream({
   account,
   attachItems,
   clearAttachments,
+  fetchAttachments,
   composer,
   focusMessageId,
   messageCount,
@@ -55,7 +57,7 @@ export function useComposerAndStream({
   zoom,
 }: Pick<ReturnType<typeof useThreadPaneSetup>, "stream" | "thread"> &
   Pick<ReturnType<typeof useReplyState>, "composer" | "replyFocus"> &
-  Pick<ReturnType<typeof useReplySpace>, "attachItems" | "clearAttachments" | "replaceAttachments" | "replyEditorHandle" | "replyRef" | "scrollRef" | "streamNode"> &
+  Pick<ReturnType<typeof useReplySpace>, "attachItems" | "clearAttachments" | "fetchAttachments" | "replaceAttachments" | "replyEditorHandle" | "replyRef" | "scrollRef" | "streamNode"> &
   { account: ThreadPaneProps["account"]; focusMessageId: ThreadPaneProps["focusMessageId"]; messageCount: ThreadPaneProps["messageCount"]; onZoomAdjust: ThreadPaneProps["onZoomAdjust"]; refreshToken: ThreadPaneProps["refreshToken"]; replyFloating: ThreadPaneProps["replyFloating"]; threadId: ThreadPaneProps["threadId"]; zoom: ThreadPaneProps["zoom"] }) {
   /* Pinch and zoom — see use-thread-pane-geometry.ts. */
   const { pinchRef, takeZoomAnchorRef, zoomRef, adjustZoomFromControls } =
@@ -147,6 +149,7 @@ export function useComposerAndStream({
     attachItems,
     replaceAttachments,
     clearAttachments,
+    fetchAttachments,
   });
   /* The reader stream: loading, paging, the scroll pin and the zoom anchor
      — see use-thread-stream.ts. It stands where that code stood, so every
@@ -171,7 +174,9 @@ export function useComposerAndStream({
     scrollRef,
     streamNode,
   });
-  takeZoomAnchorRef.current = captureZoomAnchor;
+  React.useInsertionEffect(() => {
+    takeZoomAnchorRef.current = captureZoomAnchor;
+  });
   return { adjustZoomFromControls, awayFromLatest, canLoadOlderAcrossParts, closeComposer, composerSnapshotRef, discardedKeyRef, focusReply, goToLatestMessage, handOverComposer, headHasOlderInPart, importedDraftRef, importedForThreadRef, loadNewerMessages, loadOlderMessages, openComposer, pinchRef, replaceWords, restoreComposer, skipOpenPinRef };
 }
 
@@ -248,15 +253,21 @@ export function useThreadSending({
   { account: ThreadPaneProps["account"]; floating: ThreadPaneProps["floating"]; /** This pane is the reply window: see use-send-launch.ts. */ handsOverSend: boolean; fromDrafts: Exclude<ThreadPaneProps["fromDrafts"], undefined>; inTrash: Exclude<ThreadPaneProps["inTrash"], undefined>; onArchive: ThreadPaneProps["onArchive"]; onChatPromoted: ThreadPaneProps["onChatPromoted"]; onChatThreadChanged: ThreadPaneProps["onChatThreadChanged"]; onDeleteForever: ThreadPaneProps["onDeleteForever"]; onSent: ThreadPaneProps["onSent"]; onToggleFocus: ThreadPaneProps["onToggleFocus"]; onTogglePin: ThreadPaneProps["onTogglePin"]; onToggleUnread: ThreadPaneProps["onToggleUnread"]; onTrash: ThreadPaneProps["onTrash"]; threadId: ThreadPaneProps["threadId"] }) {
   const startForward = () => {
     if (mode === "forward") {
-      closeComposer();
+      // Shut by a second press only while it is empty: closing deletes.
+      // The files that came with the message are not the writer's own.
+      const came = new Set((forwardSource?.attachments ?? []).map((a) => a.filename));
+      const ownFile = attachItems.some((a) => !came.has(a.filename));
+      if (bodyHasContent(reply) || toList.length || ownFile) focusReply();
+      else closeComposer();
       return;
     }
+    // No words in the patch: a reply that is half written goes on as the
+    // words of the forward. Emptied here, it was lost, with its draft.
     openComposer({
       mode: "forward",
       toList: [],
       ccList: [],
       showPreview: false,
-      reply: "",
       includeSignature: signsReply(),
       updateRecordsAfterSend: false,
       subjectDraft: forwardSubject,
@@ -373,7 +384,7 @@ export function useThreadSending({
      effects. It reads the composer's fields one by one, and writes the
      composer only through `closeComposer` and `restoreComposer`. */
   const {
-    armedSendAt, setArmedSendAt, setReplacesScheduled, editingScheduled, sending,
+    armedSendAt, setArmedSendAt, sending,
     outbox,
     confirmingIds,
     forgottenAttachment,
@@ -405,6 +416,7 @@ export function useThreadSending({
     signatureHtml: composer.signatureHtml,
     fromAccount,
     quoteMessageId,
+    replacesScheduled: composer.replacesScheduled,
     updateRecordsAfterSend,
     forwardSource,
     forwardFiles,
@@ -438,6 +450,7 @@ export function useThreadSending({
     account,
     threadId,
     thread,
+    attachItems,
     attachmentPayload,
     attachmentsReady,
     toList,
@@ -458,5 +471,5 @@ export function useThreadSending({
     signature: sigSettings?.signature,
     closeComposer,
   });
-  return { armedSendAt, cancelOutboxSend, clearForgottenAttachment, confirmingIds, dropSettledOutboxRows, earlierBySender, editOutboxSend, editingScheduled, forgottenAttachment, forwardSource, forwardSubject, handingOver, historyAppendix, metaById, newDayIds, openInOutlook, outbox, outgoingSubject, quoteFromMessage, quotePayload, quotedForReply, recipientName, replyBoxPlaceholder, replySubject, resetOutbox, retryOutboxSend, send, sendForward, sendQuickReply, senderName, sending, setArmedSendAt, setReplacesScheduled, startForward };
+  return { armedSendAt, cancelOutboxSend, clearForgottenAttachment, confirmingIds, dropSettledOutboxRows, earlierBySender, editOutboxSend, editingScheduled: composer.replacesScheduled, forgottenAttachment, forwardSource, forwardSubject, handingOver, historyAppendix, metaById, newDayIds, openInOutlook, outbox, outgoingSubject, quoteFromMessage, quotePayload, quotedForReply, recipientName, replyBoxPlaceholder, replySubject, resetOutbox, retryOutboxSend, send, sendForward, sendQuickReply, senderName, sending, setArmedSendAt, setReplacesScheduled: composer.setReplacesScheduled, startForward };
 }

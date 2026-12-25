@@ -109,6 +109,7 @@ import {
   cancelScheduledMailMessage,
   deleteScheduledMailMessage,
   unscheduleScheduledMailMessage,
+  scheduledMessageFiles,
   sendScheduledMailMessageNow,
   rescheduleScheduledMailMessage,
 } from "@/lib/mail/inbox";
@@ -368,7 +369,7 @@ async function scheduled({ q, method, body }: RouteContext): Promise<Response> {
     const input = await body<{
       account?: string;
       id?: string;
-      action?: "cancel" | "delete" | "unschedule" | "sendNow" | "reschedule";
+      action?: "cancel" | "delete" | "files" | "unschedule" | "sendNow" | "reschedule";
       sendAt?: string;
     }>();
     if (!input.account || !input.id) {
@@ -379,6 +380,8 @@ async function scheduled({ q, method, body }: RouteContext): Promise<Response> {
       await rescheduleScheduledMailMessage({ account: input.account, id: input.id, sendAt: input.sendAt });
     } else if (input.action === "delete") {
       await deleteScheduledMailMessage({ account: input.account, id: input.id });
+    } else if (input.action === "files") {
+      return ok({ success: true, ...(await scheduledMessageFiles({ account: input.account, id: input.id })) });
     } else if (input.action === "unschedule") {
       // "local" asks the page to make the draft first, then to Cancel.
       return ok({ success: true, ...(await unscheduleScheduledMailMessage({ account: input.account, id: input.id })) });

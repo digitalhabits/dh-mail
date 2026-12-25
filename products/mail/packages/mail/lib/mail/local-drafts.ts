@@ -5,7 +5,7 @@
 
 import { enqueueDraftWrite } from "@/lib/mail/draft-write-queue";
 import type { MailRecipient } from "@/lib/mail/contact-list-types";
-import { htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent, htmlToPlainText } from "@/lib/client-email-html";
 import { newMailId } from "@/lib/mail/uuid";
 
 const DB_NAME = "redd-plan-mail-drafts";
@@ -24,13 +24,16 @@ export type DraftAttachmentSnapshot = {
   mimeType: string;
   size: number;
   progress: null;
+  /** Empty when `error` is set. */
   contentBase64: string;
+  /** A file that could not be read. It is kept, so that Send still stops at it. */
+  error?: string;
 };
 
 type DraftBase = {
   key: string;
   updatedAt: number;
-  /** Ready attachments only (with contentBase64). */
+  /** Its files: see `readyAttachmentsForDraft`. */
   attachments: DraftAttachmentSnapshot[];
   /**
    * The message was handed to Outlook, and when.
@@ -91,6 +94,14 @@ export type ThreadMailDraft = DraftBase & {
    * the same message. Without it the card forwarded the newest one.
    */
   quoteMessageId?: string | null;
+  /**
+   * The draft at the provider that this one was opened from. The send
+   * deletes it there. Without it here, a draft from Outlook that was closed
+   * and opened again was sent, and the old draft stayed in Drafts.
+   */
+  importedFrom?: string;
+  /** As on a new message, below: the scheduled reply that this one replaces. */
+  replacesScheduled?: { account: string; id: string; sendAt: string };
 };
 
 export type ComposeMailDraft = DraftBase & {
@@ -347,7 +358,7 @@ function addressesOf(list: MailRecipient[] | undefined): string[] {
 
 /**
  * What a draft says, as the reader would tell two versions apart: who it is
- * from and to, the subject, the words, the files, and whether it went to
+ * from and to, the subject, the words and pictures, the files, and whether it went to
  * Outlook.
  *
  * Not the markup, and not the composer's own state — where the caret was,
@@ -357,8 +368,14 @@ function addressesOf(list: MailRecipient[] | undefined): string[] {
 function draftContent(draft: MailDraft): string {
   const words = htmlToPlainText(draft.body ?? "").replace(/\s+/g, " ").trim();
   const files = (draft.attachments ?? []).map((a) => `${a.filename}:${a.size}`);
+  // The pictures in the text, by their addresses alone: the editor can write
+  // the rest of the tag again when it only opens the draft.
+  const pictures = [...(draft.body ?? "").matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']*)/gi)].map(
+    (m) => `${m[1].length}:${m[1].slice(-32)}`
+  );
   const common = {
     words,
+    pictures,
     to: addressesOf(draft.toList),
     cc: addressesOf(draft.ccList),
     files,
@@ -515,7 +532,11 @@ export async function deleteAccountDrafts(account: string): Promise<void> {
   await Promise.all(mine.map((row) => deleteDraft(row.key)));
 }
 
-/** Persist only attachments that already have base64 (skip in-progress reads). */
+/**
+ * The files of a draft to store: not one that is still being read. One that
+ * could not be read is kept with its error. Left out, it would be gone from
+ * the strip when the draft opened again, and Send would say nothing.
+ */
 export function readyAttachmentsForDraft(
   items: Array<{
     id: string;
@@ -527,16 +548,15 @@ export function readyAttachmentsForDraft(
   }>
 ): DraftAttachmentSnapshot[] {
   return items
-    .filter((a): a is typeof a & { contentBase64: string } =>
-      Boolean(a.contentBase64 && !a.error)
-    )
+    .filter((a) => a.contentBase64 || a.error)
     .map((a) => ({
       id: a.id,
       filename: a.filename,
       mimeType: a.mimeType,
       size: a.size,
       progress: null,
-      contentBase64: a.contentBase64,
+      contentBase64: a.error ? "" : a.contentBase64!,
+      ...(a.error ? { error: a.error } : null),
     }));
 }
 
@@ -549,7 +569,7 @@ export function isThreadDraftEmpty(
   defaultTo: MailRecipient[],
   defaultCc: MailRecipient[]
 ): boolean {
-  if (htmlToPlainText(draft.body).trim()) return false;
+  if (bodyHasContent(draft.body)) return false;
   if (draft.subject?.trim()) return false;
   if (draft.attachments.length) return false;
   if (recipientsSignature(draft.toList) !== recipientsSignature(defaultTo)) {
@@ -565,7 +585,7 @@ export function isThreadDraftEmpty(
 export function isComposeDraftEmpty(
   draft: Omit<ComposeMailDraft, "key" | "updatedAt" | "kind">
 ): boolean {
-  if (htmlToPlainText(draft.body).trim()) return false;
+  if (bodyHasContent(draft.body)) return false;
   if (draft.subject.trim()) return false;
   if (draft.attachments.length) return false;
   if (draft.toList.length || draft.ccList.length || draft.bccList.length) {

@@ -42,6 +42,13 @@ suite(async () => {
     nextPersonHold(hold, "s", [row("a", "23T10")]) === hold
   );
 
+  // A draft lifts the row while it is there, and does not hold it there.
+  const drafted = [{ ...row("s", "24T11"), threads: [{ latestIsDraft: true }] }, ...before.filter((r) => r.key !== "s")];
+  check("a draft in the open person moves no hold up", nextPersonHold(hold, "s", drafted) === hold);
+  check("a person opened with a draft is not held at its time", nextPersonHold(null, "s", drafted) === null);
+  const discarded = nextPersonHold(nextPersonHold(null, "s", drafted), "s", before);
+  check("a discarded draft lets the row go back under its own day", placedAt(before[1], discarded) === before[1].lastAt);
+
   const pinned = (r) => r.key === "p";
   const withPin = [row("p", "01T09"), row("a", "23T10"), row("b", "21T09"), row("s", "20T08")];
   check(

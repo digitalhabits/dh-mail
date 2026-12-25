@@ -24,6 +24,7 @@ import { teamWord } from "@/lib/mail/i18n-team";
 import { deleteDraft, listHandedOverDraftKeys } from "@/lib/mail/local-drafts";
 import { Button } from "@/components/ui/button";
 import { MailDraftsList } from "@/components/mail/MailDraftsList";
+import { useDraftRowMenu } from "@/components/mail/use-draft-row-menu";
 import {
   draftsInView,
   draftWindowFor,
@@ -347,6 +348,7 @@ function useDraftKeys(rows: MailDraftRow[], openKey: string | null, open: (row: 
 
 function DraftsListView() {
   const { closeCompose, composeSeed, composing, drafts, draftsAccount, draftsLoading, refreshDrafts, startCompose } = usePageCompose();
+  const { accountEmails } = usePageAccounts();
   const { debouncedSearch } = usePageList();
   const { selected, setSelected, setSelectedPersonKey } = usePageReader();
   const selection = useDraftSelection();
@@ -365,11 +367,50 @@ function DraftsListView() {
     chosen,
   });
   const openRow = openKey ? rows.find((row) => row.id === openKey) : undefined;
+  const openers = { setSelected, setSelectedPersonKey, startCompose, closeCompose };
   useDraftKeys(rows, openKey, (row) => {
     setChosen(row.id);
-    openDraftRow(row, { setSelected, setSelectedPersonKey, startCompose, closeCompose }, { keepFocus: true });
+    openDraftRow(row, openers, { keepFocus: true });
+  });
+  const expand = (row: MailDraftRow) => {
+    // A reply opens its thread in a window of its own, where the
+    // composer picks the draft up. A new message of ours opens in a
+    // window that holds a composer only. The first click opened it here
+    // too, so this composer closes first: one draft, one place to type.
+    const target = draftWindowFor(row);
+    if (!target) return;
+    if (target.kind === "draft") closeCompose();
+    const opening =
+      target.kind === "draft"
+        ? openMailDraftWindow(target)
+        : openMailThreadWindow({
+            account: target.account,
+            threadId: target.threadId,
+            name: row.to[0] ?? "",
+            email: row.to[0] ?? "",
+            subject: target.subject,
+          });
+    void opening.catch((err: unknown) => {
+      console.error("reader window:", err);
+      toast.error(typeof err === "string" && err ? err : err instanceof Error ? err.message : "Couldn't open it");
+    });
+  };
+  const { onMenu, menu } = useDraftRowMenu({
+    rows,
+    openRow,
+    selectedKeys: selection.keys,
+    openers,
+    refresh: refreshDrafts,
+    accounts: accountEmails,
+    onOpen: (row) => {
+      clearDraftSelection();
+      setChosen(row.id);
+      openDraftRow(row, openers);
+    },
+    onExpand: expand,
   });
   return (
+    <>
     <MailDraftsList
       rows={rows}
       loading={draftsLoading}
@@ -404,37 +445,13 @@ function DraftsListView() {
         );
         if (!plain) return;
         setChosen(row.id);
-        openDraftRow(row, {
-          setSelected,
-          setSelectedPersonKey,
-          startCompose,
-          closeCompose,
-        });
+        openDraftRow(row, openers);
       }}
-      onExpand={(row) => {
-        // A reply opens its thread in a window of its own, where the
-        // composer picks the draft up. A new message of ours opens in a
-        // window that holds a composer only. The first click opened it here
-        // too, so this composer closes first: one draft, one place to type.
-        const target = draftWindowFor(row);
-        if (!target) return;
-        if (target.kind === "draft") closeCompose();
-        const opening =
-          target.kind === "draft"
-            ? openMailDraftWindow(target)
-            : openMailThreadWindow({
-                account: target.account,
-                threadId: target.threadId,
-                name: row.to[0] ?? "",
-                email: row.to[0] ?? "",
-                subject: target.subject,
-              });
-        void opening.catch((err: unknown) => {
-          console.error("reader window:", err);
-          toast.error(typeof err === "string" && err ? err : err instanceof Error ? err.message : "Couldn't open it");
-        });
-      }}
+      onExpand={expand}
+      onMenu={onMenu}
     />
+    {menu}
+    </>
   );
 }
 

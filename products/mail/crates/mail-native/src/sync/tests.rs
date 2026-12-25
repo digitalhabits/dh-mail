@@ -208,6 +208,67 @@ fn a_full_sync_then_a_live_pass_with_a_new_message_a_read_flag_and_a_deletion() 
   assert!(!threads.iter().any(|t| t["subject"] == "Second"));
 }
 
+/// A sign-in that expired pauses the sync. What was read or archived on the
+/// phone in that time must still come: it was never asked for, because the
+/// folder's modseq of today became the baseline.
+#[test]
+fn after_a_pause_the_changes_since_the_pause_are_read() {
+  let db = MailDb::open_in_memory().unwrap();
+  let folder = all_mail();
+  let stop = AtomicBool::new(false);
+  let before = fake_server(vec![
+    ("SELECT", select_reply(7, 100)),
+    ("UID SEARCH ALL", "* SEARCH 1\r\n{tag} OK\r\n"),
+    ("UID FETCH 1", leak(format!("{}{{tag}} OK\r\n", fetched(1, 1, 0x11, 0x10, false, 80, "First")))),
+  ]);
+  let mut client = Client::connect_plain(before).unwrap();
+  let mut state = catch_up(None, &db, &mut client, &folder, ME, &stop, None).unwrap();
+  // As `set_paused` writes it.
+  state.phase = "paused".into();
+  db.sync_state_set(&state).unwrap();
+
+  let after = fake_server(vec![
+    ("SELECT", select_reply(7, 300)),
+    ("UID SEARCH ALL", "* SEARCH 1 2\r\n{tag} OK\r\n"),
+    ("UID FETCH 2", leak(format!("{}{{tag}} OK\r\n", fetched(2, 2, 0x22, 0x20, false, 290, "Second")))),
+    ("NOOP", "{tag} OK\r\n"),
+    ("UID FETCH 3:*", "{tag} OK\r\n"),
+    ("CHANGEDSINCE 100", "* 1 FETCH (UID 1 FLAGS (\\Seen) X-GM-LABELS () MODSEQ (200))\r\n{tag} OK\r\n"),
+  ]);
+  let mut client = Client::connect_plain(after).unwrap();
+  let mut state = catch_up(None, &db, &mut client, &folder, ME, &stop, None).unwrap();
+  assert_eq!(state.highest_modseq, Some(100), "the baseline from before the pause");
+  let mut last_sweep = Instant::now();
+  assert!(live_pass(&db, &mut client, &folder, &mut state, ME, &mut last_sweep, false).unwrap());
+  let listed = db.messages_list(&json!({ "accounts": [ME], "view": "all", "limit": 10 })).unwrap();
+  let first = listed["threads"].as_array().unwrap().iter().find(|t| t["subject"] == "First").unwrap().clone();
+  assert_eq!(first["unread"], false, "read on the phone during the pause");
+  assert_eq!(state.highest_modseq, Some(290));
+}
+
+/// A first read that stops half way goes on from the baseline it began with.
+#[test]
+fn a_first_read_that_stops_keeps_its_baseline() {
+  let db = MailDb::open_in_memory().unwrap();
+  let folder = all_mail();
+  let server = fake_server(vec![
+    ("SELECT", select_reply(7, 100)),
+    ("UID SEARCH ALL", "* SEARCH 1\r\n{tag} OK\r\n"),
+  ]);
+  let mut client = Client::connect_plain(server).unwrap();
+  let stopped = AtomicBool::new(true);
+  assert!(catch_up(None, &db, &mut client, &folder, ME, &stopped, None).is_err());
+
+  let server = fake_server(vec![
+    ("SELECT", select_reply(7, 250)),
+    ("UID SEARCH ALL", "* SEARCH 1\r\n{tag} OK\r\n"),
+    ("UID FETCH 1", leak(format!("{}{{tag}} OK\r\n", fetched(1, 1, 0x11, 0x10, false, 240, "First")))),
+  ]);
+  let mut client = Client::connect_plain(server).unwrap();
+  let state = catch_up(None, &db, &mut client, &folder, ME, &AtomicBool::new(false), None).unwrap();
+  assert_eq!(state.highest_modseq, Some(100));
+}
+
 #[test]
 fn a_rebuilt_folder_is_read_again_from_nothing() {
   let db = MailDb::open_in_memory().unwrap();

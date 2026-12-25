@@ -113,6 +113,8 @@ let removeInboxOnce = false;
 let arriveMovedOnce = false;
 /** Graph reports a change with the id and what changed alone, once. */
 let partialInboxOnce = false;
+/** A message with files arrives in the inbox, and Graph does not list them. */
+let filesOnce = null;
 /** Graph fails the archive's delta once: a first read cut short partway. */
 let failArchiveOnce = false;
 /** Graph refuses the token "stale": one that expired while the Mac slept. */
@@ -166,6 +168,13 @@ globalThis.fetch = async (url, init) => {
         "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=inbox-t${deltaCalls.length}`,
       });
     }
+    if (folder === "inbox" && token && filesOnce?.times) {
+      filesOnce.times -= 1;
+      return json({
+        value: [{ ...message(filesOnce.id, "inbox"), hasAttachments: true }],
+        "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=inbox-t${deltaCalls.length}`,
+      });
+    }
     if (folder === "inbox" && token && partialInboxOnce) {
       partialInboxOnce = false;
       return json({
@@ -200,6 +209,12 @@ globalThis.fetch = async (url, init) => {
       value,
       "@odata.deltaLink": `https://graph.microsoft.com/v1.0/me/mailFolders/${folder}/messages/delta?$deltatoken=${folder}-t${deltaCalls.length}`,
     });
+  }
+  if (/\/attachments\?/.test(url) && filesOnce) {
+    const { how } = filesOnce;
+    filesOnce = null;
+    if (how === "cut off") throw new TypeError("Load failed");
+    return json({ error: { code: "ErrorAccessDenied", message: "no" } }, 403);
   }
   const whole = url.match(/\/me\/messages\/([^/?]+)\?/);
   if (whole) return json({ ...message(decodeURIComponent(whole[1]), "inbox"), isRead: true });
@@ -294,6 +309,26 @@ suite(async () => {
     JSON.stringify(mended)
   );
   check("and keeps what changed", mended?.unread === false);
+
+  // The files of a new message are asked for apart. No answer about them is
+  // not "no files": that was kept, and no later pass asked again.
+  for (const how of ["refused", "cut off"]) {
+    const id = `files-${how.replace(" ", "-")}`;
+    filesOnce = { id, how, times: 1 };
+    const bodiesBefore = bodies.length;
+    const rowsBefore = upserts.length;
+    wakeOutlookSync(me, "inbox");
+    await until(() => upserts.length > rowsBefore || overall()?.phase === "error" || !filesOnce, `the mail with files (${how})`);
+    await new Promise((r) => setTimeout(r, 50));
+    const kept = bodies.slice(bodiesBefore);
+    check(`files ${how}: no body is kept that says there are none`, kept.length === 0, JSON.stringify(kept));
+    check(
+      how === "refused" ? "the row is there, and an open conversation asks Graph" : "the page is read again later",
+      upserts.slice(rowsBefore).some((r) => r.messageId === id) === (how === "refused")
+    );
+  }
+  wakeOutlookSync(me, "all");
+  await until(() => overall()?.phase === "live", "the pass after the cut-off one");
 
   // A message this app moved arrives under its new id: the row it had
   // before the move goes in the same step (see outlook-moves.ts).

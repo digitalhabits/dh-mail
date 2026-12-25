@@ -48,6 +48,7 @@ const NOT_BROWSER_STORAGE = [
   { name: "SENDER_RULES_KEY", value: "mail_sender_rules", why: "native settings store" },
   { name: "SENDER_RULES_DONE_KEY", value: "mail_sender_rules_done", why: "native settings store" },
   // Id prefixes and record keys. They name things, not stored values.
+  { name: "MONTHS_MARK_KEY", value: "dhMonths", why: "private property of a Google Calendar event" },
   { name: "COMPOSE_DRAFT_KEY", value: "compose", why: "draft record key in IndexedDB" },
   { name: "IMAP_ATTACHMENT_PREFIX", value: "imap:", why: "attachment id prefix" },
   { name: "ID_PREFIX", value: "draft:", why: "scheduled draft id prefix" },

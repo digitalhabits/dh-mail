@@ -15,6 +15,8 @@
  * - Backspace in an empty box takes the last chip; a chip's own button
  *   takes that chip.
  * - Two people or more offer Save as list.
+ * - A long list is folded at rest, and scrolls while it is written in.
+ * - Sort A–Z sorts a long list when pressed, and never by itself.
  */
 
 import { installDom } from "./mounted-dom.mjs";

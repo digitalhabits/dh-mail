@@ -21,27 +21,29 @@ import { Ban, Pencil, Send, Trash2, type LucideIcon } from "lucide-react";
 import { useMailT } from "@/lib/mail/i18n";
 import { cn } from "@/lib/utils";
 
-/** Between the status ("Sends at 11:17") and the actions. */
-const Divider = () => <span aria-hidden className="mx-1.5 h-4 w-px self-center bg-stone-300" />;
-
 const ICON = "h-3.5 w-3.5 shrink-0";
 
 function LinkAction({
   onClick,
   icon: Icon,
   tone = "teal",
+  iconOnly,
   children,
 }: {
   onClick: () => void;
   icon: LucideIcon;
   tone?: "teal" | "red" | "ink";
-  children: React.ReactNode;
+  /** Its name is the tooltip. */
+  iconOnly?: boolean;
+  children: string;
 }) {
   return (
     <button
       type="button"
+      title={iconOnly ? children : undefined}
+      aria-label={iconOnly ? children : undefined}
       className={cn(
-        "inline-flex items-center gap-1 font-semibold",
+        "inline-flex items-center gap-1 whitespace-nowrap font-semibold",
         tone === "red" && "text-red-700 hover:text-red-800",
         tone === "ink" && "text-stone-800 hover:text-stone-950",
         tone === "teal" && "text-teal-700 hover:text-teal-800"
@@ -49,7 +51,7 @@ function LinkAction({
       onClick={onClick}
     >
       <Icon className={ICON} aria-hidden strokeWidth={2} />
-      {children}
+      {iconOnly ? null : children}
     </button>
   );
 }
@@ -65,8 +67,7 @@ export type ScheduledActionHandlers = {
 };
 
 /**
- * The actions in a row. "links": under a bubble, after its time, with dots
- * between. "dialog": Delete on its own at the left, Send now as the button.
+ * The actions in a row. "links": on one line under a bubble and its time. "dialog": Delete on its own at the left, Send now as the button.
  */
 export function ScheduledActions({
   look,
@@ -78,29 +79,27 @@ export function ScheduledActions({
 }: ScheduledActionHandlers & { look: "links" | "dialog" }) {
   const t = useMailT();
   if (look === "links") {
-    // A divider after the status, then each action with its icon
-    // (2026-10-31): Delete, Unschedule, Edit, Change time, Send now.
+    // One line of their own under the time, also in a narrow reading pane
+    // (2026-12-25): beside the time they broke into two uneven lines, and
+    // the time broke too. So Delete and Unschedule are their icons.
     return (
-      <>
-        <Divider />
-        <span className="inline-flex flex-wrap items-center justify-end gap-x-3.5 gap-y-1">
-          <LinkAction tone="red" icon={Trash2} onClick={onDelete}>
-            {t("delete")}
+      <div className="flex items-center justify-end gap-x-4">
+        <LinkAction tone="red" icon={Trash2} iconOnly onClick={onDelete}>
+          {t("delete")}
+        </LinkAction>
+        <LinkAction tone="ink" icon={Ban} iconOnly onClick={onUnschedule}>
+          {t("unschedule")}
+        </LinkAction>
+        {onEdit ? (
+          <LinkAction icon={Pencil} onClick={onEdit}>
+            {t("edit")}
           </LinkAction>
-          <LinkAction tone="ink" icon={Ban} onClick={onUnschedule}>
-            {t("unschedule")}
-          </LinkAction>
-          {onEdit ? (
-            <LinkAction icon={Pencil} onClick={onEdit}>
-              {t("edit")}
-            </LinkAction>
-          ) : null}
-          {changeTime}
-          <LinkAction icon={Send} onClick={onSendNow}>
-            {t("sendNow")}
-          </LinkAction>
-        </span>
-      </>
+        ) : null}
+        {changeTime}
+        <LinkAction icon={Send} onClick={onSendNow}>
+          {t("sendNow")}
+        </LinkAction>
+      </div>
     );
   }
   const quiet = "rounded-full px-3 py-1.5 text-sm font-semibold text-stone-700 hover:bg-stone-100";

@@ -9,8 +9,9 @@
  * silently never appeared.
  */
 
-import { plainTextToEditorHtml } from "@/lib/client-email-html";
+import { bodyHasPicture, plainTextToEditorHtml } from "@/lib/client-email-html";
 import { decodeHtmlEntities } from "@/lib/html-entities";
+import { putPicturesBack } from "@/lib/mail/inline-images";
 import { formatEmailBody, stripQuotedReplies } from "@/lib/email-mime";
 
 /**
@@ -65,6 +66,29 @@ export function draftBodyForComposer(draft: {
     ? draft.bodyText
     : draftHtmlToText(draft.bodyHtml ?? "");
   return draftPlainTextForComposer(text);
+}
+
+/**
+ * The words of a draft whose HTML had no quoted block to cut, with the
+ * pictures that stood in it.
+ *
+ * The words are read as text, because that HTML can be flat text with ">"
+ * marks (see `draftBodyForComposer`). Text has no pictures. So a draft with
+ * a picture is given whole when its words hold nothing to cut, and with its
+ * pictures below the words when they do.
+ */
+export function draftBodyWithPictures(draft: {
+  bodyText?: string;
+  bodyHtml?: string;
+  inlineImages?: Record<string, string>;
+}): string {
+  const words = draftBodyForComposer(draft);
+  const html = putPicturesBack(draft.bodyHtml ?? "", draft.inlineImages);
+  if (!bodyHasPicture(html)) return words;
+  const plain = (s: string) => draftHtmlToText(s).replace(/\s+/g, "");
+  if (plain(words) === plain(html)) return html;
+  const pictures = html.match(/<img\b[^>]*>/gi) ?? [];
+  return `${words}${pictures.map((tag) => `<p>${tag}</p>`).join("")}`;
 }
 
 export function draftPlainTextForComposer(bodyText: string): string {

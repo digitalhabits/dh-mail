@@ -33,7 +33,7 @@ import { historyEntryOf } from "@/components/mail/thread-messages";
 import { emailsOfRecipients, type MailRecipient } from "@/lib/mail/contact-list-types";
 import type { OlderThreadPart } from "@/components/mail/use-thread-stream";
 import type { MailThreadDetail } from "@/lib/mail/types";
-import { replySubjectOf } from "@/lib/mail/reply-subject";
+import { subjectInThread } from "@/lib/mail/reply-subject";
 import { forwardSubjectOf, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 
 export function useReplyContent({
@@ -62,10 +62,11 @@ export function useReplyContent({
   /**
    * What a reply is called when nobody has said otherwise.
    *
-   * The thread's subject, with the Re: a reply carries. It is built once,
+   * The thread's subject, with the Re: a reply carries, or without it when
+   * there is no message to answer (`subjectInThread`). It is built once,
    * here, for every part that needs it.
    */
-  const replySubject = thread ? replySubjectOf(thread.subject) : "";
+  const replySubject = thread ? subjectInThread(thread) : "";
   const forwardBaseSubject = thread
     ? sourceSubjectOf(forwardSource, thread.subject)
     : "";
@@ -184,7 +185,7 @@ export function useReplyContent({
     if (pickedAt >= 0) {
       const upTo = mayQuote(all.slice(0, pickedAt + 1));
       const keptUpTo = upTo.slice(-REPLY_HISTORY_CAP);
-      return buildQuoteHistory(keptUpTo.map(historyEntryOf), {
+      return buildQuoteHistory(keptUpTo.map((m) => historyEntryOf(m)), {
         omittedBeyond: Math.max(0, upTo.length - keptUpTo.length),
       });
     }
@@ -198,7 +199,7 @@ export function useReplyContent({
       (thread.totalMessageCount ?? thread.messages.length) -
       all.length;
     const kept = quotable.slice(-REPLY_HISTORY_CAP);
-    return buildQuoteHistory(kept.map(historyEntryOf), {
+    return buildQuoteHistory(kept.map((m) => historyEntryOf(m)), {
       omittedBeyond: Math.max(0, notLoaded) + (quotable.length - kept.length),
     });
   }, [thread, olderParts, quoteMessageId, toList, ccList, account, fromAccount]);

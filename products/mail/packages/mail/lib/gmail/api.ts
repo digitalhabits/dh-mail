@@ -2,6 +2,7 @@ import "server-only";
 
 import { decodeHtmlEntities } from "@/lib/html-entities";
 import { bodyTextFromParts } from "@/lib/mail/html-to-text";
+import { escapeHtml } from "@/lib/mail/signature-html";
 import { base64UrlToUtf8, utf8ToBase64Url } from "@/lib/base64";
 import type { GmailSendAs } from "@/lib/mail/sender-name";
 
@@ -455,6 +456,17 @@ export async function sendGmailDraft(
   draftId: string
 ): Promise<{ id: string; threadId?: string }> {
   return gmailFetch(accessToken, "/drafts/send", { method: "POST", body: { id: draftId } });
+}
+
+/** The message inside a draft. Its id changes when the draft is saved. Null: the draft has gone. */
+export async function getGmailDraftMessageId(accessToken: string, draftId: string): Promise<string | null> {
+  try {
+    const draft = await gmailFetch<{ message?: { id?: string } }>(accessToken, `/drafts/${draftId}?format=minimal`);
+    return draft.message?.id ?? null;
+  } catch (err) {
+    if ((err as { status?: number } | null)?.status === 404) return null;
+    throw err;
+  }
 }
 
 /** Remove a draft from Gmail. */
@@ -1004,25 +1016,50 @@ export function decodeSnippet(snippet: string): string {
   return decodeHtmlEntities(snippet);
 }
 
+/** One piece of a message's words: a part, or the parts of one
+    multipart/alternative, which say the same in text and in HTML. */
+type BodyPiece = { text: string[]; html: string[]; alternative: GmailMessagePart | null };
+
+/**
+ * The words of a message, in their order. Words can stand below a file, in
+ * a part of their own. The rules are those of the app's own reader
+ * (`BodyPicker` in mime.rs).
+ */
+function bodyPieces(payload: GmailMessagePart | undefined): BodyPiece[] {
+  const pieces: BodyPiece[] = [];
+  let afterLoneText = false;
+  const walk = (part: GmailMessagePart | undefined, outer: GmailMessagePart | null) => {
+    // An attached message is a file: its words are not this message's.
+    if (!part || part.mimeType === "message/rfc822") {
+      afterLoneText = false;
+      return;
+    }
+    const alternative = outer ?? (part.mimeType === "multipart/alternative" ? part : null);
+    if (part.parts?.length) {
+      for (const child of part.parts) walk(child, alternative);
+      return;
+    }
+    const wasAfterLoneText = afterLoneText;
+    afterLoneText = false;
+    const isHtml = part.mimeType === "text/html";
+    if (!part.body?.data || part.filename || (!isHtml && part.mimeType !== "text/plain")) return;
+    const last = pieces.at(-1);
+    const same = last && (alternative ? last.alternative === alternative : isHtml && wasAfterLoneText);
+    const piece = same ? last : { text: [], html: [], alternative };
+    if (!same) pieces.push(piece);
+    (isHtml ? piece.html : piece.text).push(decodeBase64Url(part.body.data));
+    afterLoneText = !isHtml && !alternative;
+  };
+  walk(payload, null);
+  return pieces;
+}
+
 /** Extract readable body text, preferring text/plain over stripped HTML. */
 export function extractBodyText(message: GmailMessage): string {
-  let plain = "";
-  let html = "";
-
-  const walk = (part: GmailMessagePart | undefined) => {
-    if (!part) return;
-    if (part.body?.data && !part.filename) {
-      if (part.mimeType === "text/plain" && !plain) {
-        plain = decodeBase64Url(part.body.data);
-      } else if (part.mimeType === "text/html" && !html) {
-        html = decodeBase64Url(part.body.data);
-      }
-    }
-    for (const child of part.parts ?? []) walk(child);
-  };
-  walk(message.payload);
-
-  const text = bodyTextFromParts(plain, html);
+  const text = bodyPieces(message.payload)
+    .map((piece) => bodyTextFromParts(piece.text.join("\n\n"), piece.html.join("\n<br>\n")))
+    .filter(Boolean)
+    .join("\n\n");
   // Cap stored bodies; long threads repeat quoted history anyway.
   return text.length > 20_000 ? `${text.slice(0, 20_000)}\n[truncated]` : text;
 }
@@ -1104,18 +1141,25 @@ export async function resolveInlineImages(
  * message has no HTML part. The client sanitizes before rendering.
  */
 export function extractBodyHtml(message: GmailMessage): string {
-  let html = "";
-  const walk = (part: GmailMessagePart | undefined) => {
-    if (!part || html) return;
-    if (part.body?.data && !part.filename && part.mimeType === "text/html") {
-      html = decodeBase64Url(part.body.data);
-      return;
-    }
-    for (const child of part.parts ?? []) walk(child);
-  };
-  walk(message.payload);
-  // Cap so a pathological newsletter can't balloon the thread payload.
-  return html.length > 500_000 ? "" : html.trim();
+  const pieces = bodyPieces(message.payload);
+  if (!pieces.some((piece) => piece.html.length)) return "";
+  const pages = pieces.flatMap((piece) =>
+    piece.html.length
+      ? piece.html
+      : piece.text
+          .filter((text) => text.trim())
+          .map((text) => `<div>${escapeHtml(text.trim()).replace(/\r?\n/g, "<br>")}</div>`)
+  );
+  // Pages after each other: a second <body>, or a </html> in the middle, goes.
+  const html = pages
+    .map((page, i) => {
+      const opened = i > 0 ? page.replace(/<(?:!doctype|html|\/?head|body)\b[^>]*>/gi, "") : page;
+      return i < pages.length - 1 ? opened.replace(/<\/(?:html|body)\s*>/gi, "") : opened;
+    })
+    .join("\n<br>\n");
+  // Cap so a pathological newsletter can't balloon the thread payload. The
+  // same limit as the copy's (mime.rs): at 500,000 real letters lost theirs.
+  return html.length > 2_000_000 ? "" : html.trim();
 }
 
 export type GmailAttachmentMeta = {

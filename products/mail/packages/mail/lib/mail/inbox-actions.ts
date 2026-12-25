@@ -16,7 +16,8 @@ import { getThreadMetadata, getThreadMinimal, headerValue, modifyMessageLabels, 
 import { mailStore } from "@/lib/mail/store";
 import { accessTokenFor } from "@/lib/mail/mail-gmail-token";
 import { archiveOutlookThread, markOutlookThreadRead, markOutlookThreadUnread, outlookAccessTokenFor, trashOutlookThread, unarchiveOutlookThread, untrashOutlookThread } from "@/lib/mail/outlook-inbox";
-import { listConversationMessages, moveOutlookConversation, purgeOutlookConversation } from "@/lib/outlook/api";
+import { listConversationMessages, purgeOutlookConversation } from "@/lib/outlook/api";
+import { moveOutlookThread } from "@/lib/mail/outlook-thread-move";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { runIfExchange } from "@/lib/mail/exchange-actions";
 import { exchangeTipMessageId, snoozeExchangeThread, wakeExchangeSnoozes } from "@/lib/mail/exchange-snooze";
@@ -238,7 +239,7 @@ export async function markMailThreadJunk(
   if ((await resolveMailProvider(account)) === "outlook") {
     if (!(await queueOutlookAction(account, threadId, "junk"))) {
       const token = await outlookAccessTokenFor(account);
-      await moveOutlookConversation(token, threadId, "junkemail");
+      await moveOutlookThread(account, token, threadId, "junk");
       await applyLocalAction(account, threadId, "junk");
     }
     wakeOutlookSync(account);
@@ -278,7 +279,7 @@ export async function markMailThreadNotJunk(
   if ((await resolveMailProvider(account)) === "outlook") {
     if (!(await queueOutlookAction(account, threadId, "notjunk"))) {
       const token = await outlookAccessTokenFor(account);
-      await moveOutlookConversation(token, threadId, "inbox");
+      await moveOutlookThread(account, token, threadId, "notjunk");
       await applyLocalAction(account, threadId, "notjunk");
     }
     wakeOutlookSync(account);

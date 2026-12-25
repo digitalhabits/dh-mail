@@ -27,8 +27,10 @@ import {
 import { sanitizeEmailHtml } from "@/lib/mail/email-html";
 import { forwardedHtml, forwardedPlainText, sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { quotedReplyMessage } from "@/lib/mail/reaction-message";
-import { bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
+import type { useDraftAttachments } from "@/components/mail/draft-attachments";
+import { bodyHasContent, bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
 import { formatEmailBody } from "@/lib/email-mime";
+import { whySendStops } from "@/lib/mail/send-check";
 import { decodeHtmlEntities } from "@/lib/html-entities";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import {
@@ -60,6 +62,8 @@ export function useOutlookHandover(input: {
   account: string;
   threadId: string;
   thread: MailThreadDetail | null;
+  /** The strip as shown, with the files that could not be read. */
+  attachItems: ReturnType<typeof useDraftAttachments>["items"];
   attachmentPayload: () => AttachmentPayload;
   attachmentsReady: boolean;
   toList: MailRecipient[];
@@ -91,6 +95,7 @@ export function useOutlookHandover(input: {
     account,
     threadId,
     thread,
+    attachItems,
     attachmentPayload,
     attachmentsReady,
     toList,
@@ -153,8 +158,9 @@ export function useOutlookHandover(input: {
     const flatTo = flattenRecipientsForSend(toList);
     const flatCc = flattenRecipientsForSend(ccList);
     if (!thread || !flatTo.emails.length || handingOver) return;
-    if (!attachmentsReady) {
-      toast.error(mailSay("stillPreparingAttachments"));
+    const stop = whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: reply });
+    if (stop) {
+      toast.error(stop);
       return;
     }
     const chatNoQuote = Boolean(thread.chat && thread.chat.noQuote !== false);
@@ -178,7 +184,9 @@ export function useOutlookHandover(input: {
             formatEmailBody(forwardSource.bodyText)
           ).trim(),
           html: forwardSource.bodyHtml
-            ? sanitizeEmailHtml(forwardSource.bodyHtml)
+            ? // The pictures in it too, for a draft made in the mailbox. A
+              // draft that Outlook makes itself drops a `data:` picture.
+              sanitizeEmailHtml(forwardSource.bodyHtml, outlookTarget ? forwardSource.inlineImages : undefined)
             : undefined,
         }
       : undefined;
@@ -190,7 +198,7 @@ export function useOutlookHandover(input: {
     const composed = quotedReplyMessage(
       replyText,
       pickedQuote,
-      replyText.trim() ? bodyToEmailHtml(reply) : undefined
+      bodyHasContent(reply) ? bodyToEmailHtml(reply) : undefined
     );
     setHandingOver(true);
     try {
@@ -205,7 +213,7 @@ export function useOutlookHandover(input: {
         message open, with the body on the pasteboard.
       */
       if (!outlookTarget) {
-        const html = replyText.trim() || pickedQuote ? composed.html : "";
+        const html = bodyHasContent(reply) || pickedQuote ? composed.html : "";
         // Outlook adds its own signature to what it opens; ours stays here.
         const own = withoutTrailingSignature(
           { html: html || composed.text, text: composed.text },
@@ -284,7 +292,7 @@ export function useOutlookHandover(input: {
           subject: handoverSubject,
           body: composed.text,
           html:
-            replyText.trim() || pickedQuote ? composed.html : undefined,
+            bodyHasContent(reply) || pickedQuote ? composed.html : undefined,
           // The signature belongs to the mailbox the draft is made in, and
           // the reader picks it up there — asking for this one's would put
           // a Digital Habits sign-off on a university address.
@@ -367,6 +375,7 @@ export function useOutlookHandover(input: {
     }
   }, [
     account,
+    attachItems,
     attachmentPayload,
     attachmentsReady,
     ccList,

@@ -124,7 +124,8 @@ export function useEditAsNew({
           */
           body: source.bodyHtml
             ? (() => {
-                const safe = sanitizeEmailHtml(source.bodyHtml);
+                // With the pictures in it, as `data:`.
+                const safe = sanitizeEmailHtml(source.bodyHtml, source.inlineImages);
                 const split = stripQuotedHtml(safe);
                 const kept =
                   split.hadQuote && split.html.trim() ? split.html : safe;
@@ -246,7 +247,9 @@ export function useEditAsNew({
     [editAsNewFromSource, t]
   );
   const editAsNewMessageRef = React.useRef(editAsNewMessage);
-  editAsNewMessageRef.current = editAsNewMessage;
+  React.useInsertionEffect(() => {
+    editAsNewMessageRef.current = editAsNewMessage;
+  });
 
   return { editAsNewFromSource, editAsNewMessage, editAsNewMessageRef };
 }

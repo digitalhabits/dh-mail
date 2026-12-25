@@ -20,12 +20,14 @@
 import "server-only";
 
 import { createActionQueue, type QueueDelivery, type QueueFailure } from "@/lib/mail/action-queue";
+import { heldBackIds } from "@/lib/mail/held-back";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { localStoreServes, notifySyncChanged } from "@/lib/mail/local-store";
 import { outlookAccessTokenFor } from "@/lib/mail/outlook-token";
 import { mailStore } from "@/lib/mail/store";
 import type { MailPendingAction } from "@/lib/mail/store/types";
-import { listConversationMessages, markOutlookMessageRead, moveOutlookConversation } from "@/lib/outlook/api";
+import { listConversationMessages, markOutlookMessageRead } from "@/lib/outlook/api";
+import { moveOutlookThread, type OutlookMoveKind } from "@/lib/mail/outlook-thread-move";
 
 export type OutlookQueuedKind =
   | "read"
@@ -40,25 +42,6 @@ export type OutlookQueuedKind =
   | "unmove";
 
 const KINDS = new Set<string>(["read", "unread", "archive", "unarchive", "trash", "untrash", "junk", "notjunk", "move", "unmove"]);
-
-/** Where each move goes: a well-known folder, or the payload's folder id. */
-function destination(action: MailPendingAction): string {
-  switch (action.kind) {
-    case "archive":
-      return "archive";
-    case "trash":
-      return "deleteditems";
-    case "junk":
-      return "junkemail";
-    case "move": {
-      const id = action.payload.folderId;
-      if (typeof id !== "string" || !id) throw Object.assign(new Error("No folder to move to."), { status: 400 });
-      return id;
-    }
-    default:
-      return "inbox";
-  }
-}
 
 /**
  * The reader's action, when the copy serves the mailbox: into the copy and
@@ -78,7 +61,16 @@ export async function queueOutlookAction(
   const email = account.trim().toLowerCase();
   if (!(await localStoreServes(email))) return false;
   if (await queue.cancelInverse(email, threadId, kind, payload)) return true;
-  await mailStore().actions.enqueue({ account: email, threadId, kind, payload, apply: true });
+  // `folders`: a message is in one folder, so the copy leaves the sent
+  // replies where they are, as `moveOutlookThread` does on Graph.
+  const except = await heldBackIds(email, threadId, kind);
+  await mailStore().actions.enqueue({
+    account: email,
+    threadId,
+    kind,
+    payload: { ...payload, folders: true, ...(except.length ? { except } : null) },
+    apply: true,
+  });
   invalidateInboxCache();
   notifySyncChanged(email);
   await flushOutlookActions(email).catch((err: unknown) => {
@@ -122,7 +114,10 @@ async function deliver(email: string, action: MailPendingAction): Promise<QueueD
     if (newest) await markOutlookMessageRead(token, newest.id, false);
     found = Boolean(newest);
   } else {
-    found = (await moveOutlookConversation(token, action.threadId, destination(action))) > 0;
+    const { folderId, except } = action.payload;
+    const keep = Array.isArray(except) ? except.map(String) : [];
+    found =
+      (await moveOutlookThread(email, token, action.threadId, action.kind as OutlookMoveKind, typeof folderId === "string" && folderId ? folderId : undefined, keep)) > 0;
   }
   return found ? {} : { putBack: { ids: "all", error: "The conversation is no longer in the mailbox." } };
 }

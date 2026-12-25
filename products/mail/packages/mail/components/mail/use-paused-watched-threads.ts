@@ -160,7 +160,9 @@ export function usePausedWatchedThreads({
   const watchesKey = watches.map((w) => `${w.id}:${w.account}:${w.threadId ?? ""}`).join("|");
   const personWatchesKey = personWatches.map((w) => `${w.id}:${w.key}:${w.emails.join(",")}`).join("|");
   const onUpdatedRef = React.useRef(onWatchedThreadUpdated);
-  onUpdatedRef.current = onWatchedThreadUpdated;
+  React.useInsertionEffect(() => {
+    onUpdatedRef.current = onWatchedThreadUpdated;
+  });
 
   const isRowHidden = React.useCallback(
     (account: string, threadId: string) =>

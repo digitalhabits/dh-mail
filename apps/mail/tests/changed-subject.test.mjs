@@ -69,7 +69,7 @@ suite(async () => {
   check(
     "the saved draft carries the subject",
     stored.includes("subject: held.subject.trim() || undefined") &&
-      persist.includes("storedDraftOf(account, threadId, snapshot.mode, snapshot)"),
+      persist.includes("storedDraftOf(account, threadId, snapshot.mode, snapshot, importedDraftRef.current)"),
     stored.includes("subject:") ? "written" : "missing"
   );
 

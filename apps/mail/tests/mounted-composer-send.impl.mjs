@@ -163,6 +163,33 @@ const releaseReads = () => {
 /** The body of each call to the send route, oldest first. */
 const sends = [];
 const unknownPaths = new Set();
+
+/**
+ * A third conversation, with a reply that was started in another mail app:
+ * its draft is at the provider, with a picture in the text and two files.
+ */
+const DRAFT_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const SHED_SUBJECT = "The key to the shed";
+const SHED = {
+  ...BENCH, threadId: "shed-1", subject: SHED_SUBJECT, snippet: "Where is the key?", lastAt: "2026-08-19T09:10:00.000Z",
+};
+const SHED_THREAD = {
+  account: ACCOUNT, threadId: "shed-1", subject: SHED_SUBJECT, participants: ["You", "Viggo Dam"],
+  messages: [{ ...BENCH_MESSAGES[0], id: "s1", sentAt: "2026-08-19T09:10:00.000Z", bodyText: "Where is the key to the shed kept?", rfcMessageId: "<shed-s1@torvet.example>" }],
+  totalMessageCount: 1, hasOlder: false, hasNewer: false,
+  reply: {
+    inReplyTo: "<shed-s1@torvet.example>", references: "<shed-s1@torvet.example>",
+    to: ["viggo@torvet.example"], cc: [], allTo: ["viggo@torvet.example"], allCc: [],
+  },
+  providerDraft: {
+    ref: "draft-9", bodyText: "It hangs here:", bodyHtml: '<p>It hangs here:</p><p><img src="cid:key-1"></p>',
+    inlineImages: { "key-1": `data:image/png;base64,${DRAFT_PNG}` },
+    attachments: ["map.txt", "lock.txt"].map((filename) => ({ attachmentId: filename, filename, mimeType: "text/plain", size: 5 })),
+    to: ["viggo@torvet.example"], cc: [], updatedAt: "2026-08-19T10:00:00.000Z",
+  },
+};
+/** The provider's answer for each file of that draft, given when the walk says so. */
+const fileAnswers = new Map();
 setMailApiTransport(async (path, init) => {
   const url = new URL(path, "http://localhost:3473");
   const p = url.pathname;
@@ -176,7 +203,10 @@ setMailApiTransport(async (path, init) => {
     return json({ ok: true, id: "sent-1", threadId: "sent-thread-1" });
   }
   if (p === "/api/mail/threads")
-    return json({ threads: [PLANTS, BENCH], nextCursor: null });
+    return json({ threads: [PLANTS, BENCH, SHED], nextCursor: null });
+  if (p === "/api/mail/attachment")
+    return new Promise((answer) => fileAnswers.set(url.searchParams.get("filename"), answer));
+  if (p === "/api/mail/thread" && url.searchParams.get("id") === "shed-1") return json({ thread: SHED_THREAD });
   if (p === "/api/mail/thread" && url.searchParams.get("id") === "bench-1")
     return json({
       thread: {
@@ -840,6 +870,24 @@ async function main() {
     pass("a draft that a slow store reopens is saved again");
 
     /*
+      A reply that was opened from a draft at the provider remembers which,
+      also when it comes back from the store. The send deletes that draft.
+      With the name lost, the old draft stayed in Drafts after the send.
+    */
+    await openThread(BENCH_SUBJECT, "Who has a brush?");
+    await sleep(600);
+    const plantsKey = threadDraftKey(ACCOUNT, PLANTS.threadId);
+    draftRows.get(plantsKey).importedFrom = "provider-draft-1";
+    await openThread(SUBJECT, "Can you bring one?");
+    await sleep(600);
+    writeReply("<p>Beans first, then the peas and the kale.</p>");
+    await sleep(700);
+    assert.match(draftRows.get(plantsKey).body, /kale/, "the new words are stored");
+    assert.equal(draftRows.get(plantsKey).importedFrom, "provider-draft-1", "with the draft they came from");
+    delete draftRows.get(plantsKey).importedFrom;
+    pass("a stored reply remembers the provider's draft it was opened from");
+
+    /*
       The Reply button at the foot of the thread, and the question a
       message that speaks of a file and carries none is asked before it
       goes. Go back sends nothing; Send anyway sends it.
@@ -1011,6 +1059,154 @@ async function main() {
     assert.equal(renamed.inReplyTo, "<bench-b1@torvet.example>", "still answering the message");
     assert(String(renamed.references).includes("<bench-b1@torvet.example>"), "and its references");
     pass("a reply under a new subject starts a new conversation that still says what it answers");
+
+    /*
+      Pictures. One on a line of its own was in the composer and not in the
+      mail (until 2026-12-25). And Send must wait for one that is still being
+      read, and stop at a file that could not be read.
+    */
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const PICTURE = `<img src="data:image/png;base64,${PNG}">`;
+    const picturesSent = () => (String(sends.at(-1).html).match(/<img\b[^>]*data:image\/png/g) ?? []).length;
+    const openReply = async () => {
+      clickEl(byTitle(/^reply \(/i));
+      await sleep(1500);
+    };
+    const goNow = async () => {
+      clickEl(sendNow());
+      await sleep(300);
+      window.dispatchEvent(new window.Event("pagehide"));
+      await sleep(500);
+    };
+
+    await openReply();
+    writeReply(`<p>The bench as it is:</p><p>${PICTURE}</p>`);
+    await sleep(300);
+    attachFile("paint.txt", "green");
+    await sleep(600);
+    let sentBefore = sends.length;
+    await goNow();
+    assert.equal(sends.length, sentBefore + 1, "the reply with a picture and a file went");
+    assert.equal(picturesSent(), 1, "with the picture");
+    assert.deepEqual((sends.at(-1).attachments ?? []).map((f) => f.filename), ["paint.txt"], "and the file");
+    pass("a picture on its own line and a file both go with the reply");
+
+    await openReply();
+    writeReply(`<p>${PICTURE}</p>`);
+    await sleep(300);
+    sentBefore = sends.length;
+    await goNow();
+    assert.equal(sends.length, sentBefore + 1, "a reply that is only a picture can be sent");
+    assert.equal(picturesSent(), 1, "and has it");
+    pass("a reply that is only a picture goes, with the picture");
+
+    // A reader that waits to be told: Send is pressed while it reads.
+    const RealReader = globalThis.FileReader;
+    const waiting = [];
+    class HeldReader extends window.EventTarget {
+      abort() {}
+      readAsDataURL() {
+        waiting.push(this);
+      }
+    }
+    globalThis.FileReader = HeldReader;
+    await openReply();
+    writeReply("<p>Look at this one.</p>");
+    await sleep(300);
+    const picture = new window.File(["x"], "bench.png", { type: "image/png" });
+    const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { files: [picture], items: [{ kind: "file", type: "image/png", getAsFile: () => picture }], types: ["Files"], getData: () => "" },
+    });
+    document.querySelector(".ql-editor").dispatchEvent(paste);
+    await sleep(200);
+    assert.equal(waiting.length, 1, "the pasted picture is being read");
+    sentBefore = sends.length;
+    const pressKeys = () =>
+      document.querySelector(".ql-editor").dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })
+      );
+    pressKeys();
+    await sleep(300);
+    window.dispatchEvent(new window.Event("pagehide"));
+    await sleep(300);
+    assert.equal(sends.length, sentBefore, "nothing goes while the picture is read");
+    assert.equal(editorWords(), "Look at this one.", "and the reply is still open");
+    waiting[0].result = `data:image/png;base64,${PNG}`;
+    waiting[0].onload();
+    await sleep(400);
+    await goNow();
+    assert.equal(sends.length, sentBefore + 1, "it goes when the picture is in");
+    assert.equal(picturesSent(), 1, "with the picture");
+    pass("Send waits for a pasted picture that is still being read");
+
+    await openReply();
+    writeReply("<p>The list is on this one.</p>");
+    await sleep(300);
+    attachFile("broken.txt", "x");
+    await sleep(300);
+    waiting[1].onerror();
+    await sleep(300);
+    sentBefore = sends.length;
+    pressKeys();
+    await sleep(300);
+    window.dispatchEvent(new window.Event("pagehide"));
+    await sleep(300);
+    assert.equal(sends.length, sentBefore, "a file that was not read stops Send");
+    assert(text().includes("broken.txt"), "and is still in the strip");
+    globalThis.FileReader = RealReader;
+    pass("a file that could not be read stops Send");
+
+    /*
+      A reply that was started in another mail app. It opens with its picture
+      and its files. The send takes the provider's draft away, so a file left
+      behind there would be gone.
+    */
+    clickEl(byTitle(/^discard/i));
+    await sleep(300);
+    const sureNow = buttons().find((b) => /^discard$/i.test((b.textContent || "").trim()));
+    if (sureNow) clickEl(sureNow);
+    await sleep(300);
+    await openThread(SHED_SUBJECT, "Where is the key to the shed kept?");
+    await waitFor(() => fileAnswers.size === 2);
+    assert.equal(editorWords(), "It hangs here:", "the draft is in the composer");
+    assert.equal(document.querySelectorAll(".ql-editor img").length, 1, "with its picture");
+    assert(text().includes("map.txt") && text().includes("lock.txt"), "and its files in the strip");
+    sentBefore = sends.length;
+    pressKeys();
+    await sleep(300);
+    window.dispatchEvent(new window.Event("pagehide"));
+    await sleep(300);
+    assert.equal(sends.length, sentBefore, "Send waits for the files");
+    // The page's own Blob: the file reader of this DOM takes no other.
+    fileAnswers.get("map.txt")({ ok: true, status: 200, blob: async () => new window.Blob(["a map"], { type: "text/plain" }) });
+    fileAnswers.get("lock.txt")(new Response("", { status: 500 }));
+    await sleep(500);
+    pressKeys();
+    await sleep(300);
+    window.dispatchEvent(new window.Event("pagehide"));
+    await sleep(300);
+    assert.equal(sends.length, sentBefore, "and stops at one that did not come");
+    pass("a draft from another mail app opens with its picture and files, and Send waits for them");
+
+    // Away and back: the file that did not come still stops Send.
+    await openThread(BENCH_SUBJECT, "Who has a brush?");
+    await openThread(SHED_SUBJECT, "Where is the key to the shed kept?");
+    await sleep(600);
+    pressKeys();
+    await sleep(300);
+    window.dispatchEvent(new window.Event("pagehide"));
+    await sleep(300);
+    assert.equal(sends.length, sentBefore, "also after the draft was closed and opened again");
+    const removeLock = buttons().filter((b) => /remove.*lock\.txt/i.test((b.getAttribute("aria-label") || "") + (b.getAttribute("title") || "")));
+    assert(removeLock.length, "the file can be removed");
+    clickEl(removeLock[0]);
+    await sleep(300);
+    await goNow();
+    assert.equal(sends.length, sentBefore + 1, "without it, the reply goes");
+    assert.equal(picturesSent(), 1, "with the picture");
+    assert.deepEqual((sends.at(-1).attachments ?? []).map((f) => f.filename), ["map.txt"], "and the file that came");
+    pass("a file that did not come stops Send until the writer removes it");
 
     root.unmount();
     process.exit(0);

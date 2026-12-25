@@ -484,8 +484,11 @@ export type RichTextEditorHandle = {
    * without a server behind it. What goes out is not this — see
    * `extractInlineImages`, which turns each one into a part of the message
    * before it is sent.
+   *
+   * False when there was no editor to put it in. The caller must then keep
+   * the picture some other way.
    */
-  insertImage: (dataUrl: string) => void;
+  insertImage: (dataUrl: string) => boolean;
   /**
    * Put the caret at a point on the screen, in client coordinates.
    *
@@ -1168,7 +1171,7 @@ export function RichTextEditor({
       },
       insertImage: (dataUrl) => {
         const editor = quillRef.current?.getEditor();
-        if (!editor) return;
+        if (!editor) return false;
         // getSelection(true) focuses the editor and restores the caret the
         // writer left behind before reaching for the clipboard.
         const range = editor.getSelection(true);
@@ -1178,6 +1181,7 @@ export function RichTextEditor({
         // After the picture, not on it: the next thing typed is a caption
         // or the rest of the sentence, and neither belongs inside it.
         editor.setSelection(index + 1, 0);
+        return true;
       },
       caretToPoint: (clientX, clientY) => {
         const editor = quillRef.current?.getEditor();

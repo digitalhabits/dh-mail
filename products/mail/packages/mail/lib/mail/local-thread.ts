@@ -11,12 +11,9 @@
 import "server-only";
 
 import { localStoreComplete, queueLocalAction } from "@/lib/mail/local-store";
+import { withoutHeldBack } from "@/lib/mail/held-back";
 import { pauseCutOffForThread, shownUnderCutOff } from "@/lib/mail/pause-cut-off";
-import {
-  isSenderWatchedBySinglePerson,
-  isStoredThreadWatchedByPerson,
-  isThreadExternalsWatchedByPerson,
-} from "@/lib/mail/pause-watch";
+import { isSenderWatchedBySinglePerson, isThreadExternalsWatchedByPerson } from "@/lib/mail/pause-watch";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { isAppPasswordGmail } from "@/lib/gmail/accounts";
 import { mailStore } from "@/lib/mail/store";
@@ -28,6 +25,7 @@ import { isOwnOrgAddress, normalizeEmail } from "@/lib/own-addresses";
 import { mailboxAddresses } from "@/lib/mail/exchange-own-addresses";
 import { replyMailbox, replyTargets } from "@/lib/mail/reply-target";
 import { dedupeMessagesByRfcId } from "@/lib/mail/thread-copies";
+import { startedReplies } from "@/lib/mail/held-drafts";
 import { adoptSplitThread, getChatForThread, noteChatMessageIds } from "@/lib/mail/chats";
 import { THREAD_PAGE_SIZE } from "@/lib/mail/thread-classify";
 import { emptyThreadDetail, threadWindow } from "@/lib/mail/thread-window";
@@ -71,55 +69,6 @@ async function withCopiesAndHeld(
   if (shown.length === all.length) return { shown, held: [] };
   const kept = new Set(shown);
   return { shown, held: all.filter((r) => !kept.has(r)) };
-}
-
-/**
- * Whether a stored message is the mailbox's own: a draft, a message it
- * sent (the Sent label), or one from its own address. The store's search
- * and lists use the same rule (read.rs, `before_cut_off`).
- *
- * Not "any address of the organisation", as the bubbles' side uses: that
- * made a colleague's reply the reader's own, so a pause never held it
- * back in the open conversation, while the search did (2026-11-12).
- */
-function ownInMailbox(row: StoredWithBody, mailbox: string): boolean {
-  if (row.isDraft) return true;
-  if (row.labels?.some((label) => label === "SENT" || label === "DRAFT")) return true;
-  const sender = normalizeEmail(row.fromEmail);
-  return mailboxAddresses(mailbox).includes(sender);
-}
-
-/**
- * The thread as a paused mailbox held it: no message that came in after
- * the pause's cut-off (lib/mail/pause-cut-off.ts). Each row by its own
- * mailbox, so a copy in a mailbox that is not paused still shows. The
- * mailbox's own messages and drafts always show.
- */
-function withoutHeldBack(account: string, rows: StoredWithBody[]): StoredWithBody[] {
-  if (isStoredThreadWatchedByPerson(account, rows)) return rows;
-  const cuts = new Map<string, number | null>();
-  const cutFor = (mailbox: string, tid: string) => {
-    const key = `${mailbox.toLowerCase()}|${tid}`;
-    if (!cuts.has(key)) cuts.set(key, pauseCutOffForThread(mailbox, tid));
-    return cuts.get(key) ?? null;
-  };
-  const openThreadId = rows.find((r) => !r.copy)?.threadId ?? rows[0]?.threadId ?? "";
-  const openCut = openThreadId ? cutFor(account, openThreadId) : null;
-  return rows.filter((r) => {
-    if (isSenderWatchedBySinglePerson(r.fromEmail)) return true;
-    const owner = r.copy?.account ?? account;
-    const tid = r.copy?.threadId ?? r.threadId;
-    if (!shownUnderCutOff({ sentAt: r.sentAt, own: ownInMailbox(r, owner) }, cutFor(owner, tid))) {
-      return false;
-    }
-    if (openCut != null && normalizeEmail(owner) !== normalizeEmail(account)) {
-      const ownInOpen = normalizeEmail(r.fromEmail) === normalizeEmail(account);
-      if (!shownUnderCutOff({ sentAt: r.sentAt, own: ownInOpen }, openCut)) {
-        return false;
-      }
-    }
-    return true;
-  });
 }
 
 /**
@@ -387,6 +336,27 @@ export async function outlineFromLocalStore(
     });
 }
 
+/** The reader's draft in this thread, for the composer. Null with no body. */
+function providerDraftOf(
+  row: Parameters<typeof toMailMessage>[0],
+  account: string
+): MailThreadDetail["providerDraft"] | null {
+  if (!row.body) return null;
+  // As a message, for its files and the pictures in its text.
+  const { inlineImages, attachments } = toMailMessage(row, account);
+  return {
+    ref: row.messageId,
+    bodyText: row.body.text ?? "",
+    ...(row.body.html ? { bodyHtml: row.body.html } : null),
+    ...(inlineImages ? { inlineImages } : null),
+    ...(attachments ? { attachments } : null),
+    to: row.to.map((a) => a.email),
+    cc: row.cc.map((a) => a.email),
+    bcc: (row.bcc ?? []).map((a) => a.email),
+    updatedAt: row.sentAt ? new Date(row.sentAt).toISOString() : null,
+  };
+}
+
 /**
  * The thread, or null when the copy does not serve this mailbox, does not
  * hold the thread, or cannot fetch a body it lacks.
@@ -424,9 +394,7 @@ export async function threadFromLocalStore(
   // Not one that is in Trash: a draft the reader discarded keeps its mark
   // until the server has removed it, and must not come back to the box.
   // And none when the drafts are the thread (`draftOnlyRows`).
-  const draft = sent.length
-    ? (rows.filter((r) => r.isDraft && !r.labels?.includes("TRASH")).sort((a, b) => b.sentAt - a.sentAt)[0] ?? null)
-    : null;
+  const draft = sent.length ? await newestStartedReply(account, threadId, rows) : null;
   const limit = options?.limit ?? THREAD_PAGE_SIZE;
   const window = pickWindow(all, options, limit);
   if (!window) return emptyThreadDetail(account, threadId);
@@ -437,16 +405,7 @@ export async function threadFromLocalStore(
   window.rows = filled.windowRows;
   rows = filled.rows ?? rows;
   const draftRow = draft ? (rows.find((r) => r.messageId === draft.messageId) ?? draft) : null;
-  const providerDraft = draftRow?.body
-    ? {
-        ref: draftRow.messageId,
-        bodyText: draftRow.body.text ?? "",
-        ...(draftRow.body.html ? { bodyHtml: draftRow.body.html } : null),
-        to: draftRow.to.map((a) => a.email),
-        cc: draftRow.cc.map((a) => a.email),
-        updatedAt: draftRow.sentAt ? new Date(draftRow.sentAt).toISOString() : null,
-      }
-    : null;
+  const providerDraft = draftRow ? providerDraftOf(draftRow, account) : null;
 
   const messages = dedupeMessagesByRfcId(window.rows.map((r) => toMailMessage(r, account)));
 
@@ -518,6 +477,22 @@ export async function threadFromLocalStore(
       ...(replyFrom ? { from: replyFrom } : null),
     },
   };
+}
+
+/**
+ * The newest unsent reply, for the reply box. Not one in Trash, and not a
+ * scheduled message, which is a draft on the server (held-drafts.ts).
+ */
+async function newestStartedReply(
+  account: string,
+  threadId: string,
+  rows: StoredWithBody[]
+): Promise<StoredWithBody | null> {
+  const drafts = rows
+    .filter((r) => r.isDraft && !r.labels?.includes("TRASH"))
+    .sort((a, b) => b.sentAt - a.sentAt)
+    .map((row) => ({ id: row.messageId, row }));
+  return (await startedReplies(account, threadId, drafts))[0]?.row ?? null;
 }
 
 /**
@@ -697,6 +672,7 @@ function toMailMessage(row: StoredWithBody, threadAccount: string): MailMessage 
     ...ownBcc(own, (row.bcc ?? []).map((a) => a.email)),
     sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null,
     bodyText: body?.text ?? "",
+    ...(body ? null : { notLoaded: "body" as const }),
     ...(body?.html ? { bodyHtml: body.html } : null),
     ...(Object.keys(inlineImages).length ? { inlineImages } : null),
     ...(attachments.length ? { attachments } : null),

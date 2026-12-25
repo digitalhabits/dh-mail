@@ -147,9 +147,8 @@ pub(super) fn keep_bodies(
       };
       let plan = crate::mime::plan_parts(&crate::mime::structure_parts(structure));
       let sections: Vec<String> = plan
-        .text
+        .words
         .iter()
-        .chain(plan.html.iter())
         .chain(plan.inline.iter())
         .chain(plan.calendars.iter())
         .map(|p| p.section.clone())

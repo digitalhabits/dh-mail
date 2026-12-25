@@ -22,9 +22,8 @@ import {
 } from "@/components/mail/use-thread-toolbar-fold";
 import { useMailShortcuts } from "@/lib/mail/use-mail-shortcuts";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
-import { mailApiJson as apiJson } from "@/lib/mail/api";
-import type { UnscheduleResult } from "@/lib/mail/inbox";
-import { threadReplyPatchFromHeld } from "@/lib/mail/scheduled-held";
+import { toast } from "sonner";
+import { filesForEdit, threadReplyPatchFromHeld } from "@/lib/mail/scheduled-held";
 import {
   canReadAttachmentText,
   isReadableAttachment,
@@ -305,35 +304,32 @@ export function useThreadPaneLate({
   const editScheduled = React.useCallback(
     async (message: MailScheduledMessage) => {
       const heldAccount = message.account || account;
+      const files = await filesForEdit({ ...message, account: heldAccount }).catch((err: Error) => {
+        toast.error(err.message);
+        return null;
+      });
+      if (!files) return;
       openComposer(
         threadReplyPatchFromHeld(message, {
           account: heldAccount,
+          threadSubject: thread?.subject,
           threadReply: thread?.reply,
           defaultIncludeSignature: signsReply(),
+          ...(files.html ? { html: files.html } : null),
         })
       );
       // A copy to work on: the original stays until this one is sent.
       setReplacesScheduled({ account: heldAccount, id: message.id, sendAt: message.sendAt });
-      if (message.heldHere) {
-        // The outbox hands over its files and changes nothing (inbox-send.ts).
-        const result = await apiJson<Partial<UnscheduleResult>>("/api/mail/scheduled", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ account: heldAccount, id: message.id, action: "unschedule" }),
-        }).catch(() => null);
-        if (result?.kept === "local" && result.attachments?.length) {
-          replaceAttachments(
-            result.attachments.map((a, idx) => ({
-              id: `scheduled-${message.id}-${idx}`,
-              filename: a.filename,
-              mimeType: a.mimeType,
-              size: a.size,
-              contentBase64: a.contentBase64,
-              progress: 100,
-            }))
-          );
-        }
-      }
+      replaceAttachments(
+        files.attachments.map((a, idx) => ({
+          id: `scheduled-${message.id}-${idx}`,
+          filename: a.filename,
+          mimeType: a.mimeType,
+          size: a.size,
+          contentBase64: a.contentBase64,
+          progress: 100,
+        }))
+      );
       focusReply();
     },
     [account, focusReply, openComposer, replaceAttachments, setReplacesScheduled, signsReply, thread]
@@ -345,11 +341,13 @@ export function useThreadPaneLate({
       openComposer(
         threadReplyPatchFromHeld(message, {
           account: message.account || account,
+          threadSubject: thread?.subject,
           threadReply: thread?.reply,
           defaultIncludeSignature: signsReply(),
           html: content?.html ?? message.bodyHtml,
           text: content?.text ?? message.bodyText,
           cc: content?.cc,
+          bcc: content?.bcc,
         })
       );
       if (content?.attachments?.length) {

@@ -51,7 +51,9 @@ export function useMailAccountsState(accounts: string[]) {
     .sort()
     .join("\n");
   const latestAccounts = React.useRef(accounts);
-  latestAccounts.current = accounts;
+  React.useInsertionEffect(() => {
+    latestAccounts.current = accounts;
+  });
   const syncedKey = React.useRef(accountsKey);
   React.useEffect(() => {
     if (syncedKey.current !== accountsKey) {

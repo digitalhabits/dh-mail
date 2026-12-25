@@ -11,7 +11,7 @@
  * Desktop app only, in every flavor.
  */
 
-import { htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent, htmlToPlainText } from "@/lib/client-email-html";
 import { emailsOfRecipients, flattenRecipientsForSend } from "@/lib/mail/contact-list-types";
 import { hasExchangeAccount } from "@/lib/mail/exchange-accounts";
 import { deleteExchangeDraftCopy, saveExchangeDraftCopy } from "@/lib/mail/exchange-drafts";
@@ -48,7 +48,7 @@ function accountOf(draft: MailDraft): string {
 
 /** What a copy carries: when this is unchanged, nothing is saved again. */
 function contentOf(draft: MailDraft): string {
-  const bcc = draft.kind === "compose" ? draft.bccList : [];
+  const bcc = draft.bccList ?? [];
   return JSON.stringify([
     accountOf(draft),
     draft.kind === "compose" ? draft.subject : (draft.subject ?? ""),
@@ -62,7 +62,7 @@ function contentOf(draft: MailDraft): string {
 
 function isEmpty(draft: MailDraft): boolean {
   const subject = draft.kind === "compose" ? draft.subject : (draft.subject ?? "");
-  return !htmlToPlainText(draft.body).trim() && !subject.trim() && !draft.attachments.length;
+  return !bodyHasContent(draft.body) && !subject.trim() && !draft.attachments.length;
 }
 
 /** "Re: " or "Fwd: " before the thread's subject, once. */
@@ -97,7 +97,7 @@ async function saveNow(draft: MailDraft, startedAt: number): Promise<void> {
   const bcc = [
     ...to.bccEmails,
     ...cc.bccEmails,
-    ...(draft.kind === "compose" ? emailsOfRecipients(draft.bccList) : []),
+    ...emailsOfRecipients(draft.bccList ?? []),
   ];
   const mime = await buildExchangeDraftMime({
     account,
@@ -106,7 +106,7 @@ async function saveNow(draft: MailDraft, startedAt: number): Promise<void> {
     bcc,
     body: htmlToPlainText(draft.body),
     html: draft.body,
-    attachments: draft.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, contentBase64: a.contentBase64 })),
+    attachments: draft.attachments.filter((a) => !a.error).map((a) => ({ filename: a.filename, mimeType: a.mimeType, contentBase64: a.contentBase64 })),
     ...fields,
   });
   // Sent or discarded (or written again) while the copy was being built.

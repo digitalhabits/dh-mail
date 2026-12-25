@@ -9,6 +9,7 @@
  */
 
 import { holdPausedFolderCounts, bumpHeldFolderCount } from "@/lib/mail/folder-counts";
+import { heldBackIds } from "@/lib/mail/held-back";
 import { readsUpTo, readUpTo } from "@/lib/mail/live-read";
 import { detailWithoutHeldBack, threadFromLocalStore } from "@/lib/mail/local-thread";
 import { isAccountPausedNow, pauseCutOff, readLastLiveReads, writeLiveReads } from "@/lib/mail/pause-cut-off";
@@ -101,8 +102,12 @@ suite(async () => {
     JSON.stringify(marks)
   );
 
+  check("an action that puts the thread away names the reply to leave", (await heldBackIds(me, "t1", "archive")).join() === "m3");
+  check("marking it read is not such an action", (await heldBackIds(me, "t1", "read")).length === 0);
+
   resume();
   marks.length = 0;
+  check("with no pause, an action takes the whole thread", (await heldBackIds(me, "t1", "archive")).length === 0);
   const open = await threadFromLocalStore(me, "t1");
   check("with no pause, the reply is there", open.messages.map((m) => m.id).join(",") === "m1,m2,m3");
   check("and the whole thread is marked read", marks.length === 1 && marks[0].asOf === null, JSON.stringify(marks));

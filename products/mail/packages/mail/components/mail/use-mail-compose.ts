@@ -66,8 +66,10 @@ export function useDraftsView({
   accountEmails,
   activeFolder,
   mailboxScopeEmails,
+  refreshDrafts,
   tab,
-}: Pick<ReturnType<typeof useListTabsAndPins>, "tab"> &
+}: Pick<ReturnType<typeof useDraftsList>, "refreshDrafts"> &
+  Pick<ReturnType<typeof useListTabsAndPins>, "tab"> &
   Pick<ReturnType<typeof useAccountsState>, "accountEmails" | "mailboxScopeEmails"> &
   Pick<ReturnType<typeof useListQuery>, "activeFolder">) {
   /**
@@ -80,7 +82,24 @@ export function useDraftsView({
   const draftsView =
     tab === "drafts" || (activeFolder?.virtual && activeFolder.role === "drafts");
   const draftsAccount = draftsScope(activeFolder, isMailboxScopeAll(mailboxScopeEmails, accountEmails) ? null : mailboxScopeEmails);
+  useDraftsAtStart(Boolean(draftsView) && accountEmails.length > 0, refreshDrafts);
   return { draftsAccount, draftsView };
+}
+
+/**
+ * Ask for the drafts on the servers when the page opens on Drafts. The list
+ * is remembered from the last time, and only a press on Drafts asked: the
+ * drafts from Gmail and Outlook were missing until the reader left the list
+ * and came back (2026-12-25).
+ */
+export function useDraftsAtStart(showing: boolean, refreshDrafts: () => void): void {
+  // Once. After that each press on Drafts asks.
+  const askedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!showing || askedRef.current) return;
+    askedRef.current = true;
+    refreshDrafts();
+  }, [showing, refreshDrafts]);
 }
 
 export function useAutoReplyPart({

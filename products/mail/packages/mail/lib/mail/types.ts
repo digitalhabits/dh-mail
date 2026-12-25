@@ -43,6 +43,8 @@ export type MailThreadSummary = {
   snippet: string;
   /** ISO timestamp of the newest message. */
   lastAt: string;
+  /** The newest message is a draft, so `lastAt` is the draft's time. */
+  latestIsDraft?: boolean;
   unread: boolean;
   messageCount: number;
   tab: MailTab;
@@ -161,6 +163,12 @@ export type MailMessage = {
   inlineImages?: Record<string, string>;
   /** Named file parts (excludes cid: images already inlined in the HTML). */
   attachments?: MailAttachment[];
+  /**
+   * What the server did not give when the thread was read: the message says
+   * so. Without it, a failed read looks like a mail that is empty, or that
+   * has no files. The next read of the thread asks again.
+   */
+  notLoaded?: "body" | "files";
   /** True when sent by us (this mailbox or another own-org address). */
   own: boolean;
   /**
@@ -225,6 +233,10 @@ export type MailDraftRow = {
 
 /** A draft held by Gmail or Outlook, not by us. */
 export type MailProviderDraft = {
+  /** The pictures in its text, as data: URIs, keyed by Content-ID. */
+  inlineImages?: Record<string, string>;
+  /** Its files. The composer fetches them when it opens the draft. */
+  attachments?: MailAttachment[];
   /**
    * What identifies it to the provider when we discard it. Gmail wants the id
    * of the draft, which is not the id of its message; Graph wants the message.
@@ -234,6 +246,7 @@ export type MailProviderDraft = {
   bodyHtml?: string;
   to: string[];
   cc: string[];
+  bcc?: string[];
   updatedAt: string | null;
 };
 

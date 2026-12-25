@@ -237,6 +237,7 @@ export function summaryFromStored(t: MailStoredThread, classifier: Classifier): 
       fromEmail: counterpart.email,
       snippet: t.latest.snippet,
       lastAt: new Date(t.lastAt).toISOString(),
+      ...(t.isDraft ? { latestIsDraft: true } : null),
       unread: t.unread,
       messageCount: t.messageCount,
       tab,

@@ -56,7 +56,7 @@ import { COMPOSER_TOOLBAR_BUTTON } from "@/components/mail/TextStyleMenu";
 import { textStyleVars, useTextStyleDefault } from "@/components/mail/use-text-style";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { Button } from "@/components/ui/button";
-import { bodyToEmailHtml, plainTextToEditorHtml } from "@/lib/client-email-html";
+import { bodyHasContent, bodyToEmailHtml, plainTextToEditorHtml } from "@/lib/client-email-html";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import { cn } from "@/lib/utils";
 import { FloatingCardChrome } from "@/components/mail/floating-card";
@@ -76,7 +76,6 @@ export function ComposeView(props: ComposeViewProps) {
     attachPasteHandlers,
     bccList,
     body,
-    bodyText,
     canOpenInOutlook,
     canSend,
     editingScheduled,
@@ -415,7 +414,7 @@ export function ComposeView(props: ComposeViewProps) {
               ) : null}
             </div>
 
-            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} bodyText={bodyText} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} canWatchWhilePaused={canWatchWhilePaused} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} moreMenu={moreMenu} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} setWatchWhilePaused={setWatchWhilePaused} shortcuts={shortcuts} t={t} watchWhilePaused={watchWhilePaused} />
+            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} body={body} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} canWatchWhilePaused={canWatchWhilePaused} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} moreMenu={moreMenu} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} setWatchWhilePaused={setWatchWhilePaused} shortcuts={shortcuts} t={t} watchWhilePaused={watchWhilePaused} />
           {/* Edge / corner handles for resizing the card. None in the
               corner: the card is the size of the card, and a handle that
               cannot move reads as broken. */}
@@ -430,7 +429,7 @@ export function ComposeView(props: ComposeViewProps) {
             cc={flatCc.emails}
             subject={subject.trim()}
             bodyHtml={bodyToEmailHtml(body)}
-            hasBody={Boolean(bodyText.trim())}
+            hasBody={bodyHasContent(body)}
             includeSignature={Boolean(
               includeSignature && sigSettings?.signature
             )}
@@ -753,7 +752,7 @@ function ComposeFoot({
   addAttachFiles,
   armedSendAt,
   attachItems,
-  bodyText,
+  body,
   canOpenInOutlook,
   canSend,
   canSendLater,
@@ -785,7 +784,7 @@ function ComposeFoot({
   addAttachFiles: ReturnType<typeof useComposeView>["addAttachFiles"];
   armedSendAt: ReturnType<typeof useComposeView>["armedSendAt"];
   attachItems: ReturnType<typeof useComposeView>["attachItems"];
-  bodyText: ReturnType<typeof useComposeView>["bodyText"];
+  body: ReturnType<typeof useComposeView>["body"];
   canOpenInOutlook: ReturnType<typeof useComposeView>["canOpenInOutlook"];
   canSend: ReturnType<typeof useComposeView>["canSend"];
   canSendLater: ReturnType<typeof useComposeView>["canSendLater"];
@@ -876,7 +875,7 @@ function ComposeFoot({
                                 sending ||
                                 handingOver ||
                                 !hasRecipient ||
-                                !bodyText.trim(),
+                                !bodyHasContent(body),
                               onSelect: () => void openInOutlook(),
                             },
                           ]

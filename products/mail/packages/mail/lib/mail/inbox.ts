@@ -50,6 +50,7 @@ export {
   cancelScheduledMailMessage,
   deleteScheduledMailMessage,
   unscheduleScheduledMailMessage,
+  scheduledMessageFiles,
   type UnscheduleResult,
   type OutboxAttachment,
   sendScheduledMailMessageNow,

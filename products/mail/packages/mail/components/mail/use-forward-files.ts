@@ -13,6 +13,7 @@
  */
 
 import * as React from "react";
+import type { useDraftAttachments } from "@/components/mail/draft-attachments";
 import { toast } from "@/lib/mail/toast";
 import { mailApiFetch } from "@/lib/mail/api";
 import { attachmentUrl } from "@/lib/mail/attachment-save";
@@ -24,12 +25,15 @@ export function useForwardFiles(input: {
   attachItemsRef: React.RefObject<{ id: string; filename: string }[]>;
   addAttachFiles: (files: File[]) => void;
   removeAttach: (id: string) => void;
+  /** Send waits while this runs: the files are not in the strip yet. */
+  whileReading: ReturnType<typeof useDraftAttachments>["whileReading"];
 }) {
   const {
     account,
     attachItemsRef,
     addAttachFiles,
     removeAttach,
+    whileReading,
   } = input;
 
   /**
@@ -131,7 +135,10 @@ export function useForwardFiles(input: {
       if (ours().length) return;
       setForwardFilesBusy(true);
       try {
-        const { failed } = await attachFilesFromMessages([forwardSource]);
+        let failed = 0;
+        await whileReading(async () => {
+          failed = (await attachFilesFromMessages([forwardSource])).failed;
+        });
         if (failed) {
           toast.warning(
             `${failed} file${failed === 1 ? "" : "s"} could not be fetched`
@@ -141,7 +148,7 @@ export function useForwardFiles(input: {
         setForwardFilesBusy(false);
       }
     },
-    [attachItemsRef, attachFilesFromMessages, removeAttach]
+    [attachItemsRef, attachFilesFromMessages, removeAttach, whileReading]
   );
 
   /**

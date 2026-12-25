@@ -25,7 +25,7 @@ import { forwardPayload } from "@/components/mail/forward-payload";
 import { SentPreview, SignatureMetaControls } from "@/components/mail/composer-preview";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { isInteractiveDoubleClickTarget } from "@/components/mail/use-mail-layout";
-import { bodyToEmailHtml } from "@/lib/client-email-html";
+import { bodyHasContent, bodyToEmailHtml } from "@/lib/client-email-html";
 import { emailsOfRecipients } from "@/lib/mail/contact-list-types";
 import { RecipientSummary } from "@/components/mail/AddressMenu";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
@@ -51,7 +51,6 @@ export function ComposerPreview({
     outgoingSubject,
     recipientName,
     reply,
-    replyText,
     send,
     sendForward,
     senderName,
@@ -78,7 +77,7 @@ export function ComposerPreview({
           cc={emailsOfRecipients(ccList)}
           subject={outgoingSubject}
           bodyHtml={bodyToEmailHtml(reply)}
-          hasBody={Boolean(replyText.trim())}
+          hasBody={bodyHasContent(reply)}
           includeSignature={Boolean(
             includeSignature && sigSettings?.signature
           )}
@@ -112,7 +111,7 @@ export function ComposerPreview({
           canSend={Boolean(
             emailsOfRecipients(toList).length &&
               attachmentsReady &&
-              (forwarding || replyText.trim() || attachItems.length)
+              (forwarding || bodyHasContent(reply) || attachItems.length)
           )}
           sendLabel={t(forwarding ? "actionForward" : "send")}
           onSend={() => void (forwarding ? sendForward() : send())}
@@ -380,6 +379,7 @@ export function ComposerAddressRow({
     addressMenu,
     ccInputRef,
     ccList,
+    composer,
     floating,
     forwarding,
     fromAccount,
@@ -391,6 +391,7 @@ export function ComposerAddressRow({
     t,
     toList,
   } = m;
+  const { bccList } = composer;
   return (
     <div
       className="mb-1 flex items-center gap-2"
@@ -436,6 +437,22 @@ export function ComposerAddressRow({
               </span>
             ) : null}
           </button>
+          {bccList.length ? (
+            <>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                title={t("editRecipients")}
+                className="min-w-0 truncate text-stone-500 underline-offset-2 hover:text-stone-800 hover:underline"
+                onClick={() => setEditRecipients(true)}
+              >
+                {t("fieldBcc")}
+                <span className="ml-1 font-semibold text-stone-800">
+                  <RecipientSummary recipients={bccList} onAddressMenu={openAddressMenu} />
+                </span>
+              </button>
+            </>
+          ) : null}
           <span aria-hidden>·</span>
           <span className="inline-flex items-center gap-1">
             from

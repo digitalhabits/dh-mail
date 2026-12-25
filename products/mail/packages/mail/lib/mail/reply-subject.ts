@@ -29,6 +29,19 @@ export function replySubjectOf(subject: string): string {
   return hasReplyMark(subject) ? subject : `Re: ${subject}`;
 }
 
+/**
+ * What a message written in this conversation is called.
+ *
+ * A conversation with no messages holds only a new message that was not
+ * sent, for example a draft from Outlook. It answers nobody, so it keeps its
+ * own subject: "Plan" went out as "Re: Plan" (2026-12-25). A conversation
+ * whose messages are only not shown still has one to answer.
+ */
+export function subjectInThread(thread: { subject: string; messages: unknown[]; reply: { inReplyTo: string } }): string {
+  if (thread.messages.length || thread.reply.inReplyTo) return replySubjectOf(thread.subject);
+  return thread.subject === "(no subject)" ? "" : thread.subject;
+}
+
 /** Marks a mail app puts before a subject, reply or forward. The store has the same list (answer_links.rs). */
 const ANY_MARK = /^\s*(?:re|fw|fwd|aw|sv|vs|wg|tr|rv|antw|res|ref)\s*(?:\[\d+\]|\(\d+\))?\s*:\s*/i;
 

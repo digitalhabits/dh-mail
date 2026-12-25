@@ -7,9 +7,10 @@
 //! in, so the file's bytes can be fetched on their own later. Nothing here
 //! touches the network.
 //!
-//! The rules follow the Gmail API path they replace: the first text/plain
-//! part is the text, the first text/html part without a filename is the
-//! HTML, an image with a Content-ID the HTML refers to is an inline
+//! The text can stand in more than one part: words, a file, and words
+//! below the file. All of them are the message, in their order; see
+//! `BodyPicker`. A text/plain and a text/html part that say the same are one
+//! of these, not two. An image with a Content-ID the HTML refers to is an inline
 //! picture, everything else with a name or an attachment disposition is a
 //! file. An unnamed calendar part is a file called invite.ics.
 
@@ -59,10 +60,15 @@ const MAX_INLINE_IMAGE_BYTES: usize = 1_500_000;
 const MAX_INLINE_TOTAL_BYTES: usize = 5_000_000;
 /// The Gmail path capped text at this; the view never shows more.
 const MAX_TEXT_CHARS: usize = 20_000;
-const MAX_HTML_CHARS: usize = 500_000;
+/// As long as a text part may be (`MAX_TEXT_PART_BYTES`). It was 500,000, and
+/// the HTML of a longer message was dropped: the reader got the plain text, or
+/// nothing at all.
+const MAX_HTML_CHARS: usize = MAX_TEXT_PART_BYTES;
 
 struct Part<'a> {
   section: String,
+  /// The multipart/alternative that it stands in: see `BodyPicker`.
+  alternative: Option<String>,
   headers: Vec<(String, String)>,
   body: &'a [u8],
 }
@@ -72,7 +78,7 @@ pub fn parse_message(raw: &[u8]) -> ParsedMessage {
   let headers = parse_headers(head);
   let mut out = ParsedMessage { headers: headers.clone(), ..Default::default() };
   let mut leaves: Vec<Part<'_>> = Vec::new();
-  collect_leaves(&headers, body, "", &mut leaves, 0);
+  collect_leaves(&headers, body, "", None, &mut leaves, 0);
 
   // Text and HTML first, so the pictures can be checked against the HTML.
   //
@@ -81,28 +87,19 @@ pub fn parse_message(raw: &[u8]) -> ParsedMessage {
   // part "attachment.html" and mean it as the body, and every other
   // reader shows it as one. Only "Content-Disposition: attachment" makes
   // it a file. A named text/plain part stays a file: a .txt sent along.
-  let mut html_section: Option<String> = None;
+  let mut picker = BodyPicker::default();
   for part in &leaves {
-    let (kind, params) = content_type(&part.headers);
+    let (kind, _) = content_type(&part.headers);
     let named = filename_of(&part.headers).is_some();
-    let disposition = disposition_of(&part.headers);
-    if disposition == "attachment" || (named && kind != "text/html") {
-      continue;
-    }
-    if kind == "text/plain" && out.text.is_none() {
-      out.text = Some(cap(decode_text(part, &params), MAX_TEXT_CHARS));
-    } else if kind == "text/html" && out.html.is_none() {
-      let html = decode_text(part, &params);
-      out.html = Some(if html.len() > MAX_HTML_CHARS { String::new() } else { html });
-      html_section = Some(part.section.clone());
-    }
+    let is_file = disposition_of(&part.headers) == "attachment";
+    picker.see(&part.section, if is_file { "" } else { &kind }, named, part.alternative.as_deref());
   }
-  if out.text.is_none() {
-    if let Some(html) = &out.html {
-      let stripped = crate::messages::strip_html(html);
-      out.text = Some(cap(stripped.split_whitespace().collect::<Vec<_>>().join(" "), MAX_TEXT_CHARS));
-    }
-  }
+  let (text, html) = join_bodies(&picker.pieces, |section| {
+    let part = leaves.iter().find(|p| p.section == section)?;
+    Some(decode_text(part, &content_type(&part.headers).1))
+  });
+  out.text = text;
+  out.html = html;
 
   let html_ref = out.html.clone().unwrap_or_default();
   let mut inline_total = 0usize;
@@ -111,19 +108,17 @@ pub fn parse_message(raw: &[u8]) -> ParsedMessage {
     let filename = filename_of(&part.headers);
     let disposition = disposition_of(&part.headers);
     let content_id = header(&part.headers, "content-id").map(|c| c.trim().trim_matches(|ch| ch == '<' || ch == '>').to_string());
-    let is_text_body = ((kind == "text/plain" || kind == "text/html") && filename.is_none() && disposition != "attachment")
-      || html_section.as_deref() == Some(part.section.as_str());
-    if is_text_body {
+    if picker.took(&part.section) {
       continue;
     }
     if kind.starts_with("multipart/") {
       continue;
     }
-    // A picture the HTML asks for by cid, or one marked inline with a cid.
+    // A picture the HTML asks for by cid. One marked inline that the HTML
+    // does not ask for has no place in the text: it is listed as a file.
     if kind.starts_with("image/") {
       if let Some(cid) = &content_id {
-        let referenced = html_ref.contains(&format!("cid:{cid}"));
-        if (referenced || disposition == "inline") && disposition != "attachment" {
+        if asks_for(&html_ref, cid) && disposition != "attachment" {
           let bytes = decode_bytes(part);
           if bytes.len() <= MAX_INLINE_IMAGE_BYTES && inline_total + bytes.len() <= MAX_INLINE_TOTAL_BYTES {
             inline_total += bytes.len();
@@ -158,6 +153,147 @@ pub fn parse_message(raw: &[u8]) -> ParsedMessage {
   out
 }
 
+/// One piece of a message's words: a part, or the parts of one
+/// multipart/alternative, which say the same thing in text and in HTML.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BodyPiece {
+  /// Sections. More than one when files stand between them: Apple Mail
+  /// writes alternative(text, mixed(html, pdf, html)).
+  pub text: Vec<String>,
+  pub html: Vec<String>,
+  alternative: Option<String>,
+}
+
+/// Which parts are the message's words, told the leaves in their order.
+#[derive(Default)]
+struct BodyPicker {
+  pieces: Vec<BodyPiece>,
+  /// The leaf before this one was a text/plain piece on its own.
+  after_lone_text: bool,
+  has_html: bool,
+}
+
+impl BodyPicker {
+  fn see(&mut self, section: &str, kind: &str, named: bool, alternative: Option<&str>) {
+    let after_lone_text = std::mem::take(&mut self.after_lone_text);
+    let is_html = kind == "text/html" && !(named && self.has_html);
+    let is_text = kind == "text/plain" && !named;
+    if !is_html && !is_text {
+      return;
+    }
+    self.has_html |= is_html;
+    // The same alternative, or a text with its HTML right after it. Some
+    // senders put those two side by side with no multipart/alternative.
+    let same = match self.pieces.last() {
+      Some(last) if alternative.is_some() => last.alternative.as_deref() == alternative,
+      Some(_) => is_html && after_lone_text,
+      None => false,
+    };
+    if !same {
+      self.pieces.push(BodyPiece { alternative: alternative.map(str::to_string), ..Default::default() });
+    }
+    let piece = self.pieces.last_mut().expect("a piece is there");
+    if is_html { &mut piece.html } else { &mut piece.text }.push(section.to_string());
+    self.after_lone_text = is_text && alternative.is_none();
+  }
+
+  fn took(&self, section: &str) -> bool {
+    self.pieces.iter().any(|p| p.text.iter().chain(&p.html).any(|s| s == section))
+  }
+}
+
+/// Whether the HTML shows the picture with this Content-ID. The case and the
+/// percent signs can differ between the two.
+fn asks_for(html: &str, cid: &str) -> bool {
+  if html.contains(&format!("cid:{cid}")) {
+    return true;
+  }
+  let html = html.to_ascii_lowercase();
+  let cid = cid.to_ascii_lowercase();
+  html.contains(&format!("cid:{cid}")) || html.contains(&format!("cid:{}", cid.replace('@', "%40").replace(' ', "%20")))
+}
+
+/// The message's text and its HTML, from its pieces in their order.
+fn join_bodies(pieces: &[BodyPiece], read: impl Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+  let plain_of = |html: &str| crate::messages::strip_html(html).split_whitespace().collect::<Vec<_>>().join(" ");
+  let mut texts: Vec<String> = Vec::new();
+  // Each with whether it was HTML: words of a text piece are made into it.
+  let mut htmls: Vec<(String, bool)> = Vec::new();
+  for piece in pieces {
+    let text: Vec<String> = piece.text.iter().filter_map(|s| read(s)).collect();
+    let mut html: Vec<String> = piece.html.iter().filter_map(|s| read(s)).collect();
+    // Two that say the same are two versions of one, not two pieces.
+    html.dedup_by(|b, a| plain_of(a) == plain_of(b));
+    if text.is_empty() {
+      texts.extend(html.iter().map(|h| plain_of(h)));
+    } else {
+      texts.extend(text.iter().cloned());
+    }
+    if html.is_empty() {
+      htmls.extend(text.iter().filter(|t| !t.trim().is_empty()).map(|t| (text_as_html(t), false)));
+    } else {
+      htmls.extend(html.into_iter().map(|h| (h, true)));
+    }
+  }
+  let text = match texts.len() {
+    0 => None,
+    1 => texts.pop(),
+    _ => Some(texts.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")),
+  };
+  let html = htmls.iter().any(|(_, was_html)| *was_html).then(|| {
+    if htmls.len() == 1 {
+      return htmls.remove(0).0;
+    }
+    let last = htmls.len() - 1;
+    htmls
+      .iter()
+      .enumerate()
+      .map(|(i, (h, _))| without_page_tags(h, i > 0, i < last))
+      .collect::<Vec<_>>()
+      .join("\n<br>\n")
+  });
+  (
+    text.map(|t| cap(t, MAX_TEXT_CHARS)),
+    html.map(|h| if h.len() > MAX_HTML_CHARS { String::new() } else { h }),
+  )
+}
+
+fn text_as_html(text: &str) -> String {
+  let safe = text.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+  format!("<div>{}</div>", safe.replace("\r\n", "\n").replace('\n', "<br>"))
+}
+
+/// HTML without the tags of a whole page, so that pages can stand after each
+/// other: a `</html>` in the middle, or a second `<body>`, ends nothing.
+fn without_page_tags(html: &str, drop_open: bool, drop_close: bool) -> String {
+  let mut out = String::with_capacity(html.len());
+  let mut rest = html;
+  while let Some(at) = rest.find('<') {
+    out.push_str(&rest[..at]);
+    rest = &rest[at..];
+    let name: String = rest[1..]
+      .chars()
+      .take_while(|c| c.is_ascii_alphabetic() || *c == '/' || *c == '!')
+      .collect::<String>()
+      .to_ascii_lowercase();
+    let drop = match name.as_str() {
+      "html" | "body" | "head" | "!doctype" => drop_open,
+      "/head" => drop_open,
+      "/html" | "/body" => drop_close,
+      _ => false,
+    };
+    match (drop, rest.find('>')) {
+      (true, Some(end)) => rest = &rest[end + 1..],
+      _ => {
+        out.push('<');
+        rest = &rest[1..];
+      }
+    }
+  }
+  out.push_str(rest);
+  out
+}
+
 /// The header block and the body of a message or part.
 fn split_head(raw: &[u8]) -> (&[u8], &[u8]) {
   if let Some(i) = find(raw, b"\r\n\r\n") {
@@ -181,18 +317,21 @@ fn collect_leaves<'a>(
   headers: &[(String, String)],
   body: &'a [u8],
   section: &str,
+  alternative: Option<&str>,
   out: &mut Vec<Part<'a>>,
   depth: usize,
 ) {
   let (kind, params) = content_type(headers);
+  let alternative = alternative.or((kind == "multipart/alternative").then_some(section));
+  let of_alternative = alternative.map(str::to_string);
   if kind.starts_with("multipart/") && depth < 8 {
     let Some(boundary) = params.get("boundary") else {
-      out.push(Part { section: leaf_section(section), headers: headers.to_vec(), body });
+      out.push(Part { section: leaf_section(section), alternative: of_alternative, headers: headers.to_vec(), body });
       return;
     };
     let children = split_multipart(body, boundary);
     if children.is_empty() {
-      out.push(Part { section: leaf_section(section), headers: headers.to_vec(), body });
+      out.push(Part { section: leaf_section(section), alternative: of_alternative, headers: headers.to_vec(), body });
       return;
     }
     for (i, child) in children.iter().enumerate() {
@@ -207,14 +346,14 @@ fn collect_leaves<'a>(
         let subject = header(&inner, "subject").map(decode_encoded_words).unwrap_or_default();
         let mut named = child_headers.clone();
         named.push(("content-disposition".into(), format!("attachment; filename=\"{}.eml\"", if subject.is_empty() { "message".into() } else { subject })));
-        out.push(Part { section: child_section, headers: named, body: child_body });
+        out.push(Part { section: child_section, alternative: of_alternative.clone(), headers: named, body: child_body });
         continue;
       }
-      collect_leaves(&child_headers, child_body, &child_section, out, depth + 1);
+      collect_leaves(&child_headers, child_body, &child_section, alternative, out, depth + 1);
     }
     return;
   }
-  out.push(Part { section: leaf_section(section), headers: headers.to_vec(), body });
+  out.push(Part { section: leaf_section(section), alternative: of_alternative, headers: headers.to_vec(), body });
 }
 
 /// A non-multipart message's one part is section 1.
@@ -477,17 +616,11 @@ pub struct StructurePart {
   /// "attachment", "inline", or empty.
   pub disposition: String,
   pub filename: Option<String>,
+  /// The section of the multipart/alternative it stands in.
+  pub alternative: Option<String>,
 }
 
 impl StructurePart {
-  /// The same rule as parse_message: a named HTML part is still the body
-  /// unless it is marked as an attachment.
-  fn is_text_body(&self) -> bool {
-    if self.disposition == "attachment" {
-      return false;
-    }
-    self.kind == "text/html" || (self.kind == "text/plain" && self.filename.is_none())
-  }
   /// The size once decoded, from the encoded octets.
   pub fn decoded_size(&self) -> usize {
     if self.encoding == "base64" {
@@ -507,22 +640,25 @@ impl StructurePart {
 /// A message that is one part is section "1".
 pub fn structure_parts(item: &crate::imap::Item) -> Vec<StructurePart> {
   let mut out = Vec::new();
-  walk_structure(item, "", &mut out);
+  walk_structure(item, "", None, &mut out);
   out
 }
 
-fn walk_structure(item: &crate::imap::Item, prefix: &str, out: &mut Vec<StructurePart>) {
+fn walk_structure(item: &crate::imap::Item, prefix: &str, alternative: Option<&str>, out: &mut Vec<StructurePart>) {
   use crate::imap::Item;
   let list = item.as_list();
   if list.is_empty() {
     return;
   }
   if matches!(list[0], Item::List(_)) {
+    // The subtype stands after the children.
+    let subtype = list.iter().find(|i| !matches!(i, Item::List(_))).and_then(Item::as_str).unwrap_or_default();
+    let alternative = alternative.or(subtype.eq_ignore_ascii_case("alternative").then_some(prefix));
     let mut n = 1;
     for child in &list {
       let Item::List(_) = child else { break };
       let section = if prefix.is_empty() { n.to_string() } else { format!("{prefix}.{n}") };
-      walk_structure(child, &section, out);
+      walk_structure(child, &section, alternative, out);
       n += 1;
     }
     return;
@@ -551,7 +687,8 @@ fn walk_structure(item: &crate::imap::Item, prefix: &str, out: &mut Vec<Structur
   }
   let filename = filename.or_else(|| params.get("name").cloned()).filter(|n| !n.is_empty());
   let section = if prefix.is_empty() { "1".to_string() } else { prefix.to_string() };
-  out.push(StructurePart { section, kind, params, content_id, encoding, size, disposition, filename });
+  let alternative = alternative.map(str::to_string);
+  out.push(StructurePart { section, kind, params, content_id, encoding, size, disposition, filename, alternative });
 }
 
 /// A parameter list — ("charset" "utf-8" "name" "a.pdf") — as a map with
@@ -597,8 +734,9 @@ fn structure_params(item: &crate::imap::Item) -> HashMap<String, String> {
 /// fetching them.
 #[derive(Debug, Default)]
 pub struct PartPlan {
-  pub text: Option<StructurePart>,
-  pub html: Option<StructurePart>,
+  /// The text and HTML parts to fetch, and how they make the message.
+  pub words: Vec<StructurePart>,
+  pub pieces: Vec<BodyPiece>,
   /// Pictures the HTML may ask for by cid, small enough to keep inline.
   pub inline: Vec<StructurePart>,
   /// Small calendar invites, fetched with the text: see `PartInfo::text`.
@@ -610,26 +748,20 @@ pub struct PartPlan {
 /// fetched into the copy and the reader opens it as a file.
 const MAX_TEXT_PART_BYTES: usize = 2_000_000;
 
-/// Which parts to ask for. The first plain text and the first HTML that
-/// are not files; pictures with a content id that fit the inline caps;
+/// Which parts to ask for. The text and the HTML that are not files, also
+/// those below a file (the same rule as parse_message); pictures with a content id that fit the inline caps;
 /// everything else by name only.
 pub fn plan_parts(parts: &[StructurePart]) -> PartPlan {
   let mut plan = PartPlan::default();
+  let mut picker = BodyPicker::default();
   for part in parts {
-    if part.is_text_body() && part.size <= MAX_TEXT_PART_BYTES {
-      if part.kind == "text/plain" && plan.text.is_none() {
-        plan.text = Some(part.clone());
-        continue;
-      }
-      if part.kind == "text/html" && plan.html.is_none() {
-        plan.html = Some(part.clone());
-        continue;
-      }
-    }
+    let is_file = part.disposition == "attachment" || part.size > MAX_TEXT_PART_BYTES;
+    picker.see(&part.section, if is_file { "" } else { &part.kind }, part.filename.is_some(), part.alternative.as_deref());
   }
+  plan.words = parts.iter().filter(|p| picker.took(&p.section)).cloned().collect();
   let mut inline_total = 0usize;
   for part in parts {
-    if part.is_text_body() || part.kind.starts_with("multipart/") {
+    if picker.took(&part.section) || part.kind.starts_with("multipart/") {
       continue;
     }
     let is_inline_picture = part.kind.starts_with("image/")
@@ -647,6 +779,9 @@ pub fn plan_parts(parts: &[StructurePart]) -> PartPlan {
     let name = match &part.filename {
       Some(name) => name.clone(),
       None if is_calendar => "invite.ics".to_string(),
+      // Words too long for the copy: a file, or nothing says they are there.
+      None if part.kind == "text/plain" => "message.txt".to_string(),
+      None if part.kind == "text/html" => "message.html".to_string(),
       None if part.disposition == "attachment" || !part.kind.starts_with("text/") => default_name(&part.kind),
       None => continue,
     };
@@ -662,7 +797,20 @@ pub fn plan_parts(parts: &[StructurePart]) -> PartPlan {
       text: None,
     });
   }
+  plan.pieces = picker.pieces;
   plan
+}
+
+/// A picture of the plan as a file in the list.
+fn listed_picture(part: &StructurePart) -> PartInfo {
+  PartInfo {
+    section: part.section.clone(),
+    filename: part.filename.clone().unwrap_or_else(|| default_name(&part.kind)),
+    mime_type: part.kind.clone(),
+    size: part.decoded_size(),
+    content_id: part.content_id.clone(),
+    text: None,
+  }
 }
 
 /// The message put together from the parts fetched for the plan.
@@ -675,24 +823,26 @@ pub fn assemble(plan: &PartPlan, fetched: &HashMap<String, Vec<u8>>) -> ParsedMe
     let charset = part.params.get("charset").map(String::as_str).unwrap_or("utf-8");
     Some(decode_charset(&decoded, charset))
   };
-  if let Some(part) = &plan.text {
-    out.text = decode(part).map(|t| cap(t, MAX_TEXT_CHARS));
-  }
-  if let Some(part) = &plan.html {
-    out.html = decode(part).map(|h| if h.len() > MAX_HTML_CHARS { String::new() } else { h });
-  }
-  if out.text.is_none() {
-    if let Some(html) = &out.html {
-      let stripped = crate::messages::strip_html(html);
-      out.text = Some(cap(stripped.split_whitespace().collect::<Vec<_>>().join(" "), MAX_TEXT_CHARS));
-    }
-  }
+  let (text, html) = join_bodies(&plan.pieces, |section| {
+    plan.words.iter().find(|p| p.section == section).and_then(&decode)
+  });
+  out.text = text;
+  out.html = html;
+  out.attachments = plan.attachments.clone();
+  let shown = out.html.clone().unwrap_or_default();
   for part in &plan.inline {
-    let (Some(cid), Some(bytes)) = (&part.content_id, fetched.get(&part.section)) else { continue };
+    let (Some(cid), Some(bytes)) = (&part.content_id, fetched.get(&part.section)) else {
+      out.attachments.push(listed_picture(part));
+      continue;
+    };
+    // Not in the text: a file, or nothing says that it is there.
+    if !asks_for(&shown, cid) {
+      out.attachments.push(listed_picture(part));
+      continue;
+    }
     let data = base64::engine::general_purpose::STANDARD.encode(decode_body(bytes, &part.encoding));
     out.inline_images.insert(cid.clone(), format!("data:{};base64,{data}", part.kind));
   }
-  out.attachments = plan.attachments.clone();
   for part in &plan.calendars {
     let text = decode(part);
     if let Some(info) = out.attachments.iter_mut().find(|a| a.section == part.section) {
@@ -711,6 +861,41 @@ pub fn decode_fetched_part(mime_head: &[u8], body: &[u8]) -> (Vec<u8>, String, O
   (bytes, if kind.is_empty() { "application/octet-stream".into() } else { kind }, filename_of(&headers))
 }
 
+/// A message's HTML with its own pictures written into it, as `data:`, for a
+/// message that goes back into the composer. `parse_message` leaves a large
+/// picture to the file list, which is right for a reader and not here: a
+/// `cid:` in the composer names a part that no longer exists.
+pub fn html_with_pictures(raw: &[u8], html: &str) -> String {
+  if !html.contains("cid:") {
+    return html.to_string();
+  }
+  let (head, body) = split_head(raw);
+  let headers = parse_headers(head);
+  let mut leaves: Vec<Part<'_>> = Vec::new();
+  collect_leaves(&headers, body, "", None, &mut leaves, 0);
+  let mut out = html.to_string();
+  for part in &leaves {
+    let (kind, _) = content_type(&part.headers);
+    let Some(cid) = header(&part.headers, "content-id").map(|c| c.trim().trim_matches(|ch| ch == '<' || ch == '>').to_string()) else {
+      continue;
+    };
+    if !kind.starts_with("image/") || cid.is_empty() {
+      continue;
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(decode_bytes(part));
+    out = put_picture(&out, &cid, &format!("data:{kind};base64,{data}"));
+  }
+  out
+}
+
+/// `cid:<id>` in quotes, replaced by the picture itself. With the quotes, so
+/// that `image-1` does not match the start of `image-10`.
+pub fn put_picture(html: &str, cid: &str, data: &str) -> String {
+  html
+    .replace(&format!("\"cid:{cid}\""), &format!("\"{data}\""))
+    .replace(&format!("'cid:{cid}'"), &format!("'{data}'"))
+}
+
 /// One part of a raw message, by the section `parse_message` gave it: the
 /// decoded bytes, the type, and the file name. For a provider that cannot
 /// fetch one part on its own: EWS gives the whole message.
@@ -718,7 +903,7 @@ pub fn part_by_section(raw: &[u8], section: &str) -> Option<(Vec<u8>, String, Op
   let (head, body) = split_head(raw);
   let headers = parse_headers(head);
   let mut leaves: Vec<Part<'_>> = Vec::new();
-  collect_leaves(&headers, body, "", &mut leaves, 0);
+  collect_leaves(&headers, body, "", None, &mut leaves, 0);
   let part = leaves.into_iter().find(|p| p.section == section)?;
   let (kind, _) = content_type(&part.headers);
   let kind = if kind.is_empty() { "application/octet-stream".to_string() } else { kind };
@@ -761,6 +946,7 @@ mod tests {
       size: 40,
       disposition: String::new(),
       filename: None,
+      alternative: None,
     };
     let mut big = calendar.clone();
     big.section = "3".into();
@@ -876,8 +1062,8 @@ mod tests {
   #[test]
   fn the_plan_fetches_text_and_small_pictures_and_only_names_the_files() {
     let plan = plan_parts(&structure_parts(&structure()));
-    assert_eq!(plan.text.as_ref().map(|p| p.section.as_str()), Some("1.1"));
-    assert_eq!(plan.html.as_ref().map(|p| p.section.as_str()), Some("1.2"));
+    assert_eq!(plan.words.iter().map(|p| p.section.as_str()).collect::<Vec<_>>(), vec!["1.1", "1.2"]);
+    assert_eq!(plan.pieces.len(), 1);
     assert_eq!(plan.inline.iter().map(|p| p.section.as_str()).collect::<Vec<_>>(), vec!["2"]);
     assert_eq!(plan.attachments.len(), 1);
     assert_eq!(plan.attachments[0].section, "3");
@@ -908,7 +1094,7 @@ mod tests {
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].section, "1");
     let plan = plan_parts(&parts);
-    assert_eq!(plan.text.as_ref().map(|p| p.section.as_str()), Some("1"));
+    assert_eq!(plan.words.iter().map(|p| p.section.as_str()).collect::<Vec<_>>(), vec!["1"]);
   }
 
   const RAW: &str = "From: Ann <ann@x.test>\r\nSubject: =?utf-8?Q?Caf=C3=A9?=\r\nContent-Type: multipart/mixed; boundary=\"outer\"\r\n\r\n\
@@ -936,6 +1122,67 @@ mod tests {
     assert_eq!(names, vec!["notes.html"]);
   }
 
+  /// Words, a file, and words below the file, as Apple Mail sends them.
+  #[test]
+  fn the_words_below_a_file_are_part_of_the_message() {
+    let raw = "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nHere is the map.\r\n\
+--m\r\nContent-Type: application/pdf; name=\"map.pdf\"\r\n\r\nxx\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nCome at nine & bring gloves.\r\n\
+--m--\r\n";
+    let m = parse_message(raw.as_bytes());
+    assert_eq!(m.text.as_deref(), Some("Here is the map.\n\nCome at nine & bring gloves."));
+    assert_eq!(m.html, None);
+    assert_eq!(m.attachments.len(), 1);
+
+    // The same, with HTML around the file inside the alternative.
+    let raw = "Content-Type: multipart/alternative; boundary=\"a\"\r\n\r\n\
+--a\r\nContent-Type: text/plain\r\n\r\nHere is the map. Come at nine.\r\n\
+--a\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/html\r\n\r\n<html><body>Here is the map.</body></html>\r\n\
+--m\r\nContent-Type: application/pdf; name=\"map.pdf\"\r\n\r\nxx\r\n\
+--m\r\nContent-Type: text/html\r\n\r\n<html><head></head><body class=\"x\">Come at nine.</body></html>\r\n\
+--m--\r\n\
+--a--\r\n";
+    let m = parse_message(raw.as_bytes());
+    assert_eq!(m.text.as_deref(), Some("Here is the map. Come at nine."), "the text says it once");
+    assert_eq!(m.html.as_deref(), Some("<html><body>Here is the map.\n<br>\nCome at nine.</body></html>"));
+
+    // A list's footer under an HTML mail, and an attached mail whose words
+    // are its own.
+    let raw = "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: multipart/alternative; boundary=\"a\"\r\n\r\n\
+--a\r\nContent-Type: text/plain\r\n\r\nHello all\r\n\
+--a\r\nContent-Type: text/html\r\n\r\n<p>Hello all</p>\r\n\
+--a--\r\n\
+--m\r\nContent-Type: message/rfc822\r\n\r\nSubject: Old\r\n\r\nOld words\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nTo leave: <list@haveklub.example>\r\n\
+--m--\r\n";
+    let m = parse_message(raw.as_bytes());
+    assert_eq!(m.html.as_deref(), Some("<p>Hello all</p>\n<br>\n<div>To leave: &lt;list@haveklub.example&gt;</div>"));
+    assert_eq!(m.text.as_deref(), Some("Hello all\n\nTo leave: <list@haveklub.example>"));
+    assert_eq!(m.attachments.len(), 1);
+  }
+
+  #[test]
+  fn the_plan_fetches_the_words_below_a_file_too() {
+    let words = |kind: &str| {
+      list(vec![s("TEXT"), s(kind), list(vec![s("CHARSET"), s("UTF-8")]), Item::Nil, Item::Nil, s("7BIT"), Item::Num(20), Item::Num(1)])
+    };
+    let pdf = list(vec![s("APPLICATION"), s("PDF"), list(vec![s("NAME"), s("map.pdf")]), Item::Nil, Item::Nil, s("BASE64"), Item::Num(400)]);
+    let mixed = list(vec![words("HTML"), pdf, words("HTML"), s("MIXED")]);
+    let plan = plan_parts(&structure_parts(&list(vec![words("PLAIN"), mixed, s("ALTERNATIVE")])));
+    assert_eq!(plan.words.iter().map(|p| p.section.as_str()).collect::<Vec<_>>(), vec!["1", "2.1", "2.3"]);
+    assert_eq!(plan.pieces.len(), 1);
+    let fetched: HashMap<String, Vec<u8>> = [("1", "Map. Nine."), ("2.1", "<p>Map.</p>"), ("2.3", "<p>Nine.</p>")]
+      .into_iter()
+      .map(|(k, v)| (k.to_string(), v.as_bytes().to_vec()))
+      .collect();
+    let m = assemble(&plan, &fetched);
+    assert_eq!(m.html.as_deref(), Some("<p>Map.</p>\n<br>\n<p>Nine.</p>"));
+    assert_eq!(m.text.as_deref(), Some("Map. Nine."));
+  }
+
   #[test]
   fn text_html_inline_pictures_and_files_are_read_with_their_sections() {
     let m = parse_message(RAW.as_bytes());
@@ -956,6 +1203,45 @@ mod tests {
     assert_eq!(m.html.as_deref(), Some("<p>Hi <b>there</b></p>"));
     assert_eq!(m.text.as_deref(), Some("Hi there"));
     assert!(m.attachments.is_empty());
+  }
+
+  /// Apple Mail marks a picture inline, also in a message of plain text.
+  #[test]
+  fn a_picture_that_the_text_does_not_show_is_a_file() {
+    let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hi</p><img src=\"cid:Used%40x\">\r\n--b\r\nContent-Type: image/png; name=\"a.png\"\r\nContent-ID: <used@x>\r\nContent-Disposition: inline\r\n\r\nxx\r\n--b\r\nContent-Type: image/jpeg; name=\"photo.jpg\"\r\nContent-ID: <other@x>\r\nContent-Disposition: inline\r\n\r\nyy\r\n--b--\r\n";
+    let m = parse_message(raw.as_bytes());
+    assert_eq!(m.inline_images.keys().collect::<Vec<_>>(), vec!["used@x"]);
+    assert_eq!(m.attachments.iter().map(|a| a.filename.as_str()).collect::<Vec<_>>(), vec!["photo.jpg"]);
+
+    // The same when the server gives the parts one by one.
+    let part = |section: &str, kind: &str, cid: Option<&str>, name: Option<&str>| StructurePart {
+      section: section.into(),
+      kind: kind.into(),
+      content_id: cid.map(str::to_string),
+      encoding: "7bit".into(),
+      size: 2,
+      filename: name.map(str::to_string),
+      ..Default::default()
+    };
+    let plan = plan_parts(&[
+      part("1", "text/html", None, None),
+      part("2", "image/png", Some("used@x"), Some("a.png")),
+      part("3", "image/jpeg", Some("other@x"), Some("photo.jpg")),
+    ]);
+    let fetched = [("1", "<img src=\"cid:used@x\">"), ("2", "xx"), ("3", "yy")]
+      .into_iter()
+      .map(|(k, v)| (k.to_string(), v.as_bytes().to_vec()))
+      .collect();
+    let m = assemble(&plan, &fetched);
+    assert_eq!(m.inline_images.keys().collect::<Vec<_>>(), vec!["used@x"]);
+    assert_eq!(m.attachments.iter().map(|a| a.section.as_str()).collect::<Vec<_>>(), vec!["3"]);
+  }
+
+  #[test]
+  fn a_long_letter_keeps_its_html() {
+    let words = "<p>long</p>".repeat(60_000);
+    let m = parse_message(format!("Content-Type: text/html\r\n\r\n{words}").as_bytes());
+    assert_eq!(m.html.as_deref().map(str::len), Some(words.len()));
   }
 
   #[test]

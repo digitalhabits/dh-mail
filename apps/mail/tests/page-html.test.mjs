@@ -19,7 +19,7 @@
 import { Window } from "happy-dom";
 
 import { inertHtmlBody } from "@/lib/inert-html";
-import { coalesceQuillEmailParagraphs } from "@/lib/client-email-html";
+import { coalesceQuillEmailParagraphs, htmlToPlainText } from "@/lib/client-email-html";
 import { sanitizeHtmlForPage } from "@/lib/mail/email-allowlist";
 import { withoutTrailingSignature } from "@/lib/mail/outlook-compose";
 
@@ -94,4 +94,15 @@ suite(async () => {
     check("and keeps its links, words and inline styles", out.includes('href="https://choir.example/"') && out.includes("<strong>Thursdays</strong>") && out.includes("color:#666"), out);
     check("a picture with no allowed address keeps no address", !/src="x"/.test(out), out);
   }
+
+  // A body from another mail app, sent with nothing changed in it.
+  const bare = 'Dear Bo, see <b>this</b>.<br>Now.\n<p>Best,</p>Vera<ul><li>one</li></ul>';
+  const sentBody = coalesceQuillEmailParagraphs(bare);
+  check(
+    "words with no paragraph around them are sent",
+    /<p style="[^"]*">Dear Bo, see <b>this<\/b>\.<br>Now\.\s*<\/p><p style="[^"]*">Best,<\/p><p style="[^"]*">Vera<\/p><ul/.test(sentBody),
+    sentBody
+  );
+  const plain = htmlToPlainText(bare);
+  check("and are in the plain text", plain === "Dear Bo, see this.\nNow.\n\nBest,\n\nVera\n\none", JSON.stringify(plain));
 });

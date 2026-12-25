@@ -13,6 +13,7 @@ import {
 } from "@/lib/mail/storage-keys";
 import * as React from "react";
 
+import { bodyHasContent } from "@/lib/client-email-html";
 import { ChevronDown, ChevronUp, Reply, SendHorizontal, ExternalLink, Trash2, X } from "lucide-react";
 
 import { DraftAssistNotes } from "@/components/mail/team-layer";
@@ -837,7 +838,7 @@ function ComposerSendBar({
     removeAttach,
     replyEditorHandle,
     fromAccount,
-    replyText,
+    reply,
     send,
     sendForward,
     sending,
@@ -851,7 +852,7 @@ function ComposerSendBar({
     !sending &&
     emailsOfRecipients(toList).length > 0 &&
     attachmentsReady &&
-    (forwarding || Boolean(replyText.trim()) || attachItems.length > 0);
+    (forwarding || bodyHasContent(reply) || attachItems.length > 0);
   return (
     /* The card's foot: an ordinary row under the letter, which scrolls
        above it (useComposerMoreBelow). */
@@ -920,7 +921,7 @@ function ComposerSendBar({
                         sending ||
                         !emailsOfRecipients(toList).length ||
                         !attachmentsReady ||
-                        (!replyText.trim() && !attachItems.length),
+                        (!bodyHasContent(reply) && !attachItems.length),
                       onSelect: () =>
                         void send(undefined, { updateRecords: true }),
                     },
@@ -947,7 +948,7 @@ function ComposerSendBar({
                         handingOver ||
                         !emailsOfRecipients(toList).length ||
                         !attachmentsReady ||
-                        (!replyText.trim() && !attachItems.length),
+                        (!bodyHasContent(reply) && !attachItems.length),
                       onSelect: () => void openInOutlook(),
                     },
                   ]

@@ -366,7 +366,9 @@ function AttachmentPreviewBody({
    */
   const [zoom, setZoom] = React.useState(1);
   const zoomRef = React.useRef(zoom);
-  zoomRef.current = zoom;
+  React.useInsertionEffect(() => {
+    zoomRef.current = zoom;
+  });
   /**
    * Drawn here when the host has pdf.js (the desktop app), so the pages
    * answer the zoom. Otherwise the browser's own viewer, in a frame, which

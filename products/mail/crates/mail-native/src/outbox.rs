@@ -75,10 +75,14 @@ pub const STUCK_AFTER_MS: i64 = 10 * 60 * 1000;
 ///
 /// A worker takes a message before it sends it, and lets go if the send
 /// fails. Nothing lets go if the process dies mid-send, so a claim also
-/// grows old: after this, another worker may take the message on. Long
+/// grows old: after this, the send counts as cut off, and the message as
+/// `unconfirmed` (`outbox_note_interrupted`). Long
 /// enough for a big message on a slow line to go, short enough that a
 /// crash does not leave a reply sitting there for the afternoon.
 pub const CLAIM_STALE_MS: i64 = 5 * 60 * 1000;
+
+/// Said on a message whose send was cut off (`outbox_note_interrupted`).
+const INTERRUPTED: &str = "Mail stopped while it sent this message. Check Sent before you send it again.";
 
 /// The `claimed_at` value of a row that the server took, when the store
 /// could not delete the row. A claim with this value never runs out.
@@ -273,6 +277,10 @@ impl MailDb {
     include_unconfirmed: bool,
   ) -> DbResult<Vec<(OutboxRow, String)>> {
     self.outbox_retry_unrecorded();
+    // Not marked is not due either: a claim that is still there keeps it back.
+    if let Err(e) = self.outbox_note_interrupted(account, now) {
+      log::warn!("[mail-outbox] could not mark the sends that were cut off: {e}");
+    }
     let unrecorded = self.outbox_unrecorded.locked().clone();
     let conn = self.conn_mut();
     // Rows with the sent mark went out. Remove them now if the store lets us.
@@ -284,14 +292,14 @@ impl MailDb {
     }
     let provider_clause = match provider {
       Some("gmail") | None => "(provider IS NULL OR provider = 'gmail')",
-      Some(_) => "provider = ?5",
+      Some(_) => "provider = ?4",
     };
     let unconfirmed_clause = if include_unconfirmed { "" } else { " AND unconfirmed = 0" };
     let sql = format!(
       "{OUTBOX_SELECT}, raw FROM outbox
        WHERE account_email = ?1 AND send_at <= ?2 AND failed_at IS NULL
-         AND (claimed_at IS NULL OR claimed_at <= ?3)
-         AND NOT (send_at > created_at AND send_at < ?4)
+         AND claimed_at IS NULL
+         AND NOT (send_at > created_at AND send_at < ?3)
          AND {provider_clause}{unconfirmed_clause}
        ORDER BY send_at, id"
     );
@@ -299,18 +307,41 @@ impl MailDb {
     let mut stmt = conn.prepare(&sql)?;
     let mut due: Vec<(OutboxRow, String)> = match provider {
       Some(p) if p != "gmail" => stmt
-        .query_map(params![account, now, now - CLAIM_STALE_MS, late_before, p], |r| {
+        .query_map(params![account, now, late_before, p], |r| {
           Ok((read_row(r)?, r.get::<_, String>(OUTBOX_RAW_COL)?))
         })?
         .collect::<Result<_, _>>()?,
       _ => stmt
-        .query_map(params![account, now, now - CLAIM_STALE_MS, late_before], |r| {
+        .query_map(params![account, now, late_before], |r| {
           Ok((read_row(r)?, r.get::<_, String>(OUTBOX_RAW_COL)?))
         })?
         .collect::<Result<_, _>>()?,
     };
     due.retain(|(row, _)| !unrecorded.contains(&row.id));
     Ok(due)
+  }
+
+  /// Mark the messages whose send was cut off, and answer them.
+  ///
+  /// A claim that grew old means that the app stopped in the middle of the
+  /// send. The server may have the message, and nothing here knows. So it is
+  /// `unconfirmed`, as after a lost answer: Exchange and Outlook look in Sent
+  /// before they send it again, and for Gmail the reader decides.
+  pub fn outbox_note_interrupted(&self, account: &str, now: i64) -> DbResult<Vec<OutboxRow>> {
+    let conn = self.conn_mut();
+    let ids: Vec<i64> = conn
+      .prepare(
+        "UPDATE outbox SET unconfirmed = 1, last_error = ?3, claimed_at = NULL
+         WHERE account_email = ?1 AND claimed_at <= ?2 AND failed_at IS NULL
+         RETURNING id",
+      )?
+      .query_map(params![account, now - CLAIM_STALE_MS, INTERRUPTED], |r| r.get(0))?
+      .collect::<Result<_, _>>()?;
+    drop(conn);
+    if ids.is_empty() {
+      return Ok(Vec::new());
+    }
+    Ok(self.outbox_list(account)?.into_iter().filter(|r| ids.contains(&r.id)).collect())
   }
 
   /// Atomically claim and return due rows for a JS-driven worker (Exchange or
@@ -518,7 +549,8 @@ impl MailDb {
            attempts = 0,
            last_error = NULL,
            claimed_at = NULL,
-           unconfirmed = CASE WHEN provider IS NULL OR provider = 'gmail' THEN 0 ELSE unconfirmed END
+           unconfirmed = CASE WHEN provider IS NULL OR provider = 'gmail' THEN 0
+                              WHEN claimed_at IS NOT NULL THEN 1 ELSE unconfirmed END
        WHERE id = ?1 AND account_email = ?2 AND (claimed_at IS NULL OR claimed_at <> ?4)",
       params![id, account, now_ms(), SENT_MARK],
     )?;
@@ -581,7 +613,7 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
   })
 }
 
-/// What a held message says: its words and its Cc, read from its source.
+/// What a held message says: its words, its Cc and its Bcc, read from its source.
 ///
 /// Works for both MIME sources (Gmail, Exchange) and JSON send payloads
 /// (Outlook).
@@ -589,24 +621,44 @@ pub fn outbox_words(raw: &str) -> Value {
   if raw.trim_start().starts_with('{') {
     if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
       let text = parsed.get("body").and_then(|v| v.as_str()).unwrap_or("");
-      let html = parsed.get("html").and_then(|v| v.as_str());
-      let cc: Vec<String> = parsed
-        .get("cc")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default();
-      return json!({ "text": text, "html": html, "cc": cc });
+      // With its pictures back in the text: see `mime::html_with_pictures`.
+      let files = parsed.get("attachments").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+      let with_pictures = |html: &str| {
+        files.iter().fold(html.to_string(), |html, a| {
+          let text = |name: &str| a.get(name).and_then(|v| v.as_str());
+          match (text("contentId"), text("mimeType"), text("contentBase64")) {
+            (Some(cid), Some(kind), Some(data)) => {
+              let clean: String = data.chars().filter(|c| !c.is_whitespace()).collect();
+              crate::mime::put_picture(&html, cid, &format!("data:{kind};base64,{clean}"))
+            }
+            _ => html,
+          }
+        })
+      };
+      let html = parsed.get("html").and_then(|v| v.as_str()).map(&with_pictures);
+      let list = |name: &str| -> Vec<String> {
+        let items = parsed.get(name).and_then(|v| v.as_array());
+        items.map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+      };
+      // An Outlook message has its signature and its quote put on at the
+      // send. They go back beside the words, for Edit to put on.
+      let signed = parsed.get("includeSignature").and_then(|v| v.as_bool()) == Some(false);
+      return json!({
+        "text": text, "html": html, "cc": list("cc"), "bcc": list("bcc"),
+        "unsigned": !signed,
+        "signatureHtml": parsed.get("signatureHtml").and_then(|v| v.as_str()),
+        "appendixHtml": parsed.get("appendixHtml").and_then(|v| v.as_str()).map(&with_pictures),
+      });
     }
   }
   let parsed = crate::mime::parse_message(raw.as_bytes());
-  let cc: Vec<String> = crate::imap::header(&parsed.headers, "cc")
-    .map(crate::imap::parse_address_list)
-    .unwrap_or_default()
-    .into_iter()
-    .map(|m| m.email)
-    .filter(|e| !e.is_empty())
-    .collect();
-  json!({ "text": parsed.text.unwrap_or_default(), "html": parsed.html, "cc": cc })
+  let people = |name: &str| -> Vec<String> {
+    let list = crate::imap::header(&parsed.headers, name).map(crate::imap::parse_address_list).unwrap_or_default();
+    list.into_iter().map(|m| m.email).filter(|e| !e.is_empty()).collect()
+  };
+  let (cc, bcc) = (people("cc"), people("bcc"));
+  let html = parsed.html.map(|html| crate::mime::html_with_pictures(raw.as_bytes(), &html));
+  json!({ "text": parsed.text.unwrap_or_default(), "html": html, "cc": cc, "bcc": bcc })
 }
 
 /// The files a held message carries, whole, for Unschedule or Edit.
@@ -643,9 +695,12 @@ pub fn outbox_attachments(raw: &str) -> Value {
   }
   let bytes = raw.as_bytes();
   let parsed = crate::mime::parse_message(bytes);
+  // A picture in the text goes back with the words, not here as well.
+  let html = parsed.html.clone().unwrap_or_default();
   let files: Vec<Value> = parsed
     .attachments
     .iter()
+    .filter(|part| !part.content_id.as_deref().is_some_and(|cid| html.contains(&format!("cid:{cid}"))))
     .filter_map(|part| {
       let (data, kind, name) = crate::mime::part_by_section(bytes, &part.section)?;
       Some(json!({
@@ -669,6 +724,8 @@ pub fn row_json(row: &OutboxRow) -> Value {
 
 #[cfg(test)]
 mod tests {
+  use base64::Engine;
+
   use super::*;
 
   #[test]
@@ -700,11 +757,12 @@ mod tests {
 
   #[test]
   fn a_held_message_says_its_words_and_cc() {
-    let raw = "From: Vera <vera@example.com>\r\nTo: ann@x.test\r\nCc: Bo <bo@x.test>\r\nSubject: Later\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVqIGFsbGU=\r\n--b\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n<p>Hej alle</p>\r\n--b--\r\n";
+    let raw = "From: Vera <vera@example.com>\r\nTo: ann@x.test\r\nCc: Bo <bo@x.test>\r\nBcc: cy@x.test, Di <di@x.test>\r\nSubject: Later\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVqIGFsbGU=\r\n--b\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n<p>Hej alle</p>\r\n--b--\r\n";
     let words = outbox_words(raw);
     assert_eq!(words["text"], "Hej alle");
     assert!(words["html"].as_str().unwrap_or("").contains("<p>Hej alle</p>"));
     assert_eq!(words["cc"], json!(["bo@x.test"]));
+    assert_eq!(words["bcc"], json!(["cy@x.test", "di@x.test"]));
     let db = MailDb::open_in_memory().unwrap();
     let id = db.outbox_enqueue("vera@example.com", None, &["ann@x.test".into()], raw, "Later", &["ann@x.test".into()], Some(now_ms() + 60_000), None).unwrap();
     assert_eq!(db.outbox_source("vera@example.com", id).unwrap().as_deref(), Some(raw));
@@ -731,6 +789,63 @@ mod tests {
     // "Step one." in base64.
     assert_eq!(files[0]["contentBase64"], "U3RlcCBvbmUu");
     assert_eq!(outbox_attachments("Subject: none\r\n\r\nJust words.\r\n"), json!([]));
+  }
+
+  #[test]
+  fn a_held_message_gives_its_pictures_back_in_the_text() {
+    // The second is larger than a reader takes into the text. In the
+    // composer every picture must be there.
+    let big = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 2_000_000]);
+    let raw = [
+      "From: Vera <vera@example.com>\r\nTo: ann@x.test\r\nSubject: Later\r\nMIME-Version: 1.0\r\n",
+      "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n--m\r\nContent-Type: multipart/related; boundary=\"r\"\r\n\r\n",
+      "--r\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n<p>Look</p><img src=\"cid:p-1\"><img src=\"cid:p-10\">\r\n",
+      "--r\r\nContent-Type: image/png; name=\"a.png\"\r\nContent-ID: <p-1>\r\nContent-Disposition: inline; filename=\"a.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n",
+      "--r\r\nContent-Type: image/png; name=\"b.png\"\r\nContent-ID: <p-10>\r\nContent-Disposition: inline; filename=\"b.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+      &big,
+      "\r\n--r--\r\n--m\r\nContent-Type: image/png; name=\"c.png\"\r\nContent-Disposition: attachment; filename=\"c.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAwQF\r\n--m--\r\n",
+    ]
+    .concat();
+    let words = outbox_words(&raw);
+    let html = words["html"].as_str().unwrap();
+    assert!(html.contains("\"data:image/png;base64,AAEC\""));
+    assert!(html.contains(&format!("\"data:image/png;base64,{big}\"")));
+    assert!(!html.contains("cid:"));
+    // And not in the strip as well: only the file is there.
+    let files = outbox_attachments(&raw);
+    let names: Vec<_> = files.as_array().unwrap().iter().map(|f| f["filename"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["c.png"]);
+
+    // The same for a message that waits for Outlook.
+    let payload = json!({
+      "body": "Look", "html": "<p>Look</p><img src=\"cid:p-1\">",
+      "attachments": [
+        { "filename": "a.png", "mimeType": "image/png", "contentBase64": "AAEC", "contentId": "p-1" },
+        { "filename": "c.png", "mimeType": "image/png", "contentBase64": "AwQF" },
+      ],
+    })
+    .to_string();
+    assert_eq!(outbox_words(&payload)["html"], "<p>Look</p><img src=\"data:image/png;base64,AAEC\">");
+    assert_eq!(outbox_attachments(&payload).as_array().unwrap().len(), 1);
+  }
+
+  /// Outlook puts the signature and the quote on at the send. Edit takes the
+  /// message out of the outbox, so it must get them from here.
+  #[test]
+  fn a_message_for_outlook_says_what_goes_on_at_the_send() {
+    let payload = json!({
+      "body": "Hi", "html": "<p>Hi</p>", "cc": ["bo@x.test"], "bcc": ["cy@x.test"],
+      "includeSignature": true, "signatureHtml": "<p>Vera</p>",
+      "appendixHtml": "<blockquote>Before<img src=\"cid:q\"></blockquote>",
+      "attachments": [{ "filename": "q.png", "mimeType": "image/png", "contentBase64": "AAEC", "contentId": "q" }],
+    });
+    let words = outbox_words(&payload.to_string());
+    assert_eq!(words["bcc"], json!(["cy@x.test"]));
+    assert_eq!(words["unsigned"], true);
+    assert_eq!(words["signatureHtml"], "<p>Vera</p>");
+    assert_eq!(words["appendixHtml"], "<blockquote>Before<img src=\"data:image/png;base64,AAEC\"></blockquote>");
+    let plain = outbox_words(&json!({ "body": "Hi", "includeSignature": false }).to_string());
+    assert_eq!(plain["unsigned"], false);
   }
 
   #[test]
@@ -818,17 +933,41 @@ mod tests {
     assert_eq!(db.outbox_due("vera@example.com", now_ms()).unwrap().len(), 1);
 
     // A claim nobody let go of — the process died mid-send — is believed
-    // for a while and then is not.
+    // for a while. After that the message may have gone or not, so it is
+    // not sent again by itself: Sent is looked at first.
     assert!(db.outbox_claim(id, now).unwrap());
     assert!(db.outbox_due("vera@example.com", now + CLAIM_STALE_MS - 1).unwrap().is_empty());
-    assert_eq!(db.outbox_due("vera@example.com", now + CLAIM_STALE_MS).unwrap().len(), 1);
-    assert!(db.outbox_claim(id, now + CLAIM_STALE_MS).unwrap());
+    assert!(db.outbox_due("vera@example.com", now + CLAIM_STALE_MS).unwrap().is_empty());
+    let left = &db.outbox_list("vera@example.com").unwrap()[0];
+    assert!(left.unconfirmed && left.last_error.as_deref().is_some_and(|e| e.contains("Check Sent")));
+    // The reader looked, and asks for it to go again.
+    assert!(db.outbox_send_now("vera@example.com", id).unwrap());
+    assert_eq!(db.outbox_due("vera@example.com", now_ms()).unwrap().len(), 1);
 
     // Sent, and gone.
     db.outbox_done(id).unwrap();
     assert!(db.outbox_list("vera@example.com").unwrap().is_empty());
   }
   const ME: &str = "reader@example.com";
+
+  /// The app stopped in the middle of an Exchange send. The next worker gets
+  /// the message with `unconfirmed`, so it looks in Sent before it sends.
+  #[test]
+  fn a_send_that_was_cut_off_is_checked_before_it_goes_again() {
+    let db = MailDb::open_in_memory().unwrap();
+    let extra = OutboxExtra { provider: Some("exchange"), rfc_message_id: Some("<cut@example.com>"), ..Default::default() };
+    let to = ["friend@example.org".to_string()];
+    let id = db.outbox_enqueue_with(ME, None, &to, "raw", "Hello", &[], None, None, extra).unwrap();
+    let now = now_ms();
+    assert!(!db.outbox_take_due(ME, "exchange", now).unwrap()[0].0.unconfirmed);
+    let taken = db.outbox_take_due(ME, "exchange", now + CLAIM_STALE_MS + 1).unwrap();
+    assert_eq!(taken.len(), 1);
+    assert!(taken[0].0.unconfirmed);
+    // Send now, while that try may still be on its way: look first as well.
+    db.outbox_clear_unconfirmed(ME, id).unwrap();
+    assert!(db.outbox_send_now(ME, id).unwrap());
+    assert!(db.outbox_take_due(ME, "exchange", now_ms()).unwrap()[0].0.unconfirmed);
+  }
 
   fn refuse(db: &MailDb, what: &str) {
     db.conn_mut()

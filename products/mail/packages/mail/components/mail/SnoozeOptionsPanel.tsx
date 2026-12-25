@@ -247,7 +247,9 @@ function TimedOptionsEditor({
   const t = useMailT();
   const { options, customised } = useTimedOptions(store);
   const optionsRef = React.useRef(options);
-  optionsRef.current = options;
+  React.useInsertionEffect(() => {
+    optionsRef.current = options;
+  });
 
   /** Why the last change to a row was refused. */
   const [notice, setNotice] = React.useState<{ id: string; text: string } | null>(null);

@@ -75,6 +75,14 @@ async function main() {
     assert(!/\bYou\b/.test(text().replace("Can we move", "")), "not as You");
     pass("our own message is named by its address, not You");
 
+    await draw({ key: "n1", message: { ...FROM_MERLE, bodyText: "", notLoaded: "body" } });
+    assert(document.querySelector("[role=status]")?.textContent.includes("Could not load this message"), "an unread body says so");
+    await draw({ key: "n2", message: { ...FROM_MERLE, notLoaded: "files" } });
+    assert(text().includes("Could not load the files") && text().includes("Can we move to Thursday?"), "so do unread files");
+    await draw({ key: "n3", message: FROM_MERLE });
+    assert(!text().includes("Could not load"), "a message that came whole does not");
+    pass("a message says when its words or its files could not be read");
+
     // A sender's first message in a thread shows the address it came from:
     // the address alone, and with the name where the line names the sender.
     const line = () => document.querySelector("p[title]")?.textContent ?? "";

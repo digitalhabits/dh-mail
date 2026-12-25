@@ -65,13 +65,23 @@ export function useSendLaunch({
   paneAliveRef,
   putBackFromOutbox,
   readableAttachments,
+  restoreArmedSendAt,
   setArmedSendAt,
   setOutbox,
   setThread,
   threadId,
 }: Pick<ReturnType<typeof useSendOutbox>, "dispatchOutboxSend" | "paneAliveRef" | "putBackFromOutbox" | "setOutbox"> &
-  Pick<ReturnType<typeof useSendSchedule>, "setArmedSendAt"> &
+  Pick<ReturnType<typeof useSendSchedule>, "restoreArmedSendAt" | "setArmedSendAt"> &
   Pick<ThreadSendInput, "account" | "closeComposer" | "closeFloatingCardRef" | "floating" | "handOverComposer" | "handsOverSend" | "loadScheduled" | "mode" | "readableAttachments" | "setThread" | "threadId">) {
+  /** The words back in this reply box, with what they replace and their time. */
+  const putBackHere = React.useCallback(
+    (launch: SendLaunch) => {
+      putBackFromOutbox(launch.localId, launch.entry, launch.original);
+      // A forward takes its time from the menu only (sendForward).
+      restoreArmedSendAt((launch.entry.forward ? null : launch.entry.request.sendAt) ?? null, Boolean(launch.original));
+    },
+    [putBackFromOutbox, restoreArmedSendAt]
+  );
   /**
    * How this pane runs a launch.
    *
@@ -99,18 +109,20 @@ export function useSendLaunch({
       dispatch: (launch) => void dispatchOutboxSend(launch.localId, launch.entry),
       putBack: (launch) => {
         if (handed && !paneAliveRef.current) putBackDetached(launch);
-        else putBackFromOutbox(launch.localId, launch.entry);
+        else putBackHere(launch);
       },
       scheduledChanged: () => void loadScheduled(),
       closeCard: () => closeFloatingCardRef.current(),
     }),
-    [closeComposer, closeFloatingCardRef, dispatchOutboxSend, loadScheduled, paneAliveRef, putBackFromOutbox, setArmedSendAt, setOutbox, setThread]
+    [closeComposer, closeFloatingCardRef, dispatchOutboxSend, loadScheduled, paneAliveRef, putBackHere, setArmedSendAt, setOutbox, setThread]
   );
 
   /* Through a ref: `deliver` is in the dependency list of Send, and the
      list of files is a new one on each render. */
   const readableRef = React.useRef(readableAttachments);
-  readableRef.current = readableAttachments;
+  React.useInsertionEffect(() => {
+    readableRef.current = readableAttachments;
+  });
 
   const deliver = React.useCallback<Deliver>(
     (made) => {
@@ -140,7 +152,7 @@ export function useSendLaunch({
         if (result === "unknown") {
           // Nobody can say who has the message, so this window does not
           // send it. The words go back on screen, with the reason.
-          putBackFromOutbox(launch.localId, launch.entry);
+          putBackHere(launch);
           toast.error(mailSay("handedSendUnknown"), { duration: 60_000 });
           return;
         }
@@ -149,7 +161,7 @@ export function useSendLaunch({
         runSendLaunch(launch, paneOps(false));
       })();
     },
-    [account, closeFloatingCardRef, handOverComposer, handsOverSend, paneOps, putBackFromOutbox, threadId]
+    [account, closeFloatingCardRef, handOverComposer, handsOverSend, paneOps, putBackHere, threadId]
   );
 
   /* The newest of each, for the taker that the effect registers one time. */
@@ -158,17 +170,19 @@ export function useSendLaunch({
     putBack: (_launch: SendLaunch): void => {},
     composerOpen: (): boolean => false,
   });
-  takerRef.current = {
-    take: (launch) => {
-      // A message is being written here. The count runs with no bubble,
-      // and this box is not touched (`detachedSendOps`).
-      if (mode) return false;
-      runSendLaunch(launch, paneOps(true));
-      return true;
-    },
-    putBack: (launch) => putBackFromOutbox(launch.localId, launch.entry),
-    composerOpen: () => Boolean(mode),
-  };
+  React.useInsertionEffect(() => {
+    takerRef.current = {
+      take: (launch) => {
+        // A message is being written here. The count runs with no bubble,
+        // and this box is not touched (`detachedSendOps`).
+        if (mode) return false;
+        runSendLaunch(launch, paneOps(true));
+        return true;
+      },
+      putBack: (launch) => putBackHere(launch),
+      composerOpen: () => Boolean(mode),
+    };
+  });
   React.useEffect(() => {
     // The card and the reply window hold one message. They take no other.
     if (floating) return;

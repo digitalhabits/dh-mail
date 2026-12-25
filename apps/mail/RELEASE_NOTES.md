@@ -1,5 +1,33 @@
 ## What is new
 
+**No lost words, files or messages in 0.14.15**
+
+*Sending*
+- A send that was cut off does not go twice. Mail looks in Sent first, or asks you.
+- A message that waits, and a reply draft, keep their Bcc, their files and their pictures when you edit them.
+- A picture in the text is sent. Send stops and tells you when a part cannot go.
+- A large file on Outlook is sent.
+- A new message that starts with the same words as an earlier one is not deleted as already sent.
+- Forward keeps a half-written reply.
+
+*Scheduled messages on Outlook*
+- Send now, Change time and Unschedule work on Outlook.com.
+- A scheduled message does not fill the reply box, and is not listed in Drafts.
+- The row under a scheduled message is easier to read.
+
+*Reading*
+- Words below an attached file are shown.
+- A picture or a long text that was left out before is shown, or listed as a file.
+- A message tells you when it, or its files, could not be loaded.
+- When someone sends the same message twice, you see both.
+
+*Archive, delete and sync*
+- On Outlook, Archive and Delete leave your sent replies in Sent.
+- Archive leaves the replies that a pause hides, so you see them after the pause.
+- Changes that you make in Gmail on another device arrive after a pause in the sync.
+- Drafts lists the drafts on the mail server from the start. A draft that you sent or discarded does not come back.
+- Long lists of recipients scroll and sort. A right-click on a draft opens a menu.
+
 **Sent sync and draft window fixes in 0.14.14**
 - After you send on Exchange or Outlook, Mail checks Sent Items again until your sent message appears.
 - Exchange now checks Sent Items every minute instead of every five minutes.

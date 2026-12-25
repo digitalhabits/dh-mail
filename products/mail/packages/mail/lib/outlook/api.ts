@@ -84,6 +84,8 @@ export async function getOutlookProfile(
 
 export const MESSAGE_LIST_SELECT = [
   "id",
+  // Which folder it is in: an action on a conversation leaves Sent alone.
+  "parentFolderId",
   "conversationId",
   "subject",
   "bodyPreview",
@@ -484,7 +486,22 @@ export async function listOutlookDraftMessages(
 }
 
 /**
- * The unsent replies Outlook holds for a conversation, newest last.
+ * The MAPI property that holds a message back until a time.
+ *
+ * `PidTagDeferredSendTime`, named the way Graph names extended properties:
+ * the type, then the tag. Exchange keeps the message in Drafts and sends it
+ * itself when the time comes, so the machine that wrote it can be shut.
+ *
+ * There is no equivalent on Gmail — see `sendMailMessage`.
+ */
+export const DEFERRED_SEND_TIME = "SystemTime 0x3FEF";
+
+/** The `$expand` that brings the property along, for `deferredSendTimeOf`. */
+export const WITH_DEFERRED_SEND_TIME = `singleValueExtendedProperties($filter=id eq '${DEFERRED_SEND_TIME}')`;
+
+/**
+ * The unsent replies Outlook holds for a conversation, newest last. A
+ * scheduled message is among them: `deferredSendTimeOf` tells which one is.
  *
  * Asked for on its own rather than picked out of a page of messages: a draft
  * only turns up in a page that happens to cover it, and the reader's draft is
@@ -498,6 +515,7 @@ export async function listOutlookConversationDrafts(
   const params = new URLSearchParams({
     $filter: `conversationId eq '${escaped}' and isDraft eq true`,
     $select: `${MESSAGE_LIST_SELECT},body`,
+    $expand: WITH_DEFERRED_SEND_TIME,
     $top: "10",
   });
   const data = await graphFetch<{ value?: GraphMessage[] }>(
@@ -875,16 +893,33 @@ export async function getOutlookMessageTimes(
 }
 
 /**
- * Move every message in a conversation (best-effort per message).
- * `destinationId` is a well-known name or a user folder id. Answers how many
- * messages the conversation had: none means it is gone from the mailbox.
+ * Move the messages of a conversation that `pick` names (best-effort per
+ * message). Callers use `moveOutlookThread` (lib/mail/outlook-thread-move.ts),
+ * which knows what each action takes. `destinationId` is a well-known name or
+ * a user folder id. Answers how many messages the conversation has: none
+ * means it is gone from the mailbox.
  */
 export async function moveOutlookConversation(
   accessToken: string,
   conversationId: string,
-  destinationId: string
+  destinationId: string,
+  pick: (messages: GraphMessage[]) => GraphMessage[]
 ): Promise<number> {
+  // All of it first: what goes depends on where the others are.
+  const all = new Map<string, GraphMessage>();
   let beforeReceivedAt: string | undefined;
+  for (;;) {
+    const page = await listConversationMessages(accessToken, conversationId, {
+      top: 50,
+      beforeReceivedAt,
+    });
+    for (const m of page.messages) all.set(m.id, m);
+    if (!page.hasOlder || page.messages.length === 0) break;
+    beforeReceivedAt =
+      page.messages[0].receivedDateTime || page.messages[0].sentDateTime;
+    if (!beforeReceivedAt) break;
+  }
+  const picked = pick([...all.values()]);
   /*
     A move that failed must be said to have failed.
 
@@ -896,20 +931,13 @@ export async function moveOutlookConversation(
     half-done move finds some messages moved by the earlier attempt.
   */
   let failed = 0;
-  let total = 0;
+  const total = picked.length;
   // The status of every failure, when each had one: a queued move tells a
   // refusal from a lost network by it (outlook-queue.ts).
   const statuses: (number | undefined)[] = [];
-  for (;;) {
-    const page = await listConversationMessages(accessToken, conversationId, {
-      top: 50,
-      beforeReceivedAt,
-    });
-    total += page.messages.length;
+  for (let i = 0; i < picked.length; i += 50) {
     const results = await Promise.allSettled(
-      page.messages.map((m) =>
-        moveOutlookMessage(accessToken, m.id, destinationId)
-      )
+      picked.slice(i, i + 50).map((m) => moveOutlookMessage(accessToken, m.id, destinationId))
     );
     for (const r of results) {
       if (r.status === "rejected") {
@@ -920,10 +948,6 @@ export async function moveOutlookConversation(
         }
       }
     }
-    if (!page.hasOlder || page.messages.length === 0) break;
-    beforeReceivedAt =
-      page.messages[0].receivedDateTime || page.messages[0].sentDateTime;
-    if (!beforeReceivedAt) break;
   }
   if (failed) {
     const err = new Error(
@@ -932,7 +956,7 @@ export async function moveOutlookConversation(
     if (statuses.every((s) => s != null)) err.status = statuses[0];
     throw err;
   }
-  return total;
+  return all.size;
 }
 
 /** A message in a folder's delta reply, or the id of one that left it. */

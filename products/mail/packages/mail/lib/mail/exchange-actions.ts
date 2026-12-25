@@ -34,6 +34,7 @@ import {
 import { noteExchangeItemMoved } from "@/lib/mail/exchange-moved-ids";
 import { asRow, cancelExchangeInverse, queueExchangeAction, QUEUED_EXCHANGE_KINDS, relabel } from "@/lib/mail/exchange-queue";
 import { wakeExchangeSync } from "@/lib/mail/exchange-sync";
+import { heldBackIds } from "@/lib/mail/held-back";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { notifySyncChanged } from "@/lib/mail/local-store";
 import { resolveMailProvider } from "@/lib/mail/providers";
@@ -245,8 +246,11 @@ export async function exchangeThreadAction(
   if (QUEUED_EXCHANGE_KINDS.has(kind) && (await cancelExchangeInverse(email, threadId, kind, payload))) return;
   const rows = (await mailStore().messages.thread(email, threadId)) as Row[];
   const place = placeOf(await readExchangeFolders(email), rows);
-  const items = itemsFor(kind, place, payload);
-  if (!items.length) {
+  const about = itemsFor(kind, place, payload);
+  // A reply that a pause hides stays where it is.
+  const held = await heldBackIds(email, threadId, kind);
+  const items = held.length ? about.filter((r) => !held.includes(r.messageId)) : about;
+  if (!items.length && !held.length) {
     const sentCopy = sentItemsToCopyToInbox(kind, place, payload);
     if (!sentCopy) return;
     try {
@@ -258,6 +262,7 @@ export async function exchangeThreadAction(
     }
     return;
   }
+  if (!items.length) return;
   if (QUEUED_EXCHANGE_KINDS.has(kind)) {
     const target = targetFor(kind, place, payload);
     await queueExchangeAction({

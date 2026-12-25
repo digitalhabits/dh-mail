@@ -230,14 +230,26 @@ function foldLinked(rows: MailThreadSummary[]): MailThreadSummary[] {
  * addresses) gave it a new one. Jo's one reply came in to KU's Exchange and
  * to the Gmail with two, and the thread showed it twice (Ulrik, 2026-12-03).
  * So a copy is also the same message when the sender, the moment (within
- * two minutes) and the start of the words are the same (`lookAlikeKey`).
+ * two minutes) and the start of the words are the same (`lookAlikeKey`),
+ * and it is in another mailbox. Two in one mailbox are two messages: a
+ * person who sends a letter again a minute later, corrected or with the file
+ * this time, starts it with the same words, and the second was not shown.
+ * They are one only if nothing in them differs.
  */
 export function dedupeMessagesByRfcId<
-  T extends { id: string; rfcMessageId?: string; fromEmail?: string; sentAt?: string | null; bodyText?: string },
+  T extends {
+    id: string;
+    rfcMessageId?: string;
+    fromEmail?: string;
+    sentAt?: string | null;
+    bodyText?: string;
+    account?: string;
+    attachments?: { filename: string; size?: number }[];
+  },
 >(messages: T[]): T[] {
   const seen = new Set<string>();
-  /** Words-and-sender key → the send times already kept with it. */
-  const lookAlikes = new Map<string, number[]>();
+  /** Words-and-sender key → the messages kept with it, and where each one's copies are. */
+  const lookAlikes = new Map<string, { at: number; whole: string; mailboxes: Set<string> }[]>();
   const out: T[] = [];
   for (const message of messages) {
     const rfcId = message.rfcMessageId?.trim().toLowerCase();
@@ -248,8 +260,17 @@ export function dedupeMessagesByRfcId<
     const at = message.sentAt ? Date.parse(message.sentAt) : NaN;
     if (key && !Number.isNaN(at)) {
       const kept = lookAlikes.get(key) ?? [];
-      if (kept.some((t) => Math.abs(t - at) <= LOOK_ALIKE_MS)) continue;
-      kept.push(at);
+      const mailbox = message.account?.trim().toLowerCase() ?? "";
+      const whole = wholeOf(message);
+      // One copy for each mailbox: a second there is another message.
+      const same = kept.find(
+        (k) => Math.abs(k.at - at) <= LOOK_ALIKE_MS && (k.whole === whole || !k.mailboxes.has(mailbox))
+      );
+      if (same) {
+        same.mailboxes.add(mailbox);
+        continue;
+      }
+      kept.push({ at, whole, mailboxes: new Set([mailbox]) });
       lookAlikes.set(key, kept);
     }
     if (rfcId) seen.add(rfcId);
@@ -263,6 +284,14 @@ const LOOK_ALIKE_MS = 2 * 60_000;
 /** Shorter than this, the words say too little to call two messages one. */
 const LOOK_ALIKE_MIN_CHARS = 20;
 
+const plainWords = (text?: string) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** All that a message says and carries, to tell two in one mailbox apart. */
+function wholeOf(message: { bodyText?: string; attachments?: { filename: string; size?: number }[] }): string {
+  const files = (message.attachments ?? []).map((a) => `${a.filename}|${a.size ?? ""}`).sort();
+  return [plainWords(message.bodyText), ...files].join("\n");
+}
+
 /**
  * The sender and the first words, spacing and case aside: what two copies
  * of one message share when their Message-IDs do not. Null when there are
@@ -270,7 +299,7 @@ const LOOK_ALIKE_MIN_CHARS = 20;
  */
 function lookAlikeKey(message: { fromEmail?: string; bodyText?: string }): string | null {
   const from = message.fromEmail?.trim().toLowerCase();
-  const words = (message.bodyText ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 200);
+  const words = plainWords(message.bodyText).slice(0, 200);
   if (!from || words.length < LOOK_ALIKE_MIN_CHARS) return null;
   return `${from}\n${words}`;
 }

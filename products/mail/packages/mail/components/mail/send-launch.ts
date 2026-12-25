@@ -37,7 +37,7 @@ import {
   settlePendingScheduled,
   showPendingScheduled,
 } from "@/lib/mail/scheduled-events";
-import { takeOffScheduledOriginal, type ScheduledOriginal } from "@/lib/mail/scheduled-replace";
+import { ScheduledOriginalGone, takeOffScheduledOriginal, type ScheduledOriginal } from "@/lib/mail/scheduled-replace";
 import { takeAnnouncedHandover } from "@/lib/mail/send-handover";
 import { idbHandoverRows } from "@/lib/mail/send-handover-store";
 import { toast } from "@/lib/mail/toast";
@@ -78,6 +78,9 @@ export type SendLaunchOps = {
   closeCard: () => void;
 };
 
+/** The message once its original is off the list: it replaces nothing now. */
+const replaced = (launch: SendLaunch): SendLaunch => ({ ...launch, original: null });
+
 /** Hold the message for the count, with Undo, then send it. */
 export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
   const { entry, original, later } = launch;
@@ -101,8 +104,10 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
       label: () => later.notice,
       onSend: () =>
         void (async () => {
+          let current = launch;
           try {
             if (original) await takeOffScheduledOriginal(original);
+            current = replaced(launch);
             await apiJson("/api/mail/send", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -122,7 +127,7 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
           } catch (err) {
             dropPendingScheduled(pendingId);
             toast.error(err instanceof Error ? err.message : "Couldn't schedule the message");
-            ops.putBack(launch);
+            ops.putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : current);
           }
         })(),
       onUndo: () => {
@@ -150,10 +155,11 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
       // and if it cannot, this one is put back rather than sent.
       if (original) {
         void takeOffScheduledOriginal(original).then(
-          () => ops.dispatch(launch),
+          () => ops.dispatch(replaced(launch)),
           (err: unknown) => {
             toast.error(err instanceof Error ? err.message : "Couldn't take the scheduled message off");
-            ops.putBack(launch);
+            // Not there any more: the reader read that, and can send this one.
+            ops.putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : launch);
           }
         );
       } else ops.dispatch(launch);
@@ -235,6 +241,7 @@ export function draftFromLaunch(launch: SendLaunch): ThreadMailDraft {
     replyFocus: false,
     attachments: entry.attachments ?? [],
     quoteMessageId: entry.forward ? entry.forward.quoteMessageId : launch.quoteMessageId,
+    ...(launch.original ? { replacesScheduled: launch.original } : null),
     updatedAt: Date.now(),
   };
 }

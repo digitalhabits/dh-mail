@@ -137,6 +137,8 @@ export function useListRows({
     A row the list has not loaded stands in with what it is known by.
   */
   const triageOrder = useTriageOrder();
+  // In the render, not in an effect: the reading pane reads it in the same
+  // render, for the open thread's place in the list.
   screenThreadOrderRef.current =
     tab === TRIAGE_TAB && triageOrder
       ? triageOrder.flatMap((entry) => {

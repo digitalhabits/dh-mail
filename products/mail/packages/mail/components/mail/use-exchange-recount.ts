@@ -17,7 +17,9 @@ const WAIT_MS = 1000;
 
 export function useRecountOnExchangeChange(refresh: () => Promise<unknown>): void {
   const latest = React.useRef(refresh);
-  latest.current = refresh;
+  React.useInsertionEffect(() => {
+    latest.current = refresh;
+  });
   React.useEffect(() => {
     let timer: number | null = null;
     const onChange = () => {

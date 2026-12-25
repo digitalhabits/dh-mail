@@ -20,7 +20,7 @@ import * as React from "react";
 
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { SYNC_CHANGED_WINDOW_EVENT } from "@/lib/mail/local-store";
-import { mergeNewestThreadPage } from "@/components/mail/thread-messages";
+import { keepThreadWithDraftOf, mergeNewestThreadPage } from "@/components/mail/thread-messages";
 import type { MailThreadDetail } from "@/lib/mail/types";
 
 export function useThreadNewsRead({
@@ -52,7 +52,7 @@ export function useThreadNewsRead({
           if (current.hasNewer) return current;
           const currentLast = current.messages[current.messages.length - 1];
           const nextLast = json.thread.messages[json.thread.messages.length - 1];
-          if (currentLast?.id === nextLast?.id) return current;
+          if (currentLast?.id === nextLast?.id) return keepThreadWithDraftOf(current, json.thread);
           return mergeNewestThreadPage(current, json.thread);
         });
       } catch {

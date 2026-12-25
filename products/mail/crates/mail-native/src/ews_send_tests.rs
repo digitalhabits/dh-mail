@@ -53,6 +53,25 @@ fn a_send_goes_to_the_strict_server_once() {
 }
 
 #[test]
+fn pictures_and_files_reach_the_server_as_they_were_built() {
+  let raw = concat!(
+    "From: a@example.com\r\nTo: b@example.com\r\nSubject: Plan\r\nMIME-Version: 1.0\r\n",
+    "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n--m\r\nContent-Type: multipart/related; boundary=\"r\"\r\n\r\n",
+    "--r\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n<img src=\"cid:p-1\">\r\n",
+    "--r\r\nContent-Type: image/png\r\nContent-ID: <p-1>\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--r--\r\n",
+    "--m\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=\"c.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAwQF\r\n--m--\r\n"
+  );
+  let content = base64::engine::general_purpose::STANDARD.encode(raw);
+  let answer = fx::create_answer(None);
+  let handler: Handler = Arc::new(move |_, _| (200, answer.clone()));
+  let server = fx::serve(handler);
+  assert!(run(send(&fx::client(&server.url), &content, &[])).unwrap().sent);
+  let requests = server.requests.lock().unwrap();
+  let request = format!("{:?}", requests[0]);
+  assert!(request.contains(&content), "the message is in MimeContent, byte for byte");
+}
+
+#[test]
 fn a_refused_send_is_an_error() {
   let handler: Handler = Arc::new(|_, _| {
     let message = fx::error("CreateItem", "ErrorQuotaExceeded", "The mailbox quota has been exceeded.");

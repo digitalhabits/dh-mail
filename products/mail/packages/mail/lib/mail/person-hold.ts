@@ -12,12 +12,21 @@
  * another row is picked, or none, the hold ends and the row goes where its
  * mail puts it.
  *
+ * A draft's time is not held. The reader's own draft lifts the row while it
+ * is there. When it is discarded, the row goes back at once: it stayed under
+ * "Today" with a newest message from yesterday (2026-12-25).
+ *
  * No React here: the rules are the part a suite reads.
  */
 
 export type PersonHold = { key: string; at: string };
 
-type Placed = { key: string; lastAt: string };
+type Placed = {
+  key: string;
+  lastAt: string;
+  /** The row's conversations, newest first. */
+  threads?: readonly { latestIsDraft?: boolean }[];
+};
 
 /**
  * The hold after this paint. The same object when nothing changed, so a
@@ -31,7 +40,7 @@ export function nextPersonHold(
   if (!openKey) return null;
   const row = rows.find((r) => r.key === openKey);
   // Gone for now (a list being read again): keep what was held.
-  if (!row) return hold?.key === openKey ? hold : null;
+  if (!row || row.threads?.[0]?.latestIsDraft) return hold?.key === openKey ? hold : null;
   if (!hold || hold.key !== openKey) return { key: openKey, at: row.lastAt };
   return Date.parse(row.lastAt) > Date.parse(hold.at) ? { key: openKey, at: row.lastAt } : hold;
 }

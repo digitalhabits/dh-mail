@@ -106,6 +106,7 @@ export function useThreadScheduled({
       text: string;
       html: string | null;
       cc: string[];
+      bcc?: string[];
       attachments: { filename: string; mimeType: string; size: number; contentBase64: string }[];
     } | null> => {
       if (action === "cancel") {
@@ -121,6 +122,7 @@ export function useThreadScheduled({
             text: string;
             html: string | null;
             cc: string[];
+            bcc?: string[];
             attachments: { filename: string; mimeType: string; size: number; contentBase64: string }[];
           } | null;
         }>("/api/mail/outbox", {

@@ -726,7 +726,9 @@ export function MailAccountsPanel({
     if (!connecting) setReconnectingEmail(null);
   }, [connecting]);
   const knownEmailsRef = React.useRef(knownEmails);
-  knownEmailsRef.current = knownEmails;
+  React.useInsertionEffect(() => {
+    knownEmailsRef.current = knownEmails;
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } })

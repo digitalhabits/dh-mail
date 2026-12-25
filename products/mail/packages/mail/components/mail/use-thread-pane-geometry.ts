@@ -117,7 +117,9 @@ export function useReplyBand(input: {
     [threadRef]
   );
   const replyBandAtRestRef = React.useRef(true);
-  replyBandAtRestRef.current = !replyFocus && !replyFocusSliding;
+  React.useInsertionEffect(() => {
+    replyBandAtRestRef.current = !replyFocus && !replyFocusSliding;
+  });
   /*
     The resting height, kept while the band is at rest. Read in the
     observer, where layout is already settled, so keeping it forces no
@@ -173,7 +175,9 @@ export function useThreadZoom(input: {
   >(null);
   /** The size the reader is at now, for effects that closed over an old one. */
   const zoomRef = React.useRef(zoom);
-  zoomRef.current = zoom;
+  React.useInsertionEffect(() => {
+    zoomRef.current = zoom;
+  });
   usePinchZoom(
     pinchRef,
     onZoomAdjust,

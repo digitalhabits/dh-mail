@@ -50,6 +50,7 @@ export function useComposerKeys({
     replyFocus: boolean;
     attachItems: DraftAttachment[];
     quoteMessageId: string | null;
+    replacesScheduled: { account: string; id: string; sendAt: string } | null;
   }) => void;
   floating: boolean | undefined;
   forwarding: boolean;
@@ -70,25 +71,31 @@ export function useComposerKeys({
    * with nothing to send does nothing.
    */
   const sendShortcutRef = React.useRef<() => void>(() => {});
-  sendShortcutRef.current = () => {
-    void (forwarding ? sendForward() : send());
-  };
+  React.useInsertionEffect(() => {
+    sendShortcutRef.current = () => {
+      void (forwarding ? sendForward() : send());
+    };
+  });
   const focusMessageShortcutRef = React.useRef<() => void>(() => {});
-  focusMessageShortcutRef.current = () => {
-    // Nothing to fill in the card: it is the message already. See the
-    // button, which is not drawn there either.
-    if (!mode || floating) return;
-    setReplyFocus((v) => !v);
-  };
+  React.useInsertionEffect(() => {
+    focusMessageShortcutRef.current = () => {
+      // Nothing to fill in the card: it is the message already. See the
+      // button, which is not drawn there either.
+      if (!mode || floating) return;
+      setReplyFocus((v) => !v);
+    };
+  });
   const floatMessageShortcutRef = React.useRef<() => void>(() => {});
-  floatMessageShortcutRef.current = () => {
-    if (floating) {
-      onUnfloatReply?.();
-      return;
-    }
-    if (!mode) return;
-    floatReply();
-  };
+  React.useInsertionEffect(() => {
+    floatMessageShortcutRef.current = () => {
+      if (floating) {
+        onUnfloatReply?.();
+        return;
+      }
+      if (!mode) return;
+      floatReply();
+    };
+  });
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const send = shortcutMatchesEvent(event, shortcuts.send);

@@ -38,7 +38,9 @@ function closeSelf(): void {
 /** "Bring back" from the main window's strip: popout.rs sends it here. */
 function useHandBack(onHandBack: () => void): void {
   const ref = React.useRef(onHandBack);
-  ref.current = onHandBack;
+  React.useInsertionEffect(() => {
+    ref.current = onHandBack;
+  });
   React.useEffect(() => {
     const listen = (
       window as unknown as {

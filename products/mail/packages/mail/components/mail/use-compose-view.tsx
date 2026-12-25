@@ -14,7 +14,7 @@ import { plainMailError } from "@/lib/mail/plain-mail-error";
 import { confirmWithUndo } from "@/components/mail/undo-confirm";
 import { deleteEditedOriginal, keepEditAsDraft } from "@/components/mail/scheduled-undo";
 import { FLOATING_COMPOSE_SIZE_KEY } from "@/lib/mail/storage-keys";
-import { takeOffScheduledOriginal, type ScheduledOriginal } from "@/lib/mail/scheduled-replace";
+import { ScheduledOriginalGone, takeOffScheduledOriginal, type ScheduledOriginal } from "@/lib/mail/scheduled-replace";
 import { dropPendingScheduled, settlePendingScheduled, showPendingScheduled } from "@/lib/mail/scheduled-events";
 import * as React from "react";
 import { formatShortcut, sendsFromHere, shortcutMatchesEvent, TYPING_TARGET } from "@/lib/mail/shortcuts";
@@ -49,10 +49,7 @@ import { fetchSignatureSettings, type SignatureSettings } from "@/components/mai
 import { usePinchZoom } from "@/components/mail/use-mail-layout";
 import { startPointerDrag } from "@/lib/pointer-drag";
 import { type RichTextEditorHandle } from "@/components/ui/RichTextEditor";
-import {
-  bodyToEmailHtml,
-  htmlToPlainText,
-} from "@/lib/client-email-html";
+import { bodyHasContent, bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import {
   emailsOfRecipients,
@@ -74,6 +71,7 @@ import {
 } from "@/lib/mail/local-drafts";
 import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { newRfcMessageId } from "@/lib/mail/rfc-message-id";
+import { whySendStops } from "@/lib/mail/send-check";
 import { useFloatingCard } from "@/components/mail/floating-card";
 import { useComposePauseWatch } from "@/components/mail/use-paused-watches";
 
@@ -210,7 +208,7 @@ export function useComposeView(props: ComposeViewProps) {
   const { bodyText, canSend, caretGoesTo, draftComposeWithAssist, draftNotes, draftWorking, draftingReply, flatBcc, flatCc, flatTo, hasRecipient, setCaretGoesTo, setDraftNotes, shortcuts, stopDraft } = useComposeDraftLife({ accounts, attachItems, attachmentsReady, bccList, body, ccList, draftDiscardedRef, draftKeyRef, draftReadyRef, draftSaveTimerRef, from, fromSettledRef, includeSignature, persistComposeDraft, replaceAttachments, replacesRef, seed, sending, setArmedSendAt, setBccList, setBody, setCcList, setEditingScheduled, setEditorKey, setFrom, setIncludeSignature, setShowBcc, setShowCc, setSigSettings, setSignatureHtml, setSubject, setToList, showBcc, showCc, sigTouchedRef, signatureHtml, subject, t, toList });
   // The records' follow-up after sending, as on a reply: off each time, for this message only.
   const [updateRecordsAfterSend, setUpdateRecordsAfterSend] = React.useState(false);
-  const { openInOutlook, send } = useComposeSend({ updateRecordsAfterSend, armedSendAt, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, recordSentWatch, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
+  const { openInOutlook, send } = useComposeSend({ updateRecordsAfterSend, armedSendAt, attachItems, attachmentPayload, attachmentsReady, body, bodyText, canOpenInOutlook, canSend, composeRef, discardCompose, draftKeyRef, draftSaveTimerRef, flatBcc, flatCc, flatTo, floatCompose, floating, from, handingOver, includeSignature, onClose, onFloat, onSending, onSent, onToggleFocus, onUndoSend, onUnfloat, outlookElsewhere, outlookTarget, recordSentWatch, replacesRef, setHandingOver, shortcuts, sigSettings, signatureHtml, subject });
   const { cardH, cardShellRef, cardW, ccInputRef, focusBody, fromSelectRef, labelClass, onSubjectKeyDown, rowClass, startCardResize, subjectInputRef, toInputRef } = useComposeForm({ caretGoesTo, composeRef, editorKey, setCaretGoesTo, subject, zoom });
 
   return {
@@ -428,6 +426,7 @@ export function useComposeContent({
     remove: removeAttach,
     replaceAll: replaceAttachments,
     payload: attachmentPayload,
+    whileReading,
   } = useDraftAttachments();
   /** The draft attachment open in the preview, by strip id. */
   const [draftPreviewId, setDraftPreviewId] = React.useState<string | null>(
@@ -442,16 +441,16 @@ export function useComposeContent({
    */
   const insertInlineImage = React.useCallback((dataUrl: string) => {
     if (dataUrlTooBig(dataUrl) || !editorHandle.current) return false;
-    editorHandle.current.insertImage(dataUrl);
+    return editorHandle.current.insertImage(dataUrl);
   }, []);
   const { dragging: attachDragging, dropHandlers: attachDropHandlers } =
     useComposerFileDrop(addAttachFiles, {
       caretToPoint: (x, y) =>
         editorHandle.current?.caretToPoint(x, y) ?? false,
       insert: insertInlineImage,
-    });
+    }, whileReading);
   const { pasteHandlers: attachPasteHandlers } =
-    useComposerPaste(addAttachFiles, insertInlineImage);
+    useComposerPaste(addAttachFiles, insertInlineImage, whileReading);
   usePinchZoom(composeRef, onZoomAdjust, true);
   return { addAttachFiles, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachmentPayload, attachmentsReady, bccList, body, card, ccList, composeRef, draftKeyRef, draftPreviewId, editorHandle, editorKey, includeSignature, removeAttach, replaceAttachments, sending, setBccList, setBody, setCcList, setComposeNode, setDraftPreviewId, setEditorKey, setIncludeSignature, setShowBcc, setShowCc, setShowPreview, setSigDialogOpen, setSigSettings, setSignatureHtml, setSubject, setToList, showBcc, showCc, showPreview, sigDialogOpen, sigSettings, signatureHtml, subject, toList };
 }
@@ -522,19 +521,21 @@ export function useComposeDraft({
     signatureHtml,
     attachItems,
   });
-  composeSnapshotRef.current = {
-    from,
-    toList,
-    ccList,
-    bccList,
-    showCc,
-    showBcc,
-    subject,
-    body,
-    includeSignature,
-    signatureHtml,
-    attachItems,
-  };
+  React.useInsertionEffect(() => {
+    composeSnapshotRef.current = {
+      from,
+      toList,
+      ccList,
+      bccList,
+      showCc,
+      showBcc,
+      subject,
+      body,
+      includeSignature,
+      signatureHtml,
+      attachItems,
+    };
+  });
   const persistComposeDraft = React.useCallback(
     (snapshot = composeSnapshotRef.current) => {
       if (draftDiscardedRef.current) return;
@@ -874,7 +875,7 @@ export function useComposeDraftLife({
     Boolean(
       from &&
         hasRecipient &&
-        (bodyText.trim() || subject.trim() || attachItems.length) &&
+        (bodyHasContent(body) || subject.trim() || attachItems.length) &&
         attachmentsReady
     ) && !sending;
   const shortcuts = useMailShortcuts();
@@ -905,6 +906,7 @@ export function useComposeDraftLife({
 /** Sending, the composer's keys, and handing the draft to Outlook. */
 export function useComposeSend({
   armedSendAt,
+  attachItems,
   attachmentPayload,
   attachmentsReady,
   body,
@@ -941,7 +943,7 @@ export function useComposeSend({
   subject,
   updateRecordsAfterSend,
 }: Pick<ReturnType<typeof useComposeFrom>, "canOpenInOutlook" | "from" | "handingOver" | "outlookElsewhere" | "outlookTarget" | "setHandingOver"> &
-  Pick<ReturnType<typeof useComposeContent>, "attachmentPayload" | "attachmentsReady" | "body" | "composeRef" | "draftKeyRef" | "includeSignature" | "sigSettings" | "signatureHtml" | "subject"> &
+  Pick<ReturnType<typeof useComposeContent>, "attachItems" | "attachmentPayload" | "attachmentsReady" | "body" | "composeRef" | "draftKeyRef" | "includeSignature" | "sigSettings" | "signatureHtml" | "subject"> &
   Pick<ReturnType<typeof useComposePauseWatch>, "recordSentWatch"> &
   Pick<ReturnType<typeof useComposeDraft>, "armedSendAt" | "discardCompose" | "draftSaveTimerRef" | "floatCompose" | "replacesRef"> &
   Pick<ReturnType<typeof useComposeDraftLife>, "bodyText" | "canSend" | "flatBcc" | "flatCc" | "flatTo" | "shortcuts"> &
@@ -950,8 +952,9 @@ export function useComposeSend({
     if (!canSend) return;
     // A time Set in the menu goes with the next send, by button or keys.
     const sendAt = sendAtPicked ?? armedSendAt ?? undefined;
-    if (!attachmentsReady) {
-      toast.error(mailSay("stillPreparingAttachments"));
+    const stop = whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: body });
+    if (stop) {
+      toast.error(stop);
       return;
     }
     const attachments = attachmentPayload();
@@ -968,7 +971,7 @@ export function useComposeSend({
       bcc: bcc.length ? [...new Set(bcc)] : undefined,
       subject: subject.trim(),
       body: bodyText,
-      html: bodyText.trim() ? bodyToEmailHtml(body) : undefined,
+      html: bodyHasContent(body) ? bodyToEmailHtml(body) : undefined,
       includeSignature,
       // Only a copy the writer changed. Without one the send uses the saved
       // signature, and the message is the same as before copies existed.
@@ -1004,8 +1007,7 @@ export function useComposeSend({
     const draftRow = localDraftRowKey(draftKeyRef.current);
     const deliver = async () => {
       try {
-        // An edit of a scheduled message: the original goes first, and if
-        // it cannot, this one is not sent (lib/mail/scheduled-replace).
+        // An edit of a scheduled message: see lib/mail/scheduled-replace.
         if (replacesRef.current) {
           await takeOffScheduledOriginal(replacesRef.current);
           replacesRef.current = null;
@@ -1036,6 +1038,8 @@ export function useComposeSend({
            which closed before the count ran out. The draft is still there
            until a send succeeds, so nothing is lost either way. */
         if (pendingId) dropPendingScheduled(pendingId);
+        // The reader read that the original is gone: Retry sends this one.
+        if (err instanceof ScheduledOriginalGone) replacesRef.current = null;
         // Not sent: the draft is still there, so its row comes back.
         unhideDraftRows([draftRow]);
         const firstTo = flatTo.emails[0] ?? "the recipient";
@@ -1086,20 +1090,18 @@ export function useComposeSend({
    * button calls.
    */
   const sendShortcutRef = React.useRef(send);
-  sendShortcutRef.current = send;
   const focusMessageShortcutRef = React.useRef(onToggleFocus);
-  focusMessageShortcutRef.current = onToggleFocus;
   const floatMessageShortcutRef = React.useRef<() => void>(() => {});
-  floatMessageShortcutRef.current = () => {
-    if (floating) {
-      onUnfloat?.();
-      return;
-    }
-    if (!onFloat) return;
-    floatCompose();
-  };
   const discardShortcutRef = React.useRef(discardCompose);
-  discardShortcutRef.current = discardCompose;
+  React.useInsertionEffect(() => {
+    sendShortcutRef.current = send;
+    focusMessageShortcutRef.current = onToggleFocus;
+    floatMessageShortcutRef.current = () => {
+      if (floating) onUnfloat?.();
+      else if (onFloat) floatCompose();
+    };
+    discardShortcutRef.current = discardCompose;
+  });
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const sendHit = shortcutMatchesEvent(event, shortcuts.send);
@@ -1176,8 +1178,9 @@ export function useComposeSend({
   /** Finish this one in Outlook: the draft is made in the mailbox, not sent. */
   const openInOutlook = async () => {
     if (!canOpenInOutlook || handingOver) return;
-    if (!attachmentsReady) {
-      toast.error(mailSay("stillPreparingAttachments"));
+    const stop = whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: body });
+    if (stop) {
+      toast.error(stop);
       return;
     }
     const attachments = attachmentPayload();
@@ -1187,7 +1190,7 @@ export function useComposeSend({
       // No mailbox of ours to write into — see the reply box, which explains
       // why that is the ordinary case rather than the odd one.
       if (!outlookTarget) {
-        const html = bodyText.trim() ? bodyToEmailHtml(body) : "";
+        const html = bodyHasContent(body) ? bodyToEmailHtml(body) : "";
         // Outlook puts its own signature on what it opens, so ours does not
         // go over with the words — see withoutTrailingSignature.
         const carrying = withoutTrailingSignature(
@@ -1255,7 +1258,7 @@ export function useComposeSend({
           bcc: bcc.length ? [...new Set(bcc)] : undefined,
           subject: subject.trim(),
           body: bodyText,
-          html: bodyText.trim() ? bodyToEmailHtml(body) : undefined,
+          html: bodyHasContent(body) ? bodyToEmailHtml(body) : undefined,
           // The signature belongs to the mailbox it is sent from, and that
           // mailbox will add its own.
           includeSignature: outlookElsewhere ? false : includeSignature,

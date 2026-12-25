@@ -30,7 +30,7 @@ import {
 } from "@/lib/outlook/api";
 import {
   listOutlookAttachmentMeta,
-  resolveOutlookInlineImages,
+  outlookPicturesAndFiles,
   bodyHasInlineImage,
 } from "@/lib/outlook/attachments";
 import { clearOutlookAccessToken, outlookAccessTokenFor } from "@/lib/mail/outlook-token";
@@ -331,6 +331,27 @@ function labelFor(role: string | undefined, path: string): string | null {
 type PageBody = { id: string; text: string; html: string | null; inline: Record<string, string>; attachments: unknown[] };
 
 /**
+ * What a message carries. Null when Graph will not say.
+ *
+ * A failure was read as "no files", and that was kept for good: no later
+ * pass asks again. With no answer at all (the network went) the page fails
+ * and is read again. When Graph refuses this one message, its body is not
+ * kept, and an open conversation asks Graph for it.
+ */
+async function filesOf(token: string, messageId: string) {
+  try {
+    return await listOutlookAttachmentMeta(token, messageId);
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    if (status == null) throw err;
+    // Gone since the page was made: its removal is on the way.
+    if (status === 404) return [];
+    console.warn(`[mail-sync] the files of a message were not read (${status}); its body is left out`);
+    return null;
+  }
+}
+
+/**
  * A page of a folder's delta, read: the rows it brings, the ids it says
  * are gone, and each message's body with its files and inline pictures.
  */
@@ -341,7 +362,7 @@ async function readPageEntries(
 ): Promise<{ rows: MailStoredMessage[]; removed: string[]; bodies: PageBody[] }> {
   const rows: MailStoredMessage[] = [];
   const removed: string[] = [];
-  const pending: Promise<PageBody>[] = [];
+  const pending: Promise<PageBody | null>[] = [];
   for (const entry of await completeEntries(token, entries)) {
     if (entry.kind === "removed") {
       removed.push(entry.id);
@@ -360,28 +381,26 @@ async function readPageEntries(
       once and queues the rest, so this cannot ask faster than it may.
     */
     pending.push(
-      (async (): Promise<PageBody> => {
+      (async (): Promise<PageBody | null> => {
         let inline: Record<string, string> = {};
         let attachments: unknown[] = [];
         if (m.hasAttachments || bodyHasInlineImage(html ?? undefined)) {
-          const meta = await listOutlookAttachmentMeta(token, m.id).catch(() => []);
-          attachments = meta
-            .filter((a) => !a.isInline)
-            .map((a) => ({
-              section: a.id,
-              filename: a.name || "attachment",
-              mimeType: a.contentType || "application/octet-stream",
-              size: a.size ?? 0,
-            }));
-          if (html && bodyHasInlineImage(html)) {
-            inline = await resolveOutlookInlineImages(token, m.id, html, meta).catch(() => ({}));
-          }
+          const meta = await filesOf(token, m.id);
+          if (!meta) return null;
+          const parts = await outlookPicturesAndFiles(token, m.id, html ?? undefined, meta);
+          inline = parts.inlineImages;
+          attachments = parts.files.map((a) => ({
+            section: a.id,
+            filename: a.name || "attachment",
+            mimeType: a.contentType || "application/octet-stream",
+            size: a.size ?? 0,
+          }));
         }
         return { id: m.id, text, html, inline, attachments };
       })()
     );
   }
-  const bodies = await Promise.all(pending);
+  const bodies = (await Promise.all(pending)).filter((b): b is PageBody => b != null);
   return { rows, removed, bodies };
 }
 

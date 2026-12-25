@@ -277,6 +277,22 @@ export function visibleThreadOutboxItems(
   });
 }
 
+/**
+ * The conversation on the screen, after a read that found the same newest
+ * message. It stays the same object, unless the started reply changed.
+ *
+ * A conversation with only a draft has no messages, so its reads always
+ * agree on the newest one. A scheduled message that was made a draft again
+ * opened as an empty page, because the read with its draft was thrown away
+ * (2026-12-25).
+ */
+export function keepThreadWithDraftOf(current: MailThreadDetail, read: MailThreadDetail): MailThreadDetail {
+  const had = current.providerDraft;
+  const has = read.providerDraft;
+  if (had?.ref === has?.ref && had?.updatedAt === has?.updatedAt) return current;
+  return { ...current, providerDraft: has };
+}
+
 /** Merge a newest-page fetch into a thread that may already have older pages. */
 export function mergeNewestThreadPage(
   current: MailThreadDetail,
@@ -423,10 +439,18 @@ export async function loadWholeThread(
  * thread many times over. A message that is nothing but a quote falls
  * back to its full text rather than vanishing.
  */
-export function historyEntryOf(m: MailMessage) {
+export function historyEntryOf(
+  m: MailMessage,
+  /**
+   * Keep the pictures in its text, as `data:`; the send makes them parts.
+   * For a forward, which shows them. A reply's history goes without: what
+   * it quotes is what those people have already.
+   */
+  withPictures = false
+) {
   let html: string | undefined;
   if (m.bodyHtml) {
-    const safe = sanitizeEmailHtml(m.bodyHtml);
+    const safe = sanitizeEmailHtml(m.bodyHtml, withPictures ? m.inlineImages : undefined);
     const split = stripQuotedHtml(safe);
     // The same put-back as a copied message needs. This tail is quoted
     // into a mail that goes out, where a span carrying an address is a

@@ -149,6 +149,73 @@ function quillListToEmailLists(list: HTMLElement): string[] {
   return out.length ? out : [list.outerHTML];
 }
 
+/** What a paragraph can hold that is not words. */
+const NOT_WORDS = "img, picture, svg, video, audio, iframe, object, embed, canvas, table, hr";
+
+/**
+ * Does this paragraph hold anything?
+ *
+ * Words are not the only thing. A picture on a line of its own has none, so
+ * a test of the words alone read that line as an empty one, and the picture
+ * was gone from the mail with no message to the writer (reported 2026-12-24).
+ */
+function holdsSomething(el: HTMLElement): boolean {
+  return Boolean((el.textContent ?? "").trim()) || el.querySelector(NOT_WORDS) !== null;
+}
+
+/** Does the message have a picture in its body? */
+export function bodyHasPicture(html: string): boolean {
+  return /<img\b/i.test(html);
+}
+
+/**
+ * Does the message have a body: words, or a picture?
+ *
+ * Ask this, not `htmlToPlainText(body).trim()`, before a body is sent, kept
+ * or thrown away. A body that is only a picture has no words.
+ */
+export function bodyHasContent(html: string): boolean {
+  return bodyHasPicture(html) || Boolean(htmlToPlainText(html).trim());
+}
+
+/** What stands inside a line, and is not a block of its own. */
+const IN_A_LINE = /^(A|ABBR|B|BR|CODE|EM|FONT|I|IMG|MARK|S|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|U)$/;
+
+/**
+ * The blocks of a body. Words with no paragraph around them become one,
+ * with the bold and the links that stand in the same line.
+ *
+ * The editor always writes paragraphs. A body that came from another mail
+ * app or from a message on hold can start with bare words, and it goes out
+ * as it came if the writer does not touch it. Only the elements were read,
+ * so its first line was lost.
+ */
+function bodyBlocks(body: HTMLElement): HTMLElement[] {
+  const blocks: HTMLElement[] = [];
+  let line: ChildNode[] = [];
+  const endLine = () => {
+    if (line.some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
+      const p = body.ownerDocument.createElement("p");
+      p.append(...line);
+      blocks.push(p);
+    } else {
+      for (const n of line) if (n.nodeType === Node.ELEMENT_NODE) blocks.push(n as HTMLElement);
+    }
+    line = [];
+  };
+  for (const node of [...body.childNodes]) {
+    const isElement = node.nodeType === Node.ELEMENT_NODE;
+    if (node.nodeType === Node.TEXT_NODE || (isElement && IN_A_LINE.test((node as HTMLElement).tagName.toUpperCase()))) {
+      line.push(node);
+    } else if (isElement) {
+      endLine();
+      blocks.push(node as HTMLElement);
+    }
+  }
+  endLine();
+  return blocks;
+}
+
 /**
  * The editor's paragraphs, restated for a mail.
  *
@@ -172,9 +239,7 @@ export function coalesceQuillEmailParagraphs(html: string): string {
 
   const parts: string[] = [];
 
-  for (const node of [...container.childNodes]) {
-    if (node.nodeType !== Node.ELEMENT_NODE) continue;
-    const el = node as HTMLElement;
+  for (const el of bodyBlocks(container)) {
     const tag = el.tagName.toUpperCase();
 
     if (tag === "OL" || tag === "UL") {
@@ -188,7 +253,7 @@ export function coalesceQuillEmailParagraphs(html: string): string {
     }
 
     const style = el.getAttribute("style") ?? EMAIL_PARAGRAPH_STYLE;
-    const inner = (el.textContent ?? "").trim() ? el.innerHTML : "<br>";
+    const inner = holdsSomething(el) ? el.innerHTML : "<br>";
     parts.push(`<p style="${style}">${inner}</p>`);
   }
 
@@ -349,9 +414,7 @@ export function htmlToPlainText(html: string): string {
   if (typeof document !== "undefined") {
     const doc = new DOMParser().parseFromString(trimmed, "text/html");
     const chunks: string[] = [];
-    for (const node of [...doc.body.childNodes]) {
-      if (node.nodeType !== Node.ELEMENT_NODE) continue;
-      const el = node as HTMLElement;
+    for (const el of bodyBlocks(doc.body)) {
       // A line break becomes a newline in the tree first, so the words can
       // then be read from it: textContent gives "&" for "&amp;", where the
       // markup with its tags cut out kept the entity, and Outlook showed

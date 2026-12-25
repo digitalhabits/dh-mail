@@ -1084,7 +1084,6 @@ fn catch_up(
   state.uid_validity = validity;
 
   if state.phase != "live" {
-    full_sync(app, db, client, folder, &mut state, email, stop, between)?;
     /*
       The baseline for "what changed since" is the folder's modseq as it
       was when it was selected, before any of the fetching. The largest
@@ -1092,10 +1091,18 @@ fn catch_up(
       and changed during the minutes the full sync took carries an old
       modseq in the copy, and a later batch can raise the baseline past
       the change. Reading a few changes twice costs nothing.
+
+      But an older baseline stays. After a pause (a sign-in that expired)
+      this reads only the UIDs that the copy lacks. What was read, archived
+      or labelled elsewhere in that time is asked for with the baseline
+      from before the pause. Today's modseq says "nothing changed", and
+      those changes never come.
+
+      It is in the state before the reading starts, so a first read that
+      stops half way goes on from the baseline that it began with.
     */
-    if let Some(at_select) = info.highest_modseq {
-      state.highest_modseq = Some(at_select as i64);
-    }
+    state.highest_modseq = state.highest_modseq.or(info.highest_modseq.map(|m| m as i64));
+    full_sync(app, db, client, folder, &mut state, email, stop, between)?;
   }
   Ok(state)
 }
@@ -1148,7 +1155,8 @@ fn full_sync(
 
   let (high_uid, high_modseq) = db.messages_high_water(email, &folder.logical)?;
   state.highest_uid = high_uid;
-  state.highest_modseq = high_modseq;
+  // The baseline from `catch_up`. The rows' own only if there is none.
+  state.highest_modseq = state.highest_modseq.or(high_modseq);
   state.phase = "live".into();
   state.last_ok_at = Some(crate::db::now_ms());
   publish(app, db, state)?;

@@ -49,8 +49,8 @@ setMailApiTransport(async (path) => {
 
 let values = [];
 let root;
-function Field() {
-  const [v, setV] = React.useState([]);
+function Field({ start = [], collapseAfter, variant }) {
+  const [v, setV] = React.useState(start);
   values = v;
   return React.createElement(RecipientField, {
     label: "To",
@@ -59,6 +59,8 @@ function Field() {
     placeholder: "To",
     allowSaveList: true,
     ownAccounts: [OWN],
+    collapseAfter,
+    variant,
   });
 }
 
@@ -177,6 +179,38 @@ async function main() {
     assert.deepEqual(picked, ["ks42@holm.example"], "a directory row stays in the menu");
     assert.equal(filterMenu("kimmy", [{ ...alias, source: "google" }], [], []).length, 0, "a contact that does not match is left out");
     pass("a directory row stays in the menu for the text it was found by");
+
+    // A long list: folded at rest, and in a box that scrolls while written
+    // in, with the box to type in outside it so that it stays in view.
+    input().blur();
+    root.unmount();
+    await sleep(200);
+    const crowd = Array.from({ length: 30 }, (_, i) => ({ kind: "email", email: `p${i}@crowd.example`, name: "" }));
+    root = createRoot(document.getElementById("r"));
+    root.render(React.createElement(Field, { start: crowd, collapseAfter: 6, variant: "inline" }));
+    await sleep(100);
+    const chipBox = () => document.querySelector("[data-recipient-chips]");
+    const atRest = chipBox();
+    assert.equal(atRest.children.length, 6, "six at rest");
+    assert.equal(atRest.dataset.recipientChips, "", "and nothing to scroll");
+    await act(() => input().focus());
+    assert.equal(chipBox(), atRest, "the same box, so a press on a chip is not lost");
+    assert.equal(chipBox().children.length, 30, "everybody is there while writing");
+    assert.equal(chipBox().dataset.recipientChips, "scroll", "in a box that scrolls");
+    assert(!chipBox().contains(input()), "the box to type in does not scroll away");
+    pass("a long list scrolls while it is written in");
+
+    const sortButton = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "Sort A–Z");
+    const keep = [...values];
+    assert(sortButton(), "p10 stands after p9, so there is something to sort");
+    await act(() => sortButton().click());
+    assert.deepEqual(emails(), keep.map((r) => r.email).sort((a, b) => a.localeCompare(b)), "A to Z, and nobody lost");
+    assert(!sortButton(), "nothing left to sort, so no button");
+    await act(() => typeInto("aa@first.example,"));
+    assert.equal(emails().at(-1), "aa@first.example", "somebody added still goes at the end");
+    assert(sortButton(), "and the button is back");
+    pass("Sort A–Z sorts a long list, and only on a press");
 
     root.unmount();
     process.exit(0);

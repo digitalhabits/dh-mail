@@ -40,9 +40,13 @@ import {
   type EditableField,
 } from "@/lib/mail/thread-composer-state";
 import type { useDraftAttachments } from "@/components/mail/draft-attachments";
+import { mailApiFetch } from "@/lib/mail/api";
+import { attachmentUrl } from "@/lib/mail/attachment-save";
 import { stripQuotedHtml } from "@/lib/mail/email-html";
+import { putPicturesBack } from "@/lib/mail/inline-images";
 import {
   draftBodyForComposer,
+  draftBodyWithPictures,
   shouldImportProviderDraft,
 } from "@/lib/mail/import-provider-draft";
 import { dropOwnInkForEditing, dropRemoteImagesForEditing } from "@/lib/mail/editor-html";
@@ -56,7 +60,7 @@ import {
   type ThreadMailDraft,
 } from "@/lib/mail/local-drafts";
 import { onDraftFromOutside, whatToDoWith } from "@/lib/mail/draft-from-outside";
-import { htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent } from "@/lib/client-email-html";
 import type { MailThreadDetail } from "@/lib/mail/types";
 import { draftWordsWentOut } from "@/lib/mail/sent-draft";
 
@@ -76,6 +80,7 @@ type HeldMessage = {
   replyFocus: boolean;
   attachItems: Parameters<typeof readyAttachmentsForDraft>[0];
   quoteMessageId: string | null | undefined;
+  replacesScheduled: ComposerState["replacesScheduled"];
 };
 
 /** A stored draft, as the composer takes it. */
@@ -94,6 +99,7 @@ function snapshotOfStored(raw: ThreadMailDraft): ComposerSnapshot {
     fromAccount: raw.fromAccount,
     replyFocus: raw.replyFocus,
     quoteMessageId: raw.quoteMessageId ?? null,
+    replacesScheduled: raw.replacesScheduled ?? null,
     showPreview: false,
   };
 }
@@ -103,7 +109,8 @@ function storedDraftOf(
   account: string,
   threadId: string,
   mode: ThreadComposerMode,
-  held: HeldMessage
+  held: HeldMessage,
+  importedFrom: string | null
 ): ThreadMailDraft {
   return {
     key: threadDraftKey(account, threadId),
@@ -124,6 +131,8 @@ function storedDraftOf(
     replyFocus: held.replyFocus,
     attachments: readyAttachmentsForDraft(held.attachItems),
     quoteMessageId: held.quoteMessageId,
+    ...(held.replacesScheduled ? { replacesScheduled: held.replacesScheduled } : null),
+    ...(importedFrom ? { importedFrom } : null),
     updatedAt: Date.now(),
   };
 }
@@ -168,6 +177,7 @@ export function useThreadComposerState(account: string) {
       setFromAccount: setterFor("fromAccount"),
       setReplyFocus: setterFor("replyFocus"),
       setQuoteMessageId: setterFor("quoteMessageId"),
+      setReplacesScheduled: setterFor("replacesScheduled"),
       setShowPreview: setterFor("showPreview"),
       setUpdateRecordsAfterSend: setterFor("updateRecordsAfterSend"),
       setConfirmDiscard: setterFor("confirmDiscard"),
@@ -197,6 +207,7 @@ export function useThreadComposerState(account: string) {
     fromAccount,
     replyFocus,
     quoteMessageId,
+    replacesScheduled,
     showPreview,
     updateRecordsAfterSend,
     confirmDiscard,
@@ -219,6 +230,7 @@ export function useThreadComposerState(account: string) {
     fromAccount,
     replyFocus,
     quoteMessageId,
+    replacesScheduled,
     showPreview,
     updateRecordsAfterSend,
     confirmDiscard,
@@ -247,6 +259,7 @@ export function useThreadComposer(
     attachItems: Strip["items"];
     replaceAttachments: Strip["replaceAll"];
     clearAttachments: Strip["clear"];
+    fetchAttachments: Strip["fetchFiles"];
   }
 ) {
   const {
@@ -263,6 +276,7 @@ export function useThreadComposer(
     fromAccount,
     replyFocus,
     quoteMessageId,
+    replacesScheduled,
     patchComposer,
   } = composer;
   const {
@@ -273,6 +287,7 @@ export function useThreadComposer(
     attachItems,
     replaceAttachments,
     clearAttachments,
+    fetchAttachments,
   } = input;
 
   /** The provider draft this composer was opened from, if any. */
@@ -294,7 +309,7 @@ export function useThreadComposer(
    * The stored draft this thread opened with, until the reader changes it:
    * checked against the thread's own sent messages (see sent-draft.ts).
    */
-  const openedDraftRef = React.useRef<{ threadId: string; body: string } | null>(null);
+  const openedDraftRef = React.useRef<{ threadId: string; body: string; files: { filename: string }[] } | null>(null);
 
   // Local draft: skip saves until hydrate finishes.
   const draftReadyRef = React.useRef(false);
@@ -361,6 +376,7 @@ export function useThreadComposer(
     replyFocus,
     attachItems,
     quoteMessageId,
+    replacesScheduled,
   });
   composerSnapshotRef.current = {
     mode,
@@ -377,6 +393,7 @@ export function useThreadComposer(
     replyFocus,
     attachItems,
     quoteMessageId,
+    replacesScheduled,
   };
   const threadDefaultsRef = React.useRef<{
     to: MailRecipient[];
@@ -396,6 +413,9 @@ export function useThreadComposer(
   const persistThreadDraft = React.useCallback(
     (snapshot = composerSnapshotRef.current, keepEmpty = false) => {
       if (!snapshot.mode || mustNotSave()) return;
+      // The files of a draft from the provider are still on their way. Saved
+      // now, the copy here would hide that draft, and have no files.
+      if (!keepEmpty && snapshot.attachItems.some((a) => a.fetching)) return;
       const defaults = threadDefaultsRef.current;
       const defaultTo =
         snapshot.mode === "forward"
@@ -410,7 +430,7 @@ export function useThreadComposer(
             ? defaults.allCc
             : defaults.cc;
       void saveThreadDraft(
-        storedDraftOf(account, threadId, snapshot.mode, snapshot),
+        storedDraftOf(account, threadId, snapshot.mode, snapshot, importedDraftRef.current),
         defaultTo,
         defaultCc,
         keepEmpty
@@ -467,7 +487,8 @@ export function useThreadComposer(
           owns the draft.
         */
         draftDiscardedRef.current = false;
-        openedDraftRef.current = { threadId, body: raw.body };
+        openedDraftRef.current = { threadId, body: raw.body, files: raw.attachments };
+        importedDraftRef.current = raw.importedFrom ?? null;
         applySnapshot(snapshotOfStored(raw), raw.attachments);
       }
       // -1 stands for "looked, found none" so null can keep meaning
@@ -511,12 +532,12 @@ export function useThreadComposer(
     if (!go || !providerDraft) return;
     importedForThreadRef.current = threadId;
     // A draft whose words already went out in this thread is not offered.
-    if (thread && draftWordsWentOut(providerDraft.bodyHtml || providerDraft.bodyText, thread.messages)) return;
+    if (thread && draftWordsWentOut(draftBodyForComposer(providerDraft), thread.messages, providerDraft.attachments)) return;
     importedDraftRef.current = providerDraft.ref;
     // Only what the reader wrote. The quoted thread under it comes off — this
     // composer adds its own quote when it sends.
     const htmlSplit = providerDraft.bodyHtml
-      ? stripQuotedHtml(providerDraft.bodyHtml)
+      ? stripQuotedHtml(putPicturesBack(providerDraft.bodyHtml, providerDraft.inlineImages))
       : null;
     patchComposer({
       mode: "reply",
@@ -526,13 +547,31 @@ export function useThreadComposer(
         // taking it whole is what put the entire conversation in the box.
         htmlSplit?.hadQuote
           ? dropOwnInkForEditing(dropRemoteImagesForEditing(htmlSplit.html))
-          : draftBodyForComposer(providerDraft),
+          : dropRemoteImagesForEditing(draftBodyWithPictures(providerDraft)),
       toList: recipientsFromEmails(providerDraft.to),
       ccList: recipientsFromEmails(providerDraft.cc),
       showCc: providerDraft.cc.length > 0,
+      bccList: recipientsFromEmails(providerDraft.bcc ?? []),
+      showBcc: Boolean(providerDraft.bcc?.length),
       showPreview: false,
     });
-  }, [thread, threadId, mode, localDraftFound, localDraftAt, patchComposer]);
+    // And its files. Send waits for them, and stops at one that did not come:
+    // the send takes the provider's draft away, and the file with it.
+    if (providerDraft.attachments?.length) {
+      fetchAttachments(
+        providerDraft.attachments.map((attachment) => ({
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          load: async () => {
+            const res = await mailApiFetch(attachmentUrl({ account, messageId: providerDraft.ref, attachment }));
+            if (!res.ok) throw new Error(String(res.status));
+            return res.blob();
+          },
+        }))
+      );
+    }
+  }, [account, thread, threadId, mode, localDraftFound, localDraftAt, patchComposer, fetchAttachments]);
 
   // Debounced persist while the composer is open.
   React.useEffect(() => {
@@ -611,6 +650,11 @@ export function useThreadComposer(
       showPreview: false,
       editRecipients: false,
       showCc: false,
+      // A blind copy belongs to one message. Left standing, it went on the
+      // next reply written in this pane, and nothing showed it.
+      bccList: [],
+      showBcc: false,
+      replacesScheduled: null,
       updateRecordsAfterSend: false,
       // Along with everything else the closed composer leaves behind. A
       // question about a reply that has gone would otherwise be waiting,
@@ -642,7 +686,7 @@ export function useThreadComposer(
       return;
     }
     if (!thread || thread.threadId !== threadId) return;
-    if (!draftWordsWentOut(opened.body, thread.messages)) return;
+    if (!draftWordsWentOut(opened.body, thread.messages, opened.files)) return;
     openedDraftRef.current = null;
     close();
   }, [thread, threadId, reply, close]);
@@ -661,8 +705,8 @@ export function useThreadComposer(
       (change) => {
         if (cardOwnsDraftRef.current || !draftReadyRef.current) return;
         const now = composerSnapshotRef.current;
-        const saysSomething = Boolean(htmlToPlainText(now.reply).trim() || now.attachItems.length);
-        const held = now.mode && saysSomething ? storedDraftOf(account, threadId, now.mode, now) : null;
+        const saysSomething = bodyHasContent(now.reply) || now.attachItems.length > 0;
+        const held = now.mode && saysSomething ? storedDraftOf(account, threadId, now.mode, now, importedDraftRef.current) : null;
         const what = whatToDoWith(held, change);
         if (what === "leave") return;
         if (draftSaveTimerRef.current) {
@@ -676,7 +720,7 @@ export function useThreadComposer(
         // As the hydrate does: this draft is in the composer, so it is not
         // a discarded one.
         draftDiscardedRef.current = false;
-        openedDraftRef.current = { threadId, body: change.draft.body };
+        openedDraftRef.current = { threadId, body: change.draft.body, files: change.draft.attachments };
         applySnapshot(snapshotOfStored(change.draft), change.draft.attachments);
       }
     );
@@ -709,6 +753,9 @@ export function useThreadComposer(
         showPreview: false,
         editRecipients: false,
         showCc: false,
+        bccList: [],
+        showBcc: false,
+        replacesScheduled: null,
         confirmDiscard: false,
         // The card has the copy now, in the stored draft.
         signatureHtml: null,

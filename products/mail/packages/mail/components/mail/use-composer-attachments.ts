@@ -46,8 +46,12 @@ export function useComposerAttachments(input: {
     clear: clearAttachments,
     replaceAll: replaceAttachments,
     payload: attachmentPayload,
+    whileReading,
+    fetchFiles: fetchAttachments,
   } = useDraftAttachments();
-  attachItemsRef.current = attachItems;
+  React.useInsertionEffect(() => {
+    attachItemsRef.current = attachItems;
+  });
   /**
    * A picture into the reply itself, at the caret.
    *
@@ -57,17 +61,18 @@ export function useComposerAttachments(input: {
    */
   const insertInlineImage = React.useCallback((dataUrl: string) => {
     if (dataUrlTooBig(dataUrl) || !replyEditorHandle.current) return false;
-    replyEditorHandle.current.insertImage(dataUrl);
+    return replyEditorHandle.current.insertImage(dataUrl);
   }, [replyEditorHandle]);
   const { dragging: attachDragging, dropHandlers: attachDropHandlers } =
     useComposerFileDrop(addAttachFiles, {
       caretToPoint: (x, y) =>
         replyEditorHandle.current?.caretToPoint(x, y) ?? false,
       insert: insertInlineImage,
-    });
+    }, whileReading);
   const { pasteHandlers: attachPasteHandlers } = useComposerPaste(
     addAttachFiles,
-    pasteIntoWords ? insertInlineImage : undefined
+    pasteIntoWords ? insertInlineImage : undefined,
+    whileReading
   );
 
   return {
@@ -83,5 +88,7 @@ export function useComposerAttachments(input: {
     attachDragging,
     attachDropHandlers,
     attachPasteHandlers,
+    fetchAttachments,
+    whileReading,
   };
 }

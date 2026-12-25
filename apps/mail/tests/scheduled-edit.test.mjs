@@ -78,12 +78,14 @@ function fakeIndexedDb() {
 
 const PLAN = { filename: "plan.txt", mimeType: "text/plain", size: 9, contentBase64: "U3RlcCBvbmUu" };
 let calls = [];
+let filesFail = false;
 setMailApiTransport(async (_path, init) => {
   const body = JSON.parse(init?.body ?? "{}");
+  if (body.action === "files" && filesFail) return new Response('{"error":"offline"}', { status: 503 });
   calls.push(`${body.action}:${body.id}`);
   const answer =
-    body.action === "unschedule" && /^\d+$/.test(body.id)
-      ? { success: true, kept: "local", attachments: [PLAN] }
+    body.action === "files"
+      ? { success: true, attachments: [PLAN], html: '<p>See the plan.</p><img src="data:image/png;base64,AAAA">' }
       : { success: true, kept: "server" };
   return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
 });
@@ -114,16 +116,35 @@ suite(async () => {
   const first = [...rows.values()][0];
   check("Edit makes one edit of the message", rows.size === 1 && first?.replacesScheduled?.id === "12");
   check("an outbox message comes with its file", first?.attachments?.[0]?.filename === "plan.txt");
-  check("asking for the file changes nothing", calls.every((c) => c.startsWith("unschedule:")), JSON.stringify(calls));
+  check("asking for the file changes nothing", calls.every((c) => c.startsWith("files:")), JSON.stringify(calls));
   await editHeldInComposer(startCompose, held());
   check("Edit again opens the same edit", rows.size === 1 && opened[0] === opened[1], JSON.stringify(opened));
   // The Drafts view leaves out a draft marked so (use-mail-drafts.ts).
   check("the edit is marked as an edit of the message", (await listMailDrafts()).every((d) => d.replacesScheduled));
 
+  // One that a mail server keeps comes with its files too, its Bcc, and one signature.
+  fakeIndexedDb();
+  await editHeldInComposer(startCompose, held({ id: "AAMk-1", heldHere: undefined, bcc: ["nils@example.org"] }));
+  const [kept] = await listMailDrafts();
+  check("a message Outlook holds comes with its file", kept?.attachments?.[0]?.contentBase64 === PLAN.contentBase64);
+  check("and its pictures", /data:image\/png/.test(kept?.body ?? ""), kept?.body);
+  check("and its Bcc", kept?.bccList?.[0]?.email === "nils@example.org" && kept.showBcc === true);
+  check("and no second signature", kept?.includeSignature === false);
+
+  // The files cannot be read: no composer opens without them.
+  fakeIndexedDb();
+  filesFail = true;
+  const before = opened.length;
+  await editHeldInComposer(startCompose, held({ id: "AAMk-2", heldHere: undefined }));
+  filesFail = false;
+  check("files that cannot be read stop the edit", opened.length === before && (await listMailDrafts()).length === 0);
+  check("and it says so", /still scheduled/.test(toasts.at(-1)?.message ?? ""), toasts.at(-1)?.message);
+  await editHeldInComposer(startCompose, held());
+
   // Don't schedule an outbox message: the original is deleted, after Undo.
   calls = [];
   const original = { account: "vera@example.org", id: "12", sendAt: "2099-01-01T09:00:00Z" };
-  keepEditAsDraft(original, "Plan", { draftKey: opened[0], changed: true }, () => {});
+  keepEditAsDraft(original, "Plan", { draftKey: opened.at(-1), changed: true }, () => {});
   check("Don't schedule waits for its Undo", calls.length === 0, JSON.stringify(calls));
   check("and says so", toasts.at(-1)?.message === "Kept as a draft. It will not be sent.", toasts.at(-1)?.message);
   runUndoTimers();
@@ -195,5 +216,23 @@ suite(async () => {
       fallback.ccList?.map((r) => r.email).join(",") === "ida@example.org" &&
       fallback.includeSignature === true,
     JSON.stringify({ to: fallback.toList, cc: fallback.ccList, sig: fallback.includeSignature })
+  );
+
+  // The composer names a reply after the thread. An edit keeps the subject it was scheduled with.
+  const subjectOf = (subject, threadSubject) =>
+    threadReplyPatchFromHeld(held({ subject }), { account: "vera@example.org", threadSubject, defaultIncludeSignature: true });
+  check(
+    "a new message that is scheduled does not become a reply when it is edited",
+    subjectOf("Plan", "Plan").subjectDraft === "Plan" && subjectOf("Plan", "Plan").subjectOpen === true,
+    JSON.stringify(subjectOf("Plan", "Plan"))
+  );
+  check(
+    "a scheduled reply stays a reply in its thread",
+    subjectOf("Re: Plan", "Plan").subjectDraft === "" && subjectOf("RE: Plan", "Re: Plan").subjectOpen === false
+  );
+  check(
+    "a forward, and a reply with a new subject, keep theirs",
+    subjectOf("Fwd: Plan", "Plan").subjectDraft === "Fwd: Plan" &&
+      subjectOf("Re: Other plan", "Plan").subjectDraft === "Re: Other plan"
   );
 });

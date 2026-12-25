@@ -147,7 +147,9 @@ export function useRowOpening({
     });
     markRowRead(t);
   }, [markRowRead, setComposing, setListExpanded, setSelected]);
-  openThreadRef.current = openThread;
+  React.useInsertionEffect(() => {
+    openThreadRef.current = openThread;
+  });
   // A link in a thread to the other half of a split conversation, or a
   // request from another program to show a thread. The thread need not be in
   // the list: the reading pane loads it by its id. Nothing is marked read

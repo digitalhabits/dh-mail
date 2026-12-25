@@ -154,7 +154,9 @@ export function useFolderRailWidth(): {
   const [width, setWidth] = React.useState(FOLDER_RAIL_DEFAULT_WIDTH);
   const [resizing, setResizing] = React.useState(false);
   const widthRef = React.useRef(width);
-  widthRef.current = width;
+  React.useInsertionEffect(() => {
+    widthRef.current = width;
+  });
 
   React.useEffect(() => {
     try {

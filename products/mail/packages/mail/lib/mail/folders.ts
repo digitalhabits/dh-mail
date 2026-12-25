@@ -697,9 +697,9 @@ export async function unmoveMailThreadFromFolder(input: {
     // Back in the inbox of the copy at once, for the same reason as above.
     const folder = name ? await findOutlookFolderKnown(input.account, name).catch(() => null) : null;
     const label = folder?.path ?? name;
-    if (!(await queueOutlookAction(input.account, input.threadId, "unmove", { label }))) {
+    if (!(await queueOutlookAction(input.account, input.threadId, "unmove", { label, ...(folder ? { folderId: folder.id } : null) }))) {
       try {
-        await moveOutlookThreadToInbox(input.account, input.threadId);
+        await moveOutlookThreadToInbox(input.account, input.threadId, folder?.id);
       } catch (err) {
         translateOutlookError(err, input.account);
       }

@@ -24,7 +24,8 @@ import {
   DraftAttachmentPreviewDialog,
 } from "@/components/mail/attachment-preview";
 import { type RichTextEditorHandle } from "@/components/ui/RichTextEditor";
-import { bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent, bodyToEmailHtml, htmlToPlainText } from "@/lib/client-email-html";
+import { whySendStops } from "@/lib/mail/send-check";
 import {
   CHAT_POPOUT_COLLAPSED_HEIGHT,
   CHAT_POPOUT_EXPANDED_HEIGHT,
@@ -40,8 +41,8 @@ import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
 import { closeChatPopout, resizeChatPopout } from "@/lib/native-shell";
 import { actionForEvent } from "@/lib/mail/shortcuts";
 import { useMailShortcuts } from "@/lib/mail/use-mail-shortcuts";
-import { saveThreadDraft, threadDraftKey } from "@/lib/mail/local-drafts";
-import { mailSay, useMailT } from "@/lib/mail/i18n";
+import { readyAttachmentsForDraft, saveThreadDraft, threadDraftKey } from "@/lib/mail/local-drafts";
+import { useMailT } from "@/lib/mail/i18n";
 import { cn } from "@/lib/utils";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { useMailColorMode } from "@/lib/mail/theme";
@@ -105,8 +106,8 @@ export function ChatPopout({
   const { addAttachFiles, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachTotalBytes, attachmentPayload, attachmentsReady, clearAttachments, collapsed, collapsedRef, colorMode, composerKey, composerRef, contentRef, draft, draftPreviewId, draftText, inputRef, lastSeenAt, loadError, localBubbles, ownSignalAtRef, pendingCaretRef, readerScrolledRef, removeAttach, scrollRef, seenKey, sendError, sending, setCollapsed, setComposerKey, setDraft, setDraftPreviewId, setLastSeenAt, setLoadError, setLocalBubbles, setSendError, setSending, setThread, t, thread } = useChatState({ account, threadId });
   const { loadThread, markSeen } = useChatLoad({ account, collapsedRef, ownSignalAtRef, pendingCaretRef, seenKey, setDraft, setLastSeenAt, setLoadError, setLocalBubbles, setThread, threadId });
   const { canLoadOlder, earlierBySender, loadOlder, loadingOlder, messages, unseenCount } = useChatHistory({ account, collapsed, contentRef, lastSeenAt, localBubbles, readerScrolledRef, scrollRef, thread, threadId });
-  const { setWindowCollapsed } = useChatWindow({ account, collapsed, collapsedRef, composerRef, draft, draftText, inputRef, markSeen, pendingCaretRef, personEmail, setCollapsed, thread, threadId });
-  const { bubbleActions, close, insertEmoji, quotedForReply, send, setQuoteMessageId } = useChatSend({ account, attachmentPayload, attachmentsReady, clearAttachments, draft, draftText, inputRef, loadThread, ownSignalAtRef, personEmail, sending, setComposerKey, setDraft, setLocalBubbles, setSendError, setSending, thread, threadId });
+  const { setWindowCollapsed } = useChatWindow({ account, attachItems, collapsed, collapsedRef, composerRef, draft, inputRef, markSeen, pendingCaretRef, personEmail, setCollapsed, thread, threadId });
+  const { bubbleActions, close, insertEmoji, quotedForReply, send, setQuoteMessageId } = useChatSend({ account, attachItems, attachmentPayload, attachmentsReady, clearAttachments, draft, draftText, inputRef, loadThread, ownSignalAtRef, personEmail, sending, setComposerKey, setDraft, setLocalBubbles, setSendError, setSending, thread, threadId });
 
   const header = (
     <ChatHeader close={close} collapsed={collapsed} personEmail={personEmail} personName={personName} setWindowCollapsed={setWindowCollapsed} subject={subject} t={t} unseenCount={unseenCount} />
@@ -215,7 +216,9 @@ export function useChatState({
     return window.localStorage.getItem(seenKey) ?? "";
   });
   const collapsedRef = React.useRef(collapsed);
-  collapsedRef.current = collapsed;
+  React.useInsertionEffect(() => {
+    collapsedRef.current = collapsed;
+  });
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   /**
@@ -612,11 +615,11 @@ export function useChatHistory({
 /** Handing the thread back to the main window, the window's keys, and folding the window. */
 export function useChatWindow({
   account,
+  attachItems,
   collapsed,
   collapsedRef,
   composerRef,
   draft,
-  draftText,
   inputRef,
   markSeen,
   pendingCaretRef,
@@ -624,7 +627,7 @@ export function useChatWindow({
   setCollapsed,
   thread,
   threadId,
-}: Pick<ReturnType<typeof useChatState>, "collapsed" | "collapsedRef" | "composerRef" | "draft" | "draftText" | "inputRef" | "pendingCaretRef" | "setCollapsed" | "thread"> &
+}: Pick<ReturnType<typeof useChatState>, "attachItems" | "collapsed" | "collapsedRef" | "composerRef" | "draft" | "inputRef" | "pendingCaretRef" | "setCollapsed" | "thread"> &
   Pick<ReturnType<typeof useChatLoad>, "markSeen"> &
   { account: ChatPopoutProps["account"]; personEmail: ChatPopoutProps["personEmail"]; threadId: ChatPopoutProps["threadId"] }) {
   /**
@@ -639,14 +642,15 @@ export function useChatWindow({
    * written into a window that is already closing is a draft nobody has.
    */
   const handBack = React.useCallback(() => {
-    const typed = draftText.trim();
+    const files = readyAttachmentsForDraft(attachItems);
+    const written = bodyHasContent(draft) || files.length > 0;
     // Read before the window goes, for the same reason the thread reads it
     // before its box closes.
     const caret = inputRef.current?.getCaret() ?? null;
     const done = () => {
       void closeChatPopout().catch(() => window.close());
     };
-    if (!typed || !thread) {
+    if (!written || !thread) {
       done();
       return;
     }
@@ -675,10 +679,9 @@ export function useChatWindow({
         fromAccount: account,
         replyFocus: false,
         ...(caret != null ? { caret } : null),
-        // Files picked here are not carried over. They live in this window's
-        // own attachment state, and a draft that claimed to have them would
-        // be a draft that sends without them.
-        attachments: [],
+        // The files go with the words. Left behind, they were gone when
+        // this window closed, with nothing said.
+        attachments: files,
       },
       recipients,
       []
@@ -687,7 +690,7 @@ export function useChatWindow({
         // Losing the draft is bad; refusing to close is worse.
       })
       .finally(done);
-  }, [draft, draftText, thread, account, threadId, personEmail, inputRef]);
+  }, [attachItems, draft, thread, account, threadId, personEmail, inputRef]);
   /**
    * Escape asks for it from in here — and so does the key that opened it.
    *
@@ -724,7 +727,9 @@ export function useChatWindow({
    * lot of asking for one unchanging answer.
    */
   const handBackRef = React.useRef(handBack);
-  handBackRef.current = handBack;
+  React.useInsertionEffect(() => {
+    handBackRef.current = handBack;
+  });
   React.useEffect(() => {
     const tauriEvent = (
       window as unknown as {
@@ -828,9 +833,11 @@ export function useChatWindow({
    * because it is this page that holds it and asks for the resize.
    */
   const unfoldRef = React.useRef<() => void>(() => {});
-  unfoldRef.current = () => {
-    if (collapsedRef.current) void setWindowCollapsed(false);
-  };
+  React.useInsertionEffect(() => {
+    unfoldRef.current = () => {
+      if (collapsedRef.current) void setWindowCollapsed(false);
+    };
+  });
   React.useEffect(() => {
     const tauriEvent = (
       window as unknown as {
@@ -865,6 +872,7 @@ export function useChatWindow({
 /** Sending, quoting, emoji, the bubbles' actions, and closing. */
 export function useChatSend({
   account,
+  attachItems,
   attachmentPayload,
   attachmentsReady,
   clearAttachments,
@@ -882,7 +890,7 @@ export function useChatSend({
   setSending,
   thread,
   threadId,
-}: Pick<ReturnType<typeof useChatState>, "attachmentPayload" | "attachmentsReady" | "clearAttachments" | "draft" | "draftText" | "inputRef" | "ownSignalAtRef" | "sending" | "setComposerKey" | "setDraft" | "setLocalBubbles" | "setSendError" | "setSending" | "thread"> &
+}: Pick<ReturnType<typeof useChatState>, "attachItems" | "attachmentPayload" | "attachmentsReady" | "clearAttachments" | "draft" | "draftText" | "inputRef" | "ownSignalAtRef" | "sending" | "setComposerKey" | "setDraft" | "setLocalBubbles" | "setSendError" | "setSending" | "thread"> &
   Pick<ReturnType<typeof useChatLoad>, "loadThread"> &
   { account: ChatPopoutProps["account"]; personEmail: ChatPopoutProps["personEmail"]; threadId: ChatPopoutProps["threadId"] }) {
   /**
@@ -910,12 +918,16 @@ export function useChatSend({
      * as words only, for readers that ask for that.
      */
     const bodyHtml =
-      options?.body || !body ? undefined : bodyToEmailHtml(draft);
+      options?.body || !bodyHasContent(draft) ? undefined : bodyToEmailHtml(draft);
     const attachments = options?.body ? [] : attachmentPayload();
     // A file on its own is a message. Words are not required for one.
-    if ((!body && !attachments.length) || sending || !thread) return;
-    if (!attachmentsReady) {
-      setSendError(mailSay("stillPreparingFiles"));
+    // A picture on its own is one too.
+    if ((!body && !bodyHtml && !attachItems.length) || sending || !thread) return;
+    const stop = options?.body
+      ? null
+      : whySendStops({ files: attachItems, ready: attachmentsReady, editorHtml: draft });
+    if (stop) {
+      setSendError(stop);
       return;
     }
     // Reply recipients strip our own addresses, so a self-addressed thread
@@ -1036,6 +1048,7 @@ export function useChatSend({
     threadId,
     personEmail,
     loadThread,
+    attachItems,
     attachmentPayload,
     attachmentsReady,
     clearAttachments,

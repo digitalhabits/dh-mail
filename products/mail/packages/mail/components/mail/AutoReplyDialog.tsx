@@ -692,9 +692,13 @@ export function useAutoReplyDialogState({
   */
   const [saveStatus, setSaveStatus] = React.useState<"idle" | "saving" | "held" | "error">("idle");
   const formsRef = React.useRef(forms);
-  formsRef.current = forms;
+  React.useInsertionEffect(() => {
+    formsRef.current = forms;
+  });
   const itemsRef = React.useRef(items);
-  itemsRef.current = items;
+  React.useInsertionEffect(() => {
+    itemsRef.current = items;
+  });
   /*
     One save for each mailbox at a time. KU's Exchange refuses a save that
     starts while the one before is still on its way.

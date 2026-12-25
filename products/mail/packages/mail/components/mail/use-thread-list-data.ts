@@ -343,7 +343,6 @@ export function useListReach({
   const searching = Boolean(debouncedSearch);
   const pastPause = !showsInbox(debouncedSearch, activeFolder, folder);
   const pausedRef = React.useRef(noneFetching && !pastPause);
-  pausedRef.current = noneFetching && !pastPause;
   /**
    * Whether a search also looks in the hidden mailboxes. On unless the
    * reader turned it off, and kept: hiding a mailbox takes the mail that
@@ -399,7 +398,10 @@ export function useListReach({
     [accountEmails, sentHiddenEmails]
   );
   const pauseStateRef = React.useRef(pauseState);
-  pauseStateRef.current = pauseState;
+  React.useInsertionEffect(() => {
+    pausedRef.current = noneFetching && !pastPause;
+    pauseStateRef.current = pauseState;
+  });
   const [refreshing, setRefreshing] = React.useState(false);
   /**
    * The query the rows on screen were fetched for. "" while browsing.
@@ -444,7 +446,6 @@ export function useListRefs({
     searchDeleted: boolean;
   }) {
   const threadsRef = React.useRef(threads);
-  threadsRef.current = threads;
   /**
    * Soft-hide keys until `until` ms, for rows removed here before the
    * provider agrees they are gone. A quiet poll that started before the
@@ -461,11 +462,8 @@ export function useListRefs({
    */
   const listViewId = activeFolder ? `label:${folderViewToken(activeFolder)}` : `view:${folder}`;
   const listViewIdRef = React.useRef(listViewId);
-  listViewIdRef.current = listViewId;
   const loadingListRef = React.useRef(loadingList);
-  loadingListRef.current = loadingList;
   const refreshingRef = React.useRef(refreshing);
-  refreshingRef.current = refreshing;
   /** Monotonic id so a slow inbox response can't overwrite a newer search. */
   const loadGenRef = React.useRef(0);
   /** A load is running; a coalescing call waits for it rather than cutting it off. */
@@ -474,18 +472,20 @@ export function useListRefs({
   const reloadAfterRef = React.useRef<{ fresh: boolean; quiet: boolean; incremental: boolean } | null>(null);
   const loadThreadsRef = React.useRef<((options?: { fresh?: boolean; quiet?: boolean; incremental?: boolean; coalesce?: boolean }) => Promise<boolean>) | null>(null);
   const loadAbortRef = React.useRef<AbortController | null>(null);
-  const listQueryRef = React.useRef({
-    folder,
-    debouncedSearch,
-    searchScopeKey,
-    activeFolderName: folderViewToken(activeFolder),
-  });
-  listQueryRef.current = {
+  const listQuery = {
     folder,
     debouncedSearch,
     searchScopeKey,
     activeFolderName: folderViewToken(activeFolder),
   };
+  const listQueryRef = React.useRef(listQuery);
+  React.useInsertionEffect(() => {
+    threadsRef.current = threads;
+    listViewIdRef.current = listViewId;
+    loadingListRef.current = loadingList;
+    refreshingRef.current = refreshing;
+    listQueryRef.current = listQuery;
+  });
   /**
    * Browse/search params for the API. List paint filters by mailbox scope
    * client-side. One selected mailbox is sent as `account`.

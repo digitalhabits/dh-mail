@@ -54,3 +54,16 @@ export function recipientsToClipboardText(values: MailRecipient[]): string {
   }
   return out.join(", ");
 }
+
+/**
+ * The recipients by what their chips say, A–Z: a name where there is one,
+ * the address where not. The same array when they are in that order already,
+ * so the caller can tell that there is nothing to sort.
+ */
+export function recipientsSorted(values: MailRecipient[]): MailRecipient[] {
+  const said = (r: MailRecipient) => (r.kind === "email" ? r.name || r.email : r.name);
+  const sorted = [...values].sort((a, b) =>
+    said(a).localeCompare(said(b), undefined, { sensitivity: "base" })
+  );
+  return sorted.every((r, i) => r === values[i]) ? values : sorted;
+}

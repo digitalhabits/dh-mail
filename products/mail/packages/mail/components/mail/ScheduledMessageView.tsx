@@ -119,7 +119,7 @@ export function ChangeTimeMenu({
             {word}
           </Button>
         ) : (
-          <button type="button" className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:text-teal-800">
+          <button type="button" className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-teal-700 hover:text-teal-800">
             <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden strokeWidth={2} />
             {word}
           </button>
@@ -222,9 +222,9 @@ export function ScheduledMessageView({ held }: { held: MailScheduledMessage }) {
             <p className="whitespace-pre-wrap break-words text-[15px] text-stone-800">{held.bodyText}</p>
           )}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5 pr-1 text-[13px] text-stone-500">
-          <Clock className={cn("h-3.5 w-3.5", late ? "text-amber-700" : "text-[var(--mail-own-ink)]")} aria-hidden />
-          <span className={late ? "font-semibold text-amber-700" : "font-semibold text-[var(--mail-own-ink)]"}>
+        <div className="flex flex-col items-end gap-1.5 pr-1 pt-0.5 text-[13px] text-stone-500">
+          <span className={cn("inline-flex items-center gap-1.5 font-semibold", late ? "text-amber-700" : "text-[var(--mail-own-ink)]")}>
+            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
             {late ? held.error || t("notSent") : t("sendsWhen", { when: formatSnoozeWakeLabel(held.sendAt) })}
           </span>
           {held.cancellable === false ? null : (

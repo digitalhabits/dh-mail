@@ -65,7 +65,9 @@ export function forgetMailProviderLists(): void {
 /** Both lists, now and again after each `forgetMailProviderLists`. */
 function useProviderLists(take: (outlook: Set<string>, exchange: Set<string>) => void): void {
   const takeRef = React.useRef(take);
-  takeRef.current = take;
+  React.useInsertionEffect(() => {
+    takeRef.current = take;
+  });
   React.useEffect(() => {
     let live = true;
     const read = () => {

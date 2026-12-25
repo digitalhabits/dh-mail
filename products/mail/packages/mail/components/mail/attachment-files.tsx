@@ -37,6 +37,8 @@ export type DraftAttachment = {
   progress: number | null;
   contentBase64?: string;
   error?: string;
+  /** On its way from the provider: a file of a draft that was kept there. */
+  fetching?: true;
 };
 
 export function formatFileSize(bytes: number): string {

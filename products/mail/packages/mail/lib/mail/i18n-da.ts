@@ -603,6 +603,7 @@ export const da: Record<keyof typeof en, string> = {
   sendEmail: "Send mail",
   removeNamed: "Fjern {name}",
   andMoreCount: "og {count} mere",
+  sortRecipients: "Sortér A–Å",
   openLink: "Åbn linket",
   copyLink: "Kopier linket",
   searchingContacts: "Søger i kontakter",
@@ -858,7 +859,7 @@ export const da: Record<keyof typeof en, string> = {
   sendLaterTimePassed: "Det tidspunkt er passeret. Vælg et senere tidspunkt.",
   scheduledWasDue: "Den skulle sendes {time}, mens Mail ikke var åben",
   draftSendLaterHint:
-    "Den sendes, når computeren er tændt og Mail er åben. Indtil da venter den i Kladder.",
+    "Den sendes, når computeren er tændt og Mail er åben. Indtil da venter den i Planlagt.",
   missedOneTitle: "Denne mail blev ikke sendt",
   missedOneBody: "Den skulle sendes {when}, for {ago} siden. Mail sender kun en planlagt mail af sig selv inden for en time efter tidspunktet.",
   missedManyTitle: "{count} planlagte mails blev ikke sendt",
@@ -891,6 +892,10 @@ export const da: Record<keyof typeof en, string> = {
   changesDiscarded: "Ændringer kasseret",
   editingScheduledNote:
     "Du redigerer en planlagt mail. Originalen sendes stadig kl. {when}, medmindre du sender denne. Slet denne kladde for at beholde originalen.",
+  scheduledFilesNotLoaded:
+    "Beskedens filer kunne ikke hentes, så den blev ikke åbnet til redigering. Den er stadig planlagt. Prøv igen om lidt.",
+  scheduledChangeRefused:
+    "Outlook lavede ikke ændringen. Se i Planlagt og i Kladder, hvor beskeden er, og prøv igen.",
   scheduledOriginalGone:
     "Originalen var allerede sendt eller annulleret, så denne blev ikke sendt. Send den igen, hvis den stadig skal af sted.",
   atTime: "kl.",
@@ -957,6 +962,8 @@ export const da: Record<keyof typeof en, string> = {
   notSent: "Ikke sendt",
   notSentYet: "Ikke sendt endnu",
   waitingForConnection: "Venter på forbindelse…",
+  messageNotLoaded: "Beskeden kunne ikke hentes. Tjek forbindelsen, og åbn samtalen igen.",
+  filesNotLoaded: "Beskedens filer kunne ikke hentes. Åbn samtalen igen.",
   unconfirmedSend: "Kunne ikke bekræfte afsendelse",
   checkSent: "Tjek Sendt",
   tryNow: "Prøv nu",
@@ -1288,6 +1295,9 @@ export const da: Record<keyof typeof en, string> = {
   show: "Vis",
   view: "Vis",
   stillPreparingAttachments: "Forbereder stadig de vedhæftede filer…",
+  couldNotReadFile: "Filen kunne ikke læses",
+  fileNotReadNotSent: "Beskeden er ikke sendt. Mail kunne ikke læse {name}. Fjern filen, eller vedhæft den igen.",
+  pictureWouldBeLost: "Beskeden er ikke sendt. Et billede i teksten kan ikke komme med. Fjern billedet, eller vedhæft det som en fil.",
   showMailList: "Vis postlisten",
   showThread: "Vis samtalen",
   focusMode: "Fokustilstand",
@@ -1398,6 +1408,8 @@ export const da: Record<keyof typeof en, string> = {
   draftOne: "1 kladde",
   draftsMany: "{count} kladder",
   discardSelectedDrafts: "Kassér",
+  discardDraftsCount: "Kassér {count} kladder",
+  openInOwnWindow: "Åbn i sit eget vindue",
   draftsDiscardedCount: "{count} kladder kasseret",
   selectionArchived: "{what} arkiveret",
   selectionDeleted: "{what} slettet",

@@ -35,7 +35,7 @@ export function forwardPayload(input: {
   const total =
     olderParts.reduce((n, p) => n + p.messages.length, 0) + (thread.totalMessageCount ?? thread.messages.length);
   const subject = sourceSubjectOf(source, thread.subject);
-  const own = historyEntryOf(source);
+  const own = historyEntryOf(source, true);
   const at = conversation.findIndex((m) => m.id === source.id);
   // Only the mails that share a person with the forwarded one: a thread can
   // hold a mail that the server filed there by its subject (see
@@ -47,7 +47,7 @@ export function forwardPayload(input: {
     isOwn: (email) => isOwnPersonalAddress(email) || email === account,
   }).filter((m) => m.id !== source.id);
   const history = earlier.length
-    ? buildQuoteHistory(earlier.map(historyEntryOf), {
+    ? buildQuoteHistory(earlier.map((m) => historyEntryOf(m, true)), {
         // What is not loaded is older still, and is said as not shown.
         omittedBeyond: Math.max(0, total - conversation.length),
       })

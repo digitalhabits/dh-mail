@@ -28,7 +28,7 @@ import {
 } from "@/lib/mail/use-outlook-accounts";
 import { useComposerHeightPx, useComposerWidthPct } from "@/components/mail/use-mail-layout";
 import { type RichTextEditorHandle } from "@/components/ui/RichTextEditor";
-import { htmlToPlainText } from "@/lib/client-email-html";
+import { bodyHasContent, htmlToPlainText } from "@/lib/client-email-html";
 import { signsThisReply } from "@/lib/mail/signature-rules";
 import { recipientsFromEmails } from "@/lib/mail/contact-list-types";
 import { replyFields } from "@/lib/mail/thread-composer-state";
@@ -202,6 +202,8 @@ export function useReplySpace({
     attachDragging,
     attachDropHandlers,
     attachPasteHandlers,
+    fetchAttachments,
+    whileReading,
   } = useComposerAttachments({
     replyEditorHandle,
     pasteIntoWords: !thread?.chat,
@@ -218,6 +220,7 @@ export function useReplySpace({
     attachItemsRef,
     addAttachFiles,
     removeAttach,
+    whileReading,
   });
   const [attachmentPreview, setAttachmentPreview] = React.useState<{
     messageId: string;
@@ -241,7 +244,7 @@ export function useReplySpace({
     startResize: startComposerHeightResize,
   } = useComposerHeightPx();
   const forwarding = mode === "forward";
-  return { addAttachFiles, addressMenu, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachTotalBytes, attachmentPayload, attachmentPreview, attachmentsReady, beginForwardFiles, ccInputRef, clearAttachments, composerColumnRef, composerHeight, composerHeightSet, composerWidthPct, resetComposerWidth, draftPreviewId, forwardFiles, forwardFilesBusy, forwarding, openAddressMenu, originalOf, recipientInputRef, removeAttach, replaceAttachments, replyBandRef, replyBandRestRef, replyEditorHandle, replyFocusSliding, replyGrown, replyRef, restoreForwardBoxes, scrollComposerFromBand, scrollRef, setAttachmentPreview, setDraftPreviewId, setForwardIncludeFiles, setOriginalOf, setScrollNode, startComposerHeightResize, startComposerResize, streamNode };
+  return { addAttachFiles, addressMenu, attachDragging, attachDropHandlers, attachItems, attachPasteHandlers, attachTotalBytes, attachmentPayload, attachmentPreview, attachmentsReady, beginForwardFiles, ccInputRef, clearAttachments, composerColumnRef, composerHeight, composerHeightSet, composerWidthPct, resetComposerWidth, draftPreviewId, fetchAttachments, forwardFiles, forwardFilesBusy, forwarding, openAddressMenu, originalOf, recipientInputRef, removeAttach, replaceAttachments, replyBandRef, replyBandRestRef, replyEditorHandle, replyFocusSliding, replyGrown, replyRef, restoreForwardBoxes, scrollComposerFromBand, scrollRef, setAttachmentPreview, setDraftPreviewId, setForwardIncludeFiles, setOriginalOf, setScrollNode, startComposerHeightResize, startComposerResize, streamNode };
 }
 
 /** Starting a reply, quoting, printing, the chat style and the assistant. */
@@ -360,7 +363,6 @@ export function useReplyFlow({
     draftRef,
     mode,
     reply,
-    replyText,
     attachItems,
     confirmDiscard,
     setConfirmDiscard,
@@ -405,7 +407,10 @@ export function useReplyFlow({
     }
     const next = all ? "replyAll" : "reply";
     if (mode === next) {
-      closeComposer();
+      // A closed composer deletes its draft, and nothing asks. So a second
+      // press shuts it only while it is empty.
+      if (bodyHasContent(reply) || attachItems.length) focusReply();
+      else closeComposer();
       return;
     }
     // No words in the patch: Reply becomes Reply all with the same editor.
@@ -531,13 +536,12 @@ export function useReplyFlow({
   );
   const forwardMessage = React.useCallback((messageId: string) => {
     const picked = findLoadedMessage(thread, olderParts, messageId);
+    // No words in the patch: see startForward.
     openComposer({
       quoteMessageId: messageId,
       mode: "forward",
-      toList: [],
-      ccList: [],
+      ...(mode === "forward" ? null : { toList: [], ccList: [] }),
       showPreview: false,
-      reply: "",
       updateRecordsAfterSend: false,
       subjectDraft: "",
       subjectOpen: false,
@@ -548,6 +552,6 @@ export function useReplyFlow({
     // header. Without this, a forward from a bubble left them behind.
     beginForwardFiles(picked);
     focusWhenReady(() => recipientInputRef.current);
-  }, [openComposer, beginForwardFiles, olderParts, thread, recipientInputRef]);
+  }, [mode, openComposer, beginForwardFiles, olderParts, thread, recipientInputRef]);
   return { adoptStoredDraft, bringBackPopout, cardHadComposer, chatStyleBusy, closeDiaryProposal, closeFloatingCardRef, diaryBusy, diaryProposal, discardComposer, dismissDraftNotes, draftNotes, draftReplyWithAssist, draftWorking, draftingReply, floatReply, forwardMessage, popOutThread, popoutOpen, printThread, proposeDiaryFromThread, replyQuoting, replyText, requestDiscard, restoreDraftBrief, setChatStyle, signsReply, startReply, stopDraft, updateRecordsFromThread };
 }

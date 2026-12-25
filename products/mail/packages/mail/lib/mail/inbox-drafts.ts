@@ -17,6 +17,7 @@ import { deleteOutlookMessage, listOutlookDraftMessages } from "@/lib/outlook/ap
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { discardExchangeDraft, exchangeDraftCopyIds } from "@/lib/mail/exchange-drafts";
 import type { MailDraftRow } from "@/lib/mail/types";
+import { heldDraftIds } from "@/lib/mail/held-drafts";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { METADATA_HEADERS, mapWithConcurrency, messageDate } from "@/lib/mail/inbox-gmail-common";
 
@@ -81,6 +82,13 @@ export async function discardProviderDraft(input: {
   ref: string;
   threadId?: string;
 }): Promise<void> {
+  // A scheduled message is deleted from its own row, never by a discard in
+  // the reply box: an older copy of the conversation can still offer it.
+  const held = await heldDraftIds(input.account, input.threadId).catch(() => new Set<string>());
+  if (held.has(input.ref)) {
+    console.info("[mail] a discard named a scheduled message; it was left as it is");
+    return;
+  }
   const provider = await resolveMailProvider(input.account);
   if (provider === "exchange") {
     await discardExchangeDraft(input.account, input.ref);
@@ -131,9 +139,19 @@ const MAX_DRAFT_ROWS = 50;
  * Local drafts are not here: they live in the browser, and the view adds them.
  * This is only the half that needs the network.
  */
-export async function listProviderDrafts(
-  account: string
-): Promise<MailDraftRow[]> {
+export async function listProviderDrafts(account: string): Promise<MailDraftRow[]> {
+  const [rows, held] = await Promise.all([
+    readProviderDrafts(account),
+    heldDraftIds(account).catch((err) => {
+      console.warn("[mail] could not tell which drafts are scheduled:", err);
+      return new Set<string>();
+    }),
+  ]);
+  // Scheduled lists those, with their time.
+  return rows.filter((row) => !held.has(row.id));
+}
+
+async function readProviderDrafts(account: string): Promise<MailDraftRow[]> {
   const provider = await resolveMailProvider(account);
   if (provider === "exchange") return listExchangeDrafts(account);
   if (provider === "outlook") {

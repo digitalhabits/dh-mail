@@ -128,7 +128,9 @@ export async function resolveOutlookInlineImages(
   messageId: string,
   bodyHtml: string,
   /** Already listed by the caller, so one message needs one listing. */
-  knownMeta?: GraphAttachment[]
+  knownMeta?: GraphAttachment[],
+  /** Told the attachment id of each picture that has its place in the body. */
+  placed?: Set<string>
 ): Promise<Record<string, string>> {
   const all = knownMeta ?? (await listOutlookAttachmentMeta(accessToken, messageId));
 
@@ -181,8 +183,31 @@ export async function resolveOutlookInlineImages(
     if (total + base64.length > MAX_INLINE_TOTAL_BYTES) continue;
     total += base64.length;
     out[cid] = `data:${attachment.contentType};base64,${base64}`;
+    placed?.add(attachment.id);
   }
   return out;
+}
+
+/**
+ * What a message carries, as the reader sees it: the pictures in the body,
+ * and the files to list beside it.
+ *
+ * "Inline" is only what the sender said. A file is left out of the list when
+ * the body shows it, and for no other reason. So a picture that the body does
+ * not ask for, one too large to carry in the body, and one that could not be
+ * fetched are in the list, where the reader can open them.
+ */
+export async function outlookPicturesAndFiles(
+  accessToken: string,
+  messageId: string,
+  bodyHtml: string | undefined,
+  meta: GraphAttachment[]
+): Promise<{ inlineImages: Record<string, string>; files: GraphAttachment[] }> {
+  const placed = new Set<string>();
+  const inlineImages = bodyHasInlineImage(bodyHtml)
+    ? await resolveOutlookInlineImages(accessToken, messageId, bodyHtml ?? "", meta, placed)
+    : {};
+  return { inlineImages, files: meta.filter((a) => !placed.has(a.id)) };
 }
 
 export async function getOutlookAttachmentBytes(

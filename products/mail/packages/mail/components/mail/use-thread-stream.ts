@@ -43,6 +43,7 @@ import {
 import { usePausedPersonWatches, usePausedWatches } from "@/components/mail/use-paused-watches";
 import type { MailMessage, MailThreadDetail } from "@/lib/mail/types";
 import {
+  keepThreadWithDraftOf,
   mergeNewestThreadPage,
   messageKey,
   messageKeys,
@@ -314,7 +315,7 @@ export function useStreamLoad({
             const currentLast = current.messages[current.messages.length - 1];
             const nextLast =
               nextThread.messages[nextThread.messages.length - 1];
-            if (currentLast?.id === nextLast?.id) return current;
+            if (currentLast?.id === nextLast?.id) return keepThreadWithDraftOf(current, nextThread);
           }
           return nextThread;
         });
@@ -1023,7 +1024,7 @@ export function useStreamLatest({
           if (current.hasNewer) return current;
           const currentLast = current.messages[current.messages.length - 1];
           const nextLast = nextThread.messages[nextThread.messages.length - 1];
-          if (currentLast?.id === nextLast?.id) return current;
+          if (currentLast?.id === nextLast?.id) return keepThreadWithDraftOf(current, nextThread);
           return mergeNewestThreadPage(current, nextThread);
         });
       } catch {
@@ -1071,7 +1072,7 @@ export function useStreamLatest({
           if (current.hasNewer) return current;
           const currentLast = current.messages[current.messages.length - 1];
           const nextLast = nextThread.messages[nextThread.messages.length - 1];
-          if (currentLast?.id === nextLast?.id) return current;
+          if (currentLast?.id === nextLast?.id) return keepThreadWithDraftOf(current, nextThread);
           return mergeNewestThreadPage(current, nextThread);
         });
         notifyWatchedThreadDetail(nextThread);

@@ -170,6 +170,32 @@ assert.deepEqual(
   assert.deepEqual(kept.map((m) => m.id), ["one", "two", "three"]);
 }
 
+/**
+ * The same person, the same first words, a minute apart. In two mailboxes
+ * that is one message by two roads. In one mailbox it is a letter sent again,
+ * corrected, and the reader must see both.
+ */
+{
+  const words = "Dear all, here is the plan for the week. ".repeat(6);
+  const mail = (id, minute, extra = {}) => ({
+    id,
+    rfcMessageId: `<${id}@mail.example>`,
+    fromEmail: "bo@b.example",
+    sentAt: `2026-08-16T10:0${minute}:00Z`,
+    bodyText: words,
+    ...extra,
+  });
+  const ids = (list) => dedupeMessagesByRfcId(list).map((m) => m.id);
+  const there = { account: "team@a.example" };
+  assert.deepEqual(ids([mail("a", 0), mail("a2", 1, there)]), ["a"], "two roads, one message");
+  assert.deepEqual(ids([mail("a", 0), mail("b", 1, { bodyText: `${words} We meet at ten.` })]), ["a", "b"]);
+  assert.deepEqual(ids([mail("a", 0), mail("b", 1, { attachments: [{ filename: "plan.pdf", size: 9 }] })]), ["a", "b"]);
+  assert.deepEqual(ids([mail("a", 0), mail("b", 1)]), ["a"], "nothing differs");
+  // Both letters came to both mailboxes: two are shown.
+  const second = { bodyText: `${words} We meet at ten.` };
+  assert.equal(ids([mail("a", 0), mail("a2", 0, there), mail("b", 1, second), mail("b2", 1, { ...second, ...there })]).length, 2);
+}
+
 /*
  * Which copy wins the row is a sort whose ties fall to fetch order, so
  * between two polls the same conversation's row can change key. Everything

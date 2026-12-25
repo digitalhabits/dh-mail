@@ -19,6 +19,9 @@ import { notifyScheduledChanged } from "@/lib/mail/scheduled-events";
 /** The scheduled message an edit replaces. */
 export type ScheduledOriginal = { account: string; id: string; sendAt: string };
 
+/** The original is not in the list any more: it went, or it was cancelled. */
+export class ScheduledOriginalGone extends Error {}
+
 /**
  * Take the original off. Throws when it could not be, or when it is no
  * longer there to take off — sent at its time while the edit was open, or
@@ -30,7 +33,7 @@ export async function takeOffScheduledOriginal(original: ScheduledOriginal): Pro
   const stillThere = (listed.messages ?? []).some(
     (m) => m.id === original.id && m.account.trim().toLowerCase() === key
   );
-  if (!stillThere) throw new Error(mailSay("scheduledOriginalGone"));
+  if (!stillThere) throw new ScheduledOriginalGone(mailSay("scheduledOriginalGone"));
   await apiJson("/api/mail/scheduled", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -65,7 +65,13 @@ const DB_NAME = "redd-plan-mail-thread-bodies";
 // they ended, because the list's tip did not change: the reply that came in
 // stayed missing from the conversation while the list showed it (Mikkel,
 // 2026-11-11). Entries from before `heldBack` cannot say what they left out.
-const DB_VERSION = 5;
+//
+// 6: `providerDraft` names its files and carries its pictures. A draft from
+// an older entry opened in the composer without them.
+//
+// 7: a scheduled message is no longer a `providerDraft`. An older entry put
+// its words in the reply box.
+const DB_VERSION = 7;
 const STORE = "bodies";
 const META_STORE = "meta";
 
@@ -528,6 +534,9 @@ export function isMailThreadCacheFresh(
   ) {
     return false;
   }
+  // Nothing to show: no messages and no draft. It was kept while its only
+  // message was scheduled, and it can be a draft or a sent message since.
+  if (!entry.thread.messages.length && !entry.thread.providerDraft) return false;
   // No list tip yet — trust the session cache.
   if (!listTipAt) return true;
   return entry.tipAt === listTipAt;

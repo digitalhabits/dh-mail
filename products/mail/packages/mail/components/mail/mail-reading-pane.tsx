@@ -31,19 +31,16 @@ import {
   draftsInView,
   landAfterThreadDraftDiscarded,
   openDraftAfter,
-  focusDraftRow,
-  openDraftRow,
   providerDraftRefFor,
 } from "@/components/mail/draft-opening";
-import { discardDraftRows } from "@/components/mail/draft-discard-batch";
+import { discardSelectedDrafts } from "@/components/mail/use-draft-row-menu";
 import {
   clearDraftSelection,
   draftRowKey,
   useDraftSelection,
 } from "@/components/mail/draft-selection";
 import { DraftsSelectionPane } from "@/components/mail/DraftsSelectionPane";
-import { rowAfterSelection, selectedInOrder } from "@/lib/mail/multi-select";
-import type { MailDraftRow, MailThreadSummary } from "@/lib/mail/types";
+import type { MailThreadSummary } from "@/lib/mail/types";
 
 /** What the reading pane holds: a composer, a thread, a person, or the rest picture. */
 
@@ -115,30 +112,11 @@ export function ReadingPaneContent({
   };
   // Several drafts held: they, not a draft, are what the keys act on.
   if (draftsView && draftSelection.keys.size > 1) {
-    const isHeld = (row: MailDraftRow) =>
-      draftSelection.keys.has(draftRowKey(row));
     return (
       <DraftsSelectionPane
         count={draftSelection.keys.size}
         onClear={clearDraftSelection}
-        onDiscard={() => {
-          const held = selectedInOrder(
-            draftRows,
-            new Set(draftSelection.keys),
-            draftRowKey
-          );
-          const next = rowAfterSelection(draftRows, isHeld);
-          clearDraftSelection();
-          void discardDraftRows(held, refreshDrafts);
-          if (next) {
-            openDraftRow(next, draftOpeners, { keepFocus: true });
-            focusDraftRow(next.id);
-          }
-          else {
-            closeCompose();
-            setSelected(null);
-          }
-        }}
+        onDiscard={() => discardSelectedDrafts(draftRows, draftSelection.keys, draftOpeners, refreshDrafts)}
       />
     );
   }

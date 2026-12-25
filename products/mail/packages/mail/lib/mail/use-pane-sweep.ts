@@ -73,9 +73,13 @@ export function usePaneSweep(
   const [mounted, setMounted] = React.useState(target);
   const booted = React.useRef(false);
   const atRef = React.useRef(at);
-  atRef.current = at;
+  React.useInsertionEffect(() => {
+    atRef.current = at;
+  });
   const optsRef = React.useRef(opts);
-  optsRef.current = opts;
+  React.useInsertionEffect(() => {
+    optsRef.current = opts;
+  });
   /*
     A snap is settled before the frame is painted. In the effect below it
     comes a frame late: the list pinned from a peek stops peeking and is

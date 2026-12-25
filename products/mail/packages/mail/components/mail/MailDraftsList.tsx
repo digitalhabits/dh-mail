@@ -101,6 +101,7 @@ export function MailDraftsList({
   loading,
   onOpen,
   onExpand,
+  onMenu,
   openKey,
   selectedKeys,
   onClearHandedOver,
@@ -111,6 +112,8 @@ export function MailDraftsList({
   onOpen: (row: MailDraftRow, event: React.MouseEvent) => void;
   /** Two clicks: the draft in a window of its own, as a thread row does. */
   onExpand?: (row: MailDraftRow) => void;
+  /** A right-click: the row's own menu, not the web view's. */
+  onMenu?: (row: MailDraftRow, event: React.MouseEvent) => void;
   /**
    * Rows held by a Shift- or Cmd-click, by `origin:id`. With more than one,
    * these are the marked rows and the open draft is not.
@@ -185,6 +188,7 @@ export function MailDraftsList({
                     }
                   : undefined
               }
+              onContextMenu={onMenu ? (event) => onMenu(row, event) : undefined}
               // A Shift-click selects rows, not the text between them.
               onMouseDown={(event) => {
                 if (event.shiftKey) event.preventDefault();

@@ -88,12 +88,14 @@ export function useRecipientMenu({
     focusIndex,
     valuesLength: values.length,
   });
-  chipNavRef.current = {
-    selected,
-    anchor,
-    focusIndex,
-    valuesLength: values.length,
-  };
+  React.useInsertionEffect(() => {
+    chipNavRef.current = {
+      selected,
+      anchor,
+      focusIndex,
+      valuesLength: values.length,
+    };
+  });
   const setInputRef = React.useCallback(
     (el: HTMLInputElement | null) => {
       inputElRef.current = el;
@@ -540,6 +542,12 @@ export function useRecipientLayout({
     values.length > collapseAfter;
   const shownValues = folding ? values.slice(0, collapseAfter) : values;
   const foldedCount = values.length - shownValues.length;
+  /** Unfolded and long: the chips scroll (see RecipientChipBox). */
+  const crowded =
+    variant === "inline" &&
+    collapseAfter != null &&
+    !folding &&
+    values.length > collapseAfter;
   /*
     Carrying somebody from this field to another (recipient-carry.tsx).
 
@@ -585,5 +593,5 @@ export function useRecipientLayout({
   */
   const emptyRow = variant === "boxed" && !shownValues.length && !folding;
   const layout = fieldLayout(variant, emptyRow);
-  return { carryProps, drop, foldedCount, folding, layout, shownValues };
+  return { carryProps, crowded, drop, foldedCount, folding, layout, shownValues };
 }

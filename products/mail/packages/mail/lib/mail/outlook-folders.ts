@@ -18,11 +18,11 @@ import {
   deleteOutlookMailFolder,
   getOutlookMailFolder,
   listOutlookMailFolders,
-  moveOutlookConversation,
   moveOutlookMailFolder,
   renameOutlookMailFolder,
   type GraphMailFolder,
 } from "@/lib/outlook/api";
+import { moveOutlookThread } from "@/lib/mail/outlook-thread-move";
 import { outlookAccessTokenFor } from "@/lib/mail/outlook-token";
 import {
   copyListTargetForRole,
@@ -498,16 +498,17 @@ export async function moveOutlookThreadToFolder(
   folderId: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(accountEmail);
-  await moveOutlookConversation(token, threadId, folderId);
+  await moveOutlookThread(accountEmail, token, threadId, "move", folderId);
   forgetTree(accountEmail); // counts moved
 }
 
 /** Undo of the move: back to the inbox. */
 export async function moveOutlookThreadToInbox(
   accountEmail: string,
-  threadId: string
+  threadId: string,
+  folderId?: string
 ): Promise<void> {
   const token = await outlookAccessTokenFor(accountEmail);
-  await moveOutlookConversation(token, threadId, "inbox");
+  await moveOutlookThread(accountEmail, token, threadId, "unmove", folderId);
   forgetTree(accountEmail);
 }

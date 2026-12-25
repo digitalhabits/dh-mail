@@ -33,13 +33,15 @@ import {
   sendScheduledDraftNow,
   unscheduleScheduledDraft,
 } from "@/lib/mail/scheduled-drafts";
+import { serverHeldFiles, type ScheduledFiles } from "@/lib/mail/scheduled-files";
 import { tauriInvoke } from "@/lib/mail/store/tauri";
 import { sendRawMessage } from "@/lib/gmail/api";
 import {
   isDhMailAccountEmail,
   type MailAccountScope,
 } from "@/lib/mail/account-scope";
-import { extractInlineImages } from "@/lib/mail/inline-images";
+import { mailSay } from "@/lib/mail/i18n-strings";
+import { extractInlineImages, picturesThatWouldBeLost } from "@/lib/mail/inline-images";
 import { accessTokenFor } from "@/lib/mail/mail-gmail-token";
 import { draftOutlookMailMessage, sendOutlookMailMessage, listScheduledOutlookMessages, cancelScheduledOutlookMessage, sendScheduledOutlookMessageNow, rescheduleScheduledOutlookMessage, unscheduleScheduledOutlookMessage } from "@/lib/mail/outlook-inbox";
 import {
@@ -51,6 +53,7 @@ import { senderNameFor } from "@/lib/mail/sender-identity";
 import {
   escapeHtml,
   signatureForSend,
+  signatureHtml,
   signaturePlainText,
 } from "@/lib/mail/signature-html";
 import { formatFromHeader } from "@/lib/mail/sender-name";
@@ -59,6 +62,7 @@ import { bodyWrapperStyle, getTextStyleDefault } from "@/lib/mail/text-style";
 import { invalidateInboxCache } from "@/lib/mail/inbox-cache";
 import { PlanError } from "@/lib/plan/errors";
 import { utf8ToBase64 } from "@/lib/base64";
+import { plainTextToEditorHtml } from "@/lib/client-email-html";
 import { discardGmailDraft, discardOutlookDraft } from "@/lib/mail/inbox-drafts";
 import { newRfcMessageId, translateGmailError } from "@/lib/mail/inbox-gmail-common";
 import { outgoingHeaderLines } from "@/lib/mail/mime-header";
@@ -93,6 +97,28 @@ function wrapBase64(b64: string): string {
 
 function sanitizeMimeFilename(filename: string): string {
   return filename.replace(/[\r\n"\\]/g, "_").slice(0, 180) || "attachment";
+}
+
+/**
+ * The type and disposition lines of a file or a picture, with its name.
+ *
+ * A header line is plain ASCII. A name with other letters ("Skærmbillede")
+ * is written as RFC 2047 in the type and as RFC 2231 in the disposition,
+ * which is how other mail apps write it, so no server has to guess.
+ */
+function partNameLines(mimeType: string, disposition: "inline" | "attachment", rawName: string): string[] {
+  const name = sanitizeMimeFilename(rawName);
+  if (/^[\x20-\x7e]*$/.test(name)) {
+    return [
+      `Content-Type: ${mimeType}; name="${name}"`,
+      `Content-Disposition: ${disposition}; filename="${name}"`,
+    ];
+  }
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return [
+    `Content-Type: ${mimeType};\r\n name="=?UTF-8?B?${utf8ToBase64(name)}?="`,
+    `Content-Disposition: ${disposition};\r\n filename*=UTF-8''${encoded}`,
+  ];
 }
 
 /** Gmail's practical raw-message size limit. */
@@ -184,24 +210,41 @@ export async function listScheduledMailMessages(input: {
   return listScheduledOutlookMessages(input.account, input.threadId);
 }
 
+type OutboxWords = { text: string; html: string | null; cc: string[]; bcc?: string[] };
+
+/** As the shell answers. An older one gives no `bcc` and nothing below it. */
+type OutboxWordsAnswer = OutboxWords & {
+  /** The signature is not in the words: it goes on at the send. */
+  unsigned?: boolean;
+  signatureHtml?: string | null;
+  appendixHtml?: string | null;
+};
+
 /**
  * What a held message says, read from its source in the outbox.
  *
  * Without it, its page shows an empty bubble and no Edit, because the outbox
  * list carries no source. Null from a shell without the command.
  */
-async function outboxWords(
-  account: string,
-  id: number
-): Promise<{ text: string; html: string | null; cc: string[] } | null> {
+async function outboxWords(account: string, id: number): Promise<OutboxWords | null> {
   const invoke = tauriInvoke();
   if (!invoke) return null;
   try {
-    return ((await invoke("mail_sync_outbox_words", { account, id })) ?? null) as {
-      text: string;
-      html: string | null;
-      cc: string[];
-    } | null;
+    const words = (await invoke("mail_sync_outbox_words", { account, id })) as OutboxWordsAnswer | null;
+    if (!words) return null;
+    const { unsigned, signatureHtml: ownSignature, appendixHtml: below, ...rest } = words;
+    if (!unsigned && !below) return rest;
+    // Outlook: the signature and the quote go on at the send, so the source
+    // has them apart. Together here, as a Gmail message is held, because
+    // Edit puts neither of them on.
+    const signature = await outgoingSignature({
+      account,
+      includeSignature: Boolean(unsigned),
+      ...(typeof ownSignature === "string" ? { signatureHtml: ownSignature } : null),
+    });
+    if (!signature && !below) return rest;
+    const written = words.html ?? plainTextToEditorHtml(words.text);
+    return { ...rest, html: `${written}${signatureHtml(signature)}${below ?? ""}` };
   } catch {
     return null;
   }
@@ -245,6 +288,8 @@ async function heldInOutbox(
         threadId?: string | null;
         subject: string;
         to: string[];
+        /** Everybody it goes to: To, Cc and Bcc. */
+        recipients?: string[];
         sendAt: number;
         status?: "waiting" | "sending" | "stuck" | "unconfirmed" | "failed" | "late";
         lastError?: string | null;
@@ -266,9 +311,11 @@ async function heldInOutbox(
   // connection, unconfirmed, or given up are all the reader's to see.
   return Promise.all(
     rows.map(async (row) => {
-      const words = row.bodyText != null ? null : await outboxWords(account, row.id);
+      // The row keeps the words, but only To: its Cc and Bcc are in the source.
+      const more = (row.recipients?.length ?? 0) > row.to.length;
+      const words = row.bodyText != null && !more ? null : await outboxWords(account, row.id);
       const bodyText = row.bodyText ?? words?.text ?? "";
-      const bodyHtml = row.bodyHtml ?? words?.html ?? undefined;
+      const bodyHtml = row.bodyHtml ?? (row.bodyText == null ? words?.html : null) ?? undefined;
       return {
         id: String(row.id),
         sendAt: new Date(row.sendAt).toISOString(),
@@ -280,6 +327,7 @@ async function heldInOutbox(
         ...(bodyHtml ? { bodyHtml } : null),
         to: row.to,
         cc: words?.cc ?? [],
+        ...(words?.bcc?.length ? { bcc: words.bcc } : null),
         signed: true,
         heldHere: true,
         // Late: past its hour, waiting for the person, as a scheduled draft's.
@@ -322,6 +370,7 @@ export async function readLocalOutboxForEdit(input: {
   text: string;
   html: string | null;
   cc: string[];
+  bcc: string[];
   attachments: OutboxAttachment[];
 } | null> {
   const invoke = tauriInvoke();
@@ -338,6 +387,7 @@ export async function readLocalOutboxForEdit(input: {
     text: words?.text ?? "",
     html: words?.html ?? null,
     cc: words?.cc ?? [],
+    bcc: words?.bcc ?? [],
     attachments: Array.isArray(files) ? files : [],
   };
 }
@@ -489,7 +539,7 @@ export async function deleteScheduledMailMessage(input: {
  */
 export type UnscheduleResult =
   | { kept: "server" }
-  | { kept: "local"; attachments: OutboxAttachment[] };
+  | { kept: "local"; attachments: OutboxAttachment[]; html?: string | null };
 
 export type OutboxAttachment = { filename: string; mimeType: string; size: number; contentBase64: string };
 
@@ -511,7 +561,8 @@ export async function unscheduleScheduledMailMessage(input: {
       id: Number(input.id),
     })) as OutboxAttachment[] | null;
     if (!files) throw new PlanError("This message is no longer waiting to be sent", 404);
-    return { kept: "local", attachments: files };
+    // The words with their pictures: the list has `cid:` where they stood.
+    return { kept: "local", attachments: files, html: (await outboxWords(input.account, Number(input.id)))?.html };
   }
   const provider = await resolveMailProvider(input.account);
   if (provider === "exchange") {
@@ -532,7 +583,14 @@ export async function unscheduleScheduledMailMessage(input: {
   })) as OutboxAttachment[] | null;
   // No source: the message has gone, or was taken out elsewhere.
   if (!files) throw new PlanError("This message is no longer waiting to be sent", 404);
-  return { kept: "local", attachments: files };
+  return { kept: "local", attachments: files, html: (await outboxWords(input.account, Number(input.id)))?.html };
+}
+
+/** The files of a scheduled message, and its words with their pictures, for Edit. Changes nothing. */
+export async function scheduledMessageFiles(input: { account: string; id: string }): Promise<ScheduledFiles> {
+  if (!isLocalOutboxId(input.id)) return serverHeldFiles(input);
+  const result = await unscheduleScheduledMailMessage(input);
+  return result.kept === "local" ? result : { attachments: [] };
 }
 
 /**
@@ -616,6 +674,45 @@ function appendixText(input: Appendix): string {
 }
 
 /**
+ * The pictures of a message as parts of their own, and `cid:` where they
+ * stood (see `extractInlineImages`). In the words, and in what stands below
+ * them: a forward shows the pictures of the message it carries.
+ */
+function liftPictures<T extends Appendix & { html?: string; attachments?: OutgoingAttachment[] }>(input: T): T {
+  const images: OutgoingAttachment[] = [];
+  const lift = (html: string) => {
+    const lifted = extractInlineImages(html);
+    images.push(...lifted.images);
+    return lifted.html;
+  };
+  const out = { ...input };
+  if (input.html) out.html = lift(input.html);
+  if (input.forward?.html) out.forward = { ...input.forward, html: lift(input.forward.html) };
+  if (input.appendix?.html) out.appendix = { ...input.appendix, html: lift(input.appendix.html) };
+  if (!images.length) return input;
+  out.attachments = [...(input.attachments ?? []), ...images];
+  return out;
+}
+
+/**
+ * Refuse a message that would go without a picture or a file it shows.
+ *
+ * The last look before a provider gets the message, whoever asked for the
+ * send. The composer looks first, while the message is still open
+ * (send-check.ts). Only the writer's own words: a hole in a quoted message
+ * was there when it came.
+ */
+function refuseLostParts(input: { html?: string; attachments?: OutgoingAttachment[] }): void {
+  const files = input.attachments ?? [];
+  const unread = files.find((a) => !a.contentBase64);
+  if (unread) throw new PlanError(mailSay("fileNotReadNotSent", { name: unread.filename }), 400);
+  const ids = files.flatMap((a) => (a.contentId ? [a.contentId] : []));
+  if (picturesThatWouldBeLost(input.html ?? "", ids).length) {
+    throw new PlanError(mailSay("pictureWouldBeLost"), 400);
+  }
+}
+
+/**
  * Hand the message to Outlook, by leaving it in the mailbox as a draft.
  *
  * For the times the reader wants to finish a mail in Outlook itself. A file
@@ -662,14 +759,9 @@ export async function draftMailInOutlook(input: {
 
   // The same lift a send does: the composer can only hold a picture as a
   // `data:` URI, and Outlook will not draw one.
-  const lifted = input.html
-    ? extractInlineImages(input.html)
-    : { html: input.html, images: [] };
-  const attachments = lifted.images.length
-    ? [...(input.attachments ?? []), ...lifted.images]
-    : input.attachments;
-
-  const appendix = appendixHtml(input);
+  const lifted = liftPictures(input);
+  refuseLostParts(lifted);
+  const appendix = appendixHtml(lifted);
 
   return draftOutlookMailMessage({
     account: input.account,
@@ -682,7 +774,7 @@ export async function draftMailInOutlook(input: {
     includeSignature: input.includeSignature,
     signatureHtml: input.signatureHtml,
     threadId: input.threadId,
-    attachments,
+    attachments: lifted.attachments,
     appendixHtml: appendix || undefined,
   });
 }
@@ -756,16 +848,18 @@ function gmailRawMessage({
     const related = mimeBoundary("rel");
     const parts: string[] = [`--${related}`, ...alt.headers, "", alt.body];
     for (const image of inlineParts) {
-      const filename = sanitizeMimeFilename(image.filename);
-      const mimeType =
-        image.mimeType.replace(/[\r\n]+/g, "").trim() || "image/png";
+      const [typeLine, dispositionLine] = partNameLines(
+        image.mimeType.replace(/[\r\n]+/g, "").trim() || "image/png",
+        "inline",
+        image.filename
+      );
       parts.push(
         `--${related}`,
-        `Content-Type: ${mimeType}; name="${filename}"`,
+        typeLine,
         // Angle brackets, because that is what a Content-ID is. The body
         // says `cid:x`; the header says `<x>`.
         `Content-ID: <${image.contentId}>`,
-        `Content-Disposition: inline; filename="${filename}"`,
+        dispositionLine,
         "Content-Transfer-Encoding: base64",
         "",
         wrapBase64(image.contentBase64)
@@ -791,14 +885,15 @@ function gmailRawMessage({
       alt.body,
     ];
     for (const file of fileParts) {
-      const filename = sanitizeMimeFilename(file.filename);
-      const mimeType =
-        file.mimeType.replace(/[\r\n]+/g, "").trim() ||
-        "application/octet-stream";
+      const [typeLine, dispositionLine] = partNameLines(
+        file.mimeType.replace(/[\r\n]+/g, "").trim() || "application/octet-stream",
+        "attachment",
+        file.filename
+      );
       parts.push(
         `--${mixed}`,
-        `Content-Type: ${mimeType}; name="${filename}"`,
-        `Content-Disposition: attachment; filename="${filename}"`,
+        typeLine,
+        dispositionLine,
         "Content-Transfer-Encoding: base64",
         "",
         wrapBase64(file.contentBase64)
@@ -909,7 +1004,9 @@ async function buildOutgoingMime(input: OutgoingMail, senderName: string): Promi
  * same builder as a send, with no signature (it goes on at the send).
  */
 export async function buildExchangeDraftMime(input: OutgoingMail): Promise<string> {
-  return buildOutgoingMime({ ...input, includeSignature: false }, await exchangeSenderName(input.account));
+  // The pictures go as parts here too. As `data:` in the HTML they make a
+  // body too long for the reader, which then shows none of it.
+  return buildOutgoingMime({ ...liftPictures(input), includeSignature: false }, await exchangeSenderName(input.account));
 }
 
 /**
@@ -917,8 +1014,15 @@ export async function buildExchangeDraftMime(input: OutgoingMail): Promise<strin
  * schedule that draft. The words go with the schedule, for the list and for
  * Edit (docs/mail-send-later.md, 4.7).
  */
-async function scheduleFromDraft(input: OutgoingMail, provider: "gmail" | "exchange", raw: string): Promise<void> {
-  const words = scheduledWords(input);
+async function scheduleFromDraft(
+  input: OutgoingMail,
+  asWritten: Pick<OutgoingMail, "body" | "html" | "forward">,
+  provider: "gmail" | "exchange",
+  raw: string
+): Promise<void> {
+  // With the pictures in the text, not `cid:`: Edit opens these words, and
+  // there is no message beside them to find a part in.
+  const words = scheduledWords(asWritten);
   await scheduleAsDraft({
     account: input.account,
     provider,
@@ -973,6 +1077,7 @@ export function withForwardLink<T extends Pick<OutgoingMail, "forward" | "inRepl
  */
 async function sendFromExchange(
   input: OutgoingMail,
+  asWritten: Pick<OutgoingMail, "body" | "html" | "forward">,
   rfcMessageId: string
 ): Promise<{ threadId?: string; rfcMessageId?: string; queued?: boolean; outboxId?: number }> {
   const mime = await buildOutgoingMime(
@@ -980,7 +1085,7 @@ async function sendFromExchange(
     await exchangeSenderName(input.account)
   );
   if (input.sendAt) {
-    await scheduleFromDraft(input, "exchange", mime);
+    await scheduleFromDraft(input, asWritten, "exchange", mime);
   } else {
     const viaOutbox = Boolean(tauriInvoke()) && (await localStoreServes(input.account));
     if (viaOutbox) {
@@ -1090,20 +1195,13 @@ export async function sendMailMessage(input: {
    * goes out refers to `cid:` instead, with the bytes travelling as their
    * own part — see `extractInlineImages`.
    */
-  const lifted = input.html
-    ? extractInlineImages(input.html)
-    : { html: input.html, images: [] };
-  if (lifted.images.length) {
-    input = {
-      ...input,
-      html: lifted.html,
-      attachments: [...(input.attachments ?? []), ...lifted.images],
-    };
-  }
+  const asWritten = input;
+  input = liftPictures(input);
+  refuseLostParts(input);
 
   const provider = await resolveMailProvider(input.account);
   // Exchange: the same MIME, over EWS. Never the Gmail path below.
-  if (provider === "exchange") return sendFromExchange(input, rfcMessageId);
+  if (provider === "exchange") return sendFromExchange(input, asWritten, rfcMessageId);
   // The outbox holds a Gmail message for its time; the API never could.
   const viaOutbox = provider === "gmail" && Boolean(tauriInvoke()) && (await localStoreServes(input.account));
   // Gmail over the API: the message waits as a draft and this computer
@@ -1204,7 +1302,7 @@ export async function sendMailMessage(input: {
   // password, which has no API to keep a draft, uses the outbox's time.
   if (input.sendAt && gmailToken && canScheduleFromDraft()) {
     try {
-      await scheduleFromDraft(input, "gmail", raw);
+      await scheduleFromDraft(input, asWritten, "gmail", raw);
     } catch (err) {
       translateGmailError(err, input.account);
     }

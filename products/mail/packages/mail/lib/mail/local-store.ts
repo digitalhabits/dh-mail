@@ -9,6 +9,7 @@
  */
 
 import { firstReadUnfinished } from "@/lib/mail/first-read";
+import { heldBackIds } from "@/lib/mail/held-back";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import { mailStore } from "@/lib/mail/store";
 import { tauriInvoke } from "@/lib/mail/store/tauri";
@@ -107,7 +108,13 @@ export async function queueLocalAction(
   // made first, then the copy is told — see applyLocalAction.
   if ((await resolveMailProvider(account)) !== "gmail") return false;
   if (!(await localStoreServes(account))) return false;
-  await invoke("mail_sync_action", { account, threadId, kind, payload: payload ?? {} });
+  const except = await heldBackIds(account, threadId, kind);
+  await invoke("mail_sync_action", {
+    account,
+    threadId,
+    kind,
+    payload: { ...payload, ...(except.length ? { except } : null) },
+  });
   return true;
 }
 

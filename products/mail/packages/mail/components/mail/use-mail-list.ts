@@ -500,6 +500,8 @@ export function useListPeople({
     debouncedSearch,
     openPersonKey: selectedPersonKey,
   });
+  // In the render, not in an effect: the reading pane counts the picked rows
+  // from it in the same render (selectedThreadsNow).
   personRowOrderRef.current = personRows;
   return { personGroups, personRows, searchEmptyText };
 }

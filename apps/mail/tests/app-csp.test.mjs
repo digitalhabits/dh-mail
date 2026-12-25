@@ -65,6 +65,12 @@ suite(async () => {
 
   // --- What must still work -----------------------------------------------
 
+  // Seen on 2026-12-25: with outlook.office.com alone, a large file on a
+  // personal Outlook mailbox was refused with "Load failed".
+  for (const host of ["outlook.office.com", "outlook.office365.com", "outlook.live.com", "attachments.office.net"]) {
+    check(`a large file can go to ${host}, where Outlook takes it`, has("connect-src", `https://${host}`), policy);
+  }
+
   check(
     "the reading frame's own script is named, or links in mail go dead",
     has("script-src", `'${MAIL_LINK_BRIDGE_CSP_HASH}'`),

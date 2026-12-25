@@ -61,9 +61,13 @@ export function useExchangeConnectRequest(onRequest?: () => void): {
 } {
   const [request, setRequest] = React.useState<ExchangeConnectRequest | null>(null);
   const onRequestRef = React.useRef(onRequest);
-  onRequestRef.current = onRequest;
+  React.useInsertionEffect(() => {
+    onRequestRef.current = onRequest;
+  });
   const openRef = React.useRef<ExchangeConnectRequest | null>(null);
-  openRef.current = request;
+  React.useInsertionEffect(() => {
+    openRef.current = request;
+  });
 
   React.useEffect(() => {
     const stop = listenForExchangeConnect();

@@ -6,6 +6,7 @@
 
 import { recipientsFromEmails, type MailRecipient } from "@/lib/mail/contact-list-types";
 import type { ThreadComposerMode as ComposerMode } from "@/lib/mail/local-drafts";
+import type { ScheduledOriginal } from "@/lib/mail/scheduled-replace";
 
 export type ComposerState = {
   /**
@@ -61,6 +62,13 @@ export type ComposerState = {
    * whatever happens to be last.
    */
   quoteMessageId: string | null;
+  /**
+   * Opened with Edit on a scheduled reply: the one that this message
+   * replaces when it is sent, and not before (lib/mail/scheduled-replace).
+   * It goes with the words, to Undo and to the stored draft. If it is lost,
+   * the edited reply goes and the original goes too, at its time.
+   */
+  replacesScheduled: ScheduledOriginal | null;
   showPreview: boolean;
   /** Per-send: the team layer updates its records after this reply goes out. */
   updateRecordsAfterSend: boolean;
@@ -130,6 +138,7 @@ export function initialComposerState(fromAccount: string): ComposerState {
     fromAccount,
     replyFocus: false,
     quoteMessageId: null,
+    replacesScheduled: null,
     showPreview: false,
     updateRecordsAfterSend: false,
     confirmDiscard: false,
@@ -161,6 +170,8 @@ export type ComposerSnapshot = {
   fromAccount: string;
   replyFocus?: boolean;
   quoteMessageId?: string | null;
+  /** None when not named: a message replaces no other. */
+  replacesScheduled?: ScheduledOriginal | null;
   showPreview?: boolean;
   updateRecordsAfterSend?: boolean;
 };
@@ -174,6 +185,7 @@ export function snapshotPatch(snapshot: ComposerSnapshot): ComposerPatch {
     bccList: snapshot.bccList ?? [],
     // A copy of the signature belongs to the message it was changed in.
     signatureHtml: snapshot.signatureHtml ?? null,
+    replacesScheduled: snapshot.replacesScheduled ?? null,
     showBcc: snapshot.showBcc ?? Boolean(snapshot.bccList?.length),
     subjectDraft: subject,
     // With the row open, because a subject that is not the thread's is

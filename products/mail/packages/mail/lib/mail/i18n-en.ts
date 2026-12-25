@@ -603,6 +603,7 @@ export const en = {
   sendEmail: "Send email",
   removeNamed: "Remove {name}",
   andMoreCount: "and {count} more",
+  sortRecipients: "Sort A–Z",
   openLink: "Open link",
   copyLink: "Copy link",
   searchingContacts: "Searching contacts",
@@ -875,7 +876,7 @@ export const en = {
   sendAllCount: "Send all {count}",
   todayAt: "{time} today",
   draftSendLaterHint:
-    "It sends when this computer is on and Mail is open. Until then it waits in Drafts.",
+    "It sends when this computer is on and Mail is open. Until then it waits in Scheduled.",
   keepAsDraft: "Keep as draft",
   unschedule: "Unschedule",
   movedToDrafts: "Moved to Drafts",
@@ -898,6 +899,10 @@ export const en = {
   changesDiscarded: "Changes discarded",
   editingScheduledNote:
     "You are editing a scheduled message. The original still goes at {when} unless you send this one. To keep the original, delete this draft.",
+  scheduledFilesNotLoaded:
+    "Could not read the files of this message, so it did not open for editing. It is still scheduled. Try again in a moment.",
+  scheduledChangeRefused:
+    "Outlook did not make this change. Look in Scheduled and in Drafts to see where the message is, then try again.",
   scheduledOriginalGone:
     "The original was already sent or cancelled, so this one was not sent. Send it again if you still want it to go.",
   atTime: "at",
@@ -964,6 +969,8 @@ export const en = {
   notSent: "Not sent",
   notSentYet: "Not sent yet",
   waitingForConnection: "Waiting for connection…",
+  messageNotLoaded: "Could not load this message. Check the connection, then open the conversation again.",
+  filesNotLoaded: "Could not load the files of this message. Open the conversation again.",
   unconfirmedSend: "Delivery not confirmed",
   checkSent: "Check Sent",
   tryNow: "Try now",
@@ -1300,6 +1307,9 @@ export const en = {
   show: "Show",
   view: "View",
   stillPreparingAttachments: "Still preparing attachments…",
+  couldNotReadFile: "Couldn’t read file",
+  fileNotReadNotSent: "The message is not sent. Mail could not read {name}. Remove it, or attach it again.",
+  pictureWouldBeLost: "The message is not sent. A picture in the text cannot go with it. Remove the picture, or attach it as a file.",
   showMailList: "Show mail list",
   showThread: "Show thread",
   focusMode: "Focus mode",
@@ -1413,6 +1423,8 @@ export const en = {
   draftOne: "1 draft",
   draftsMany: "{count} drafts",
   discardSelectedDrafts: "Discard",
+  discardDraftsCount: "Discard {count} drafts",
+  openInOwnWindow: "Open in its own window",
   draftsDiscardedCount: "{count} drafts discarded",
   selectionArchived: "{what} archived",
   selectionDeleted: "{what} deleted",

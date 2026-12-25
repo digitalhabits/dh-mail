@@ -616,14 +616,13 @@ export function ThreadMessages({
                     {held.bodyText}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 pr-1 text-[13px] text-stone-500">
-                  <Clock className="h-3.5 w-3.5 text-[var(--mail-own-ink)]" aria-hidden />
-                  <span className="font-semibold text-[var(--mail-own-ink)]">{t("sendsWhen", { when: formatSnoozeWakeLabel(held.sendAt) })}</span>
+                <div className="flex flex-col items-end gap-1.5 pr-1 pt-0.5 text-[13px] text-stone-500">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--mail-own-ink)]">
+                    <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {t("sendsWhen", { when: formatSnoozeWakeLabel(held.sendAt) })}
+                  </span>
                   {held.cancellable === false ? (
-                    <>
-                      <span aria-hidden className="text-stone-300">·</span>
-                      <span>{t("heldCannotCancel")}</span>
-                    </>
+                    <span>{t("heldCannotCancel")}</span>
                   ) : (
                     <ScheduledActions
                       look="links"

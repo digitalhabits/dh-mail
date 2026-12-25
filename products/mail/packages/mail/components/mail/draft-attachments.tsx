@@ -44,7 +44,17 @@ export function useDraftAttachments() {
   }, []);
 
   const totalBytes = items.reduce((sum, a) => sum + a.size, 0);
-  const ready = items.every((a) => a.contentBase64 || a.error);
+  /** Pictures on their way into the text: see `WhileReading`. */
+  const [picturesReading, setPicturesReading] = React.useState(0);
+  const whileReading = React.useCallback<WhileReading>(async (read) => {
+    setPicturesReading((n) => n + 1);
+    try {
+      await read();
+    } finally {
+      setPicturesReading((n) => n - 1);
+    }
+  }, []);
+  const ready = picturesReading === 0 && items.every((a) => a.contentBase64 || a.error);
   const hasError = items.some((a) => a.error);
 
   const remove = React.useCallback((id: string) => {
@@ -115,7 +125,9 @@ export function useDraftAttachments() {
             setItems((cur) =>
               cur.map((a) =>
                 a.id === draft.id
-                  ? { ...a, progress: null, contentBase64 }
+                  ? // With no bytes it is not a file that can go. Without
+                    // the error, Send said "Still preparing" for ever.
+                    { ...a, progress: null, ...(contentBase64 ? { contentBase64 } : { error: mailSay("couldNotReadFile") }) }
                   : a
               )
             );
@@ -125,7 +137,7 @@ export function useDraftAttachments() {
             setItems((cur) =>
               cur.map((a) =>
                 a.id === draft.id
-                  ? { ...a, progress: null, error: "Couldn't read file" }
+                  ? { ...a, progress: null, error: mailSay("couldNotReadFile") }
                   : a
               )
             );
@@ -137,6 +149,53 @@ export function useDraftAttachments() {
       return [...current, ...accepted.map((a) => a.draft)];
     });
   }, []);
+
+  /**
+   * Files that are at the provider, into the strip.
+   *
+   * They stand in it from the first moment, so the writer sees them and Send
+   * waits. One that does not come keeps its place and says so, and Send then
+   * stops at it (send-check.ts). `remove` takes one out, fetched or not.
+   */
+  const fetchFiles = React.useCallback(
+    (files: { filename: string; mimeType: string; size: number; load: () => Promise<Blob> }[]) => {
+      const rows = files.map((file, i) => ({
+        file,
+        id: `att-${Date.now().toString(36)}-f${i}-${Math.random().toString(36).slice(2, 8)}`,
+      }));
+      setItems((current) => [
+        ...current,
+        ...rows.map(({ id, file }) => ({
+          id,
+          filename: file.filename,
+          mimeType: file.mimeType || "application/octet-stream",
+          size: file.size,
+          progress: 0,
+          fetching: true as const,
+        })),
+      ]);
+      const settle = (id: string, change: Partial<DraftAttachment>) =>
+        setItems((current) =>
+          current.map((a) => (a.id === id ? { ...a, progress: null, fetching: undefined, ...change } : a))
+        );
+      for (const { id, file } of rows) {
+        void file
+          .load()
+          .then(async (blob) => {
+            const url = await readDataUrl(blob);
+            if (!url) throw new Error("not read");
+            const contentBase64 = url.slice(url.indexOf(",") + 1);
+            if (!contentBase64) throw new Error("no bytes");
+            settle(id, { size: blob.size, contentBase64 });
+          })
+          .catch((err: unknown) => {
+            console.warn("[mail] a file of a draft was not fetched:", err);
+            settle(id, { error: mailSay("couldNotReadFile") });
+          });
+      }
+    },
+    []
+  );
 
   const clear = React.useCallback(() => {
     for (const reader of readersRef.current.values()) reader.abort();
@@ -171,6 +230,8 @@ export function useDraftAttachments() {
     clear,
     replaceAll,
     payload,
+    whileReading,
+    fetchFiles,
   };
 }
 
@@ -719,7 +780,8 @@ export function ComposerDropOverlay({ visible }: { visible: boolean }) {
  */
 export function useComposerPaste(
   onFiles: (files: File[]) => void,
-  onImage?: (dataUrl: string) => boolean | void
+  onImage?: (dataUrl: string) => boolean | void,
+  whileReading?: WhileReading
 ) {
   const onPasteCapture = (event: React.ClipboardEvent) => {
     const files = clipboardAttachments(event.clipboardData);
@@ -734,20 +796,7 @@ export function useComposerPaste(
     const images = files.filter((f) => f.type.startsWith("image/"));
     const rest = files.filter((f) => !f.type.startsWith("image/"));
     if (rest.length) onFiles(rest);
-    for (const image of images) {
-      // Read then insert, in the order they were pasted. A reader is async,
-      // so each waits for its own — two screenshots pasted at once must not
-      // land back to front.
-      const reader = new FileReader();
-      reader.onload = () => {
-        const url = typeof reader.result === "string" ? reader.result : "";
-        // Refused — too big to write into a message, say — so it is
-        // attached as a file rather than lost.
-        if (url && onImage(url) === false) onFiles([image]);
-      };
-      reader.onerror = () => onFiles([image]);
-      reader.readAsDataURL(image);
-    }
+    void writeIn(images, onImage, onFiles, whileReading);
   };
   return { pasteHandlers: { onPasteCapture } };
 }
@@ -765,8 +814,39 @@ function overMessageBody(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Counts the pictures that are being read on their way into the text.
+ *
+ * `useDraftAttachments` gives one, and is not `ready` while the count is
+ * above zero. Without it, a Send pressed right after a paste sent the
+ * message as it was before the picture.
+ */
+type WhileReading = (read: () => Promise<void>) => Promise<void>;
+
+/**
+ * Pictures into the text at the caret, one after the other.
+ *
+ * In order, each after the one before: a read is async, and two screenshots
+ * pasted at once must not land back to front. One that cannot go in (it is
+ * too big for a message, or there is no editor) is attached as a file. So is
+ * one that cannot be read: the strip then says so.
+ */
+async function writeIn(
+  files: File[],
+  insert: (dataUrl: string) => boolean | void,
+  onFiles: (files: File[]) => void,
+  whileReading: WhileReading = (read) => read()
+): Promise<void> {
+  await whileReading(async () => {
+    for (const file of files) {
+      const url = await readDataUrl(file);
+      if (!url || insert(url) === false) onFiles([file]);
+    }
+  });
+}
+
 /** A file as a `data:` URI, or an empty string when it cannot be read. */
-function readDataUrl(file: File): Promise<string> {
+function readDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () =>
@@ -799,7 +879,8 @@ export function useComposerFileDrop(
     caretToPoint: (clientX: number, clientY: number) => boolean;
     /** Write the picture in at the caret. False when it cannot go in. */
     insert: (dataUrl: string) => boolean | void;
-  }
+  },
+  whileReading?: WhileReading
 ) {
   const [dragging, setDragging] = React.useState(false);
   const depth = React.useRef(0);
@@ -852,14 +933,7 @@ export function useComposerFileDrop(
       onFiles(files);
       return;
     }
-    void (async () => {
-      for (const file of files) {
-        const url = await readDataUrl(file);
-        // Refused — too big to write into a message, say — so it is
-        // attached as a file rather than lost.
-        if (!url || intoBody.insert(url) === false) onFiles([file]);
-      }
-    })();
+    void writeIn(files, intoBody.insert, onFiles, whileReading);
   };
 
   return {

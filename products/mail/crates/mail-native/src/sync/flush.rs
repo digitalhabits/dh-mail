@@ -7,6 +7,11 @@ use super::*;
 /// gives the message back to the reader with the server's words.
 pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
   let now = crate::db::now_ms();
+  let cut_off = db.outbox_note_interrupted(email, now).unwrap_or_else(|e| {
+    log::warn!("[mail-sync] {email}: could not look for sends that were cut off: {e}");
+    Vec::new()
+  });
+  let mut confirmed = Vec::new();
   // First check any unconfirmed Gmail rows against our local synced copy:
   // if IMAP already pulled the sent copy in, mark the row sent so it never
   // lingers or gets retried.
@@ -15,6 +20,7 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
       if let Some(rfc_id) = row.rfc_message_id.as_deref() {
         if db.messages_has_rfc_id(email, rfc_id).unwrap_or(false) {
           let _ = db.outbox_record_sent(row.id);
+          confirmed.push(row.id);
           let _ = app.emit(
             SENT_EVENT,
             json!({ "account": email, "id": row.id, "threadId": row.thread_id, "rfcMessageId": row.rfc_message_id }),
@@ -22,6 +28,14 @@ pub(super) fn flush_outbox(app: &AppHandle, db: &MailDb, email: &str) -> usize {
         }
       }
     }
+  }
+  // Nobody knows if these went: the reader is told, and decides.
+  for row in cut_off.iter().filter(|r| !confirmed.contains(&r.id)) {
+    log::warn!("[mail-sync] {email}: send of outbox message {} was cut off", row.id);
+    let _ = app.emit(
+      SEND_FAILED_EVENT,
+      json!({ "account": email, "id": row.id, "subject": row.subject, "error": row.last_error, "unconfirmed": true }),
+    );
   }
   let due = match db.outbox_due(email, now) {
     Ok(rows) => rows,
