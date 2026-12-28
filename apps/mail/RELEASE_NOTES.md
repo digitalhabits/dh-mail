@@ -1,5 +1,12 @@
 ## What is new
 
+**Emails look as they were sent in 0.14.16**
+- Mail shows more of the styles that an email brings, such as buttons, spacing and colors.
+- A link that looked like plain text now looks like a link.
+- When you delete text across two lines, the words that move keep the size of the message.
+- Messages that you sent before with some larger words now show in one size.
+- The app icon has a lighter background.
+
 **No lost words, files or messages in 0.14.15**
 
 *Sending*

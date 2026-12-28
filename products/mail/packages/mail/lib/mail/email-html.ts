@@ -11,8 +11,15 @@
 import { findLinksInText } from "@/lib/linkify-urls";
 import { repairLinkControlChars } from "@/lib/email-mime";
 import { repairSafeLink, safeLinkTarget } from "@/lib/safe-links";
-import { MAIL_HREF_ATTR, softenAnchorsForParse } from "@/lib/mail/soften-anchors";
+import {
+  classesWithRules,
+  cssSetsColour,
+  MAIL_HREF_ATTR,
+  MAIL_PLAIN_LINK_ATTR,
+  softenAnchorsForParse,
+} from "@/lib/mail/soften-anchors";
 import { applyEmailAllowlist } from "@/lib/mail/email-allowlist";
+import { headStylesForFrame } from "@/lib/mail/head-styles";
 
 /**
  * Every way a message can ask for a picture from a server.
@@ -205,10 +212,64 @@ function contentIdOf(raw: string): string {
   }
 }
 
+/**
+ * Mark a link as plain when the rule that styled it did not come with it.
+ *
+ * `softenAnchorsForParse` reads all the message's `<style>` blocks, but only
+ * the body is shown, so a block in `<head>` is lost. A link with a class from
+ * that block then has no style from the sender and no mark from us, and shows
+ * as ordinary words. Microsoft's "Verify email address" button is one.
+ */
+function markLinksWithLostStyles(body: HTMLElement, headSelectors: string[]): void {
+  const kept = [...body.querySelectorAll("style")]
+    .map((style) => `<style>${style.textContent ?? ""}</style>`)
+    .join("");
+  const styled = classesWithRules(kept);
+  const dressed = new Set<Element>();
+  for (const selector of headSelectors) {
+    try {
+      // Written without :where() here: only the frame needs its specificity.
+      const plain = selector.replace(/:where\((\[[^\]]*\]|:not\(\[[^\]]*\]\))\)/g, "$1");
+      for (const el of body.querySelectorAll(plain)) dressed.add(el);
+    } catch {
+      // Not a selector this browser knows, so the rule does nothing either.
+    }
+  }
+  for (const el of body.querySelectorAll(`[${MAIL_HREF_ATTR}]`)) {
+    if (dressed.has(el)) {
+      el.removeAttribute(MAIL_PLAIN_LINK_ATTR);
+      continue;
+    }
+    if (cssSetsColour(el.getAttribute("style") ?? "")) continue;
+    const classes = (el.getAttribute("class") ?? "").toLowerCase().split(/\s+/);
+    if (!classes.some((name) => styled.has(name))) el.setAttribute(MAIL_PLAIN_LINK_ATTR, "");
+  }
+}
+
+/**
+ * Take off a font or size that came from the writing box's own stylesheet.
+ *
+ * Mail sent before 2026-12-28 can carry `font-size: var(--mail-text-size,
+ * 17px)` on some words (see dropStylesheetFonts in RichTextEditor). There is
+ * no such variable in a message, so those words showed bigger than the rest.
+ */
+function dropEditorFonts(body: HTMLElement): void {
+  for (const el of body.querySelectorAll('[style*="--mail-text-"]')) {
+    const rules = (el.getAttribute("style") ?? "").split(";");
+    const kept = rules.filter((rule) => rule.trim() && !rule.includes("--mail-text-"));
+    if (kept.length) el.setAttribute("style", kept.join(";"));
+    else el.removeAttribute("style");
+  }
+}
+
 /** Keep only what is safe and useful from untrusted email HTML. */
 export function sanitizeEmailHtml(
   html: string,
-  inlineImages?: Record<string, string>
+  inlineImages?: Record<string, string>,
+  options?: {
+    /** Keep the sender's styles from `<head>`. Only for the reading frame. */
+    headStyles?: boolean;
+  }
 ): string {
   const doc = new DOMParser().parseFromString(
     softenAnchorsForParse(html),
@@ -216,6 +277,11 @@ export function sanitizeEmailHtml(
   );
   const body = doc.body;
   if (!body) return "";
+  const head = headStylesForFrame(
+    options?.headStyles
+      ? [...(doc.head?.querySelectorAll("style") ?? [])].map((style) => style.textContent ?? "")
+      : []
+  );
 
   /*
     The allowlist: see email-allowlist.ts. A link is mended before its
@@ -226,6 +292,7 @@ export function sanitizeEmailHtml(
   applyEmailAllowlist(body, (value) =>
     repairSafeLink(repairLinkControlChars(value, true))
   );
+  markLinksWithLostStyles(body, head.colourSelectors);
 
   // And the same links where they are written out as words.
   const words = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -253,6 +320,8 @@ export function sanitizeEmailHtml(
   for (const el of doc.querySelectorAll(`[${MAIL_HREF_ATTR}]`)) {
     if (!el.getAttribute("role")) el.setAttribute("role", "link");
   }
+
+  dropEditorFonts(body);
 
   // Our own sends are wrapped at 12pt so recipients' clients (Outlook et al.)
   // show them at their default reading size — but in our viewer that renders
@@ -324,7 +393,9 @@ export function sanitizeEmailHtml(
     collapseEdgeSpacing(body.lastElementChild, "margin-bottom");
   }
 
-  return body.innerHTML;
+  // The rules are text that holds no "<", so they cannot end their block.
+  const styles = head.css ? `<style>${head.css}</style>` : "";
+  return styles + body.innerHTML;
 }
 
 /**

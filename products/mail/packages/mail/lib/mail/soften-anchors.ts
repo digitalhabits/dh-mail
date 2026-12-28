@@ -114,7 +114,12 @@ export function softenAnchorsForParse(html: string): string {
 function styleSetsColour(attrs: string): boolean {
   const match = /(?:^|\s)style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
   const style = match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
-  return /(?:^|;)\s*color\s*:/i.test(style);
+  return cssSetsColour(style);
+}
+
+/** Whether these inline rules give a colour. `background-color` is not one. */
+export function cssSetsColour(css: string): boolean {
+  return /(?:^|;)\s*color\s*:/i.test(css);
 }
 
 /**
@@ -125,7 +130,7 @@ function styleSetsColour(attrs: string): boolean {
  * stylesheet is a class selector often enough for the question asked
  * here — did the sender style this link, or only name it.
  */
-function classesWithRules(html: string): Set<string> {
+export function classesWithRules(html: string): Set<string> {
   const out = new Set<string>();
   const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
   for (const block of html.matchAll(styleRe)) {

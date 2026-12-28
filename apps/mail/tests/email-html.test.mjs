@@ -57,6 +57,27 @@ suite(async () => {
   check("the words of the message stay", out.includes("Hej Ulla") && out.includes("box"), out);
   check("a picture stays, without its handlers", /<img[^>]+src="https:\/\/pics\.example\/a\.png"/.test(out), out);
 
+  // Only the body is shown, so a style block in <head> does not reach the
+  // reader. A link that it styled must still look like a link.
+  const button = '<a class="button" href="https://verify.example/x">Confirm address</a>';
+  const css = "<style>.button{color:white;background:#07d}</style>";
+  const lost = sanitizeEmailHtml(`<html><head>${css}</head><body><p>Hi</p>${button}</body></html>`);
+  check("a link styled only from <head> is painted as a link", lost.includes("data-dh-plain"), lost);
+  const kept = sanitizeEmailHtml(`<html><head></head><body>${css}${button}</body></html>`);
+  check("a link styled from the body keeps the sender's style", !kept.includes("data-dh-plain"), kept);
+  const inline = sanitizeEmailHtml(
+    `<html><head>${css}</head><body><a class="button" style="color:#fff" href="https://verify.example/x">Go</a></body></html>`
+  );
+  check("a link with its own inline colour keeps it", !inline.includes("data-dh-plain"), inline);
+
+  // Sent from Mail before the editor stopped it: the writing box's own size.
+  const leaked = sanitizeEmailHtml(
+    '<p>One <span style="font-family: var(--mail-text-font,inherit); font-size: var(--mail-text-size,17px);">two</span> ' +
+      '<b style="color:red; font-size: var(--mail-text-size, 17px)">three</b></p>'
+  );
+  check("the writing box's own font does not show in a message", !leaked.includes("--mail-text"), leaked);
+  check("the writer's colour beside it stays", /<b style="color:\s*red\b/.test(leaked), leaked);
+
   const escaped = sanitizeEmailHtml('<a href="data:text/html,&lt;b&gt;hi&lt;/b&gt;">d</a>');
   check("a data:text/html link written the usual way is dropped", !/data:text\/html/i.test(escaped), escaped);
 

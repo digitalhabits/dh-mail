@@ -14,7 +14,7 @@ import { waitFor } from "./mounted-dom.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function mountEditor(defaultValue) {
+async function mountEditor(defaultValue, onChange = () => {}) {
   document.body.innerHTML = '<div id="r"></div>';
   const handleRef = { current: null };
   const root = createRoot(document.getElementById("r"));
@@ -22,7 +22,7 @@ async function mountEditor(defaultValue) {
     React.createElement(RichTextEditor, {
       defaultValue,
       handleRef,
-      onChange: () => {},
+      onChange,
     })
   );
   const editor = await waitFor(() => document.querySelector(".ql-editor"));
@@ -87,6 +87,31 @@ suite(async () => {
       editor.querySelectorAll("li").length === 2,
       html
     );
+    root.unmount();
+  }
+
+  // --- A font from the editor's own stylesheet ------------------------------
+  // WebKit writes it on the words it moves when it joins two lines.
+  const LEAK = "font-family: var(--mail-text-font, inherit); font-size: var(--mail-text-size, 17px);";
+  {
+    const { root, editor } = await mountEditor(
+      `<p>A <span style="${LEAK}">saved</span> <span style="font-size: 18pt">big</span> draft.</p>`
+    );
+    check("a draft that has it opens without it", !editor.innerHTML.includes("var("), editor.innerHTML);
+    check("and a size the writer chose stays", /font-size:\s*18pt/.test(editor.innerHTML), editor.innerHTML);
+    root.unmount();
+  }
+  {
+    let last = "";
+    const { root, editor } = await mountEditor("<p>One item</p>", (html) => (last = html));
+    const span = document.createElement("span");
+    span.setAttribute("style", LEAK);
+    span.textContent = " and more";
+    editor.querySelector("p").append(span);
+    await waitFor(() => last.includes("and more"));
+    await sleep(50);
+    check("words the browser stamps with it lose it", !editor.innerHTML.includes("var("), editor.innerHTML);
+    check("and what is saved does not have it", last.includes("and more") && !last.includes("var("), last);
     root.unmount();
   }
 });

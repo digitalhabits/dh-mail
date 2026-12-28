@@ -272,7 +272,7 @@ export function EmailHtmlView({
   const srcDoc = React.useMemo(() => {
     if (typeof window === "undefined") return "";
     return buildSrcDoc(
-      sanitizeEmailHtml(html, inlineImages),
+      sanitizeEmailHtml(html, inlineImages, { headStyles: true }),
       allowImages,
       window.location.origin,
       imageMaxHeight,

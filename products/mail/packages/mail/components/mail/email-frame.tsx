@@ -147,7 +147,8 @@ export function buildSrcDoc(
       ? [`img{max-height:${imageMaxHeight}px;width:auto;object-fit:contain}`]
       : []),
     // Softened mail CTAs (see softenAnchorsForParse) — keep button styling.
-    `[${MAIL_HREF_ATTR}]{cursor:pointer;color:inherit;text-decoration:inherit}`,
+    // As weak as a rule for `a`, so a sender's rule for links wins (head-styles.ts).
+    `span:where([${MAIL_HREF_ATTR}]){cursor:pointer;color:inherit;text-decoration:inherit}`,
     /*
       A link should look like one.
 

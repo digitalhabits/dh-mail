@@ -88,7 +88,14 @@ export function rewriteRemoteImagesThroughProxy(
   _origin: string
 ): string {
   if (!html) return html;
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  // With no <body>, the parser puts a style block that comes first in the
+  // head, and the result below is only the body.
+  const doc = new DOMParser().parseFromString(`<body>${html}`, "text/html");
+
+  for (const block of doc.querySelectorAll("style")) {
+    const css = block.textContent ?? "";
+    if (css.includes("url(")) block.textContent = rewriteStyleUrls(css);
+  }
 
   for (const img of doc.querySelectorAll("img[src]")) {
     const src = img.getAttribute("src");

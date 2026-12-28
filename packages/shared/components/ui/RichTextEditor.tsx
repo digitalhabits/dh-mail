@@ -55,6 +55,9 @@ type QuillEditor = {
     source?: string
   ) => void;
   getFormat: () => Record<string, unknown>;
+  getContents: () => {
+    ops: Array<{ insert?: unknown; attributes?: Record<string, unknown> }>;
+  };
   /** The element the words are written in. */
   root: HTMLElement;
   on: (event: string, handler: (...args: unknown[]) => void) => void;
@@ -425,6 +428,52 @@ function stripPastedFormats(delta: {
     if (!Object.keys(op.attributes).length) delete op.attributes;
   }
   return delta;
+}
+
+/** A font or size that names a CSS variable: a stylesheet's, not the writer's. */
+function isStylesheetFont(value: unknown): boolean {
+  return typeof value === "string" && /var\(/i.test(value);
+}
+
+/**
+ * The same delta, without a font or size that came from a stylesheet.
+ *
+ * When WebKit itself deletes across two lines, it joins them and writes the
+ * font rule of the editor's stylesheet on the words that move. That rule is
+ * `var(--mail-text-size, 17px)`: here it is the right size, but the reader's
+ * mail app does not have the variable, so those words show at another size.
+ */
+function dropStylesheetFonts(delta: {
+  ops?: Array<{ attributes?: Record<string, unknown> }>;
+}) {
+  for (const op of delta.ops ?? []) {
+    if (!op.attributes) continue;
+    for (const name of ["font", "size"]) {
+      if (isStylesheetFont(op.attributes[name])) delete op.attributes[name];
+    }
+    if (!Object.keys(op.attributes).length) delete op.attributes;
+  }
+  return delta;
+}
+
+/**
+ * Take a stylesheet's font off the words in the editor. True when there was
+ * one: the removal is an edit of its own, and reports itself.
+ */
+function clearStylesheetFonts(quill: QuillEditor | undefined): boolean {
+  if (!quill?.root.querySelector('[style*="var("]')) return false;
+  let index = 0;
+  let cleared = false;
+  for (const op of quill.getContents().ops) {
+    const length = typeof op.insert === "string" ? op.insert.length : 1;
+    const off = ["font", "size"].filter((name) => isStylesheetFont(op.attributes?.[name]));
+    if (off.length) {
+      quill.formatText(index, length, Object.fromEntries(off.map((name) => [name, false])), "user");
+      cleared = true;
+    }
+    index += length;
+  }
+  return cleared;
 }
 
 /**
@@ -1535,7 +1584,7 @@ export function RichTextEditor({
             1 /* Node.ELEMENT_NODE — the constant is not in scope on the
                  server, and this module is parsed there. */,
             (_node: unknown, delta: { ops?: Array<{ attributes?: Record<string, unknown> }> }) =>
-              pasting ? stripPastedFormats(delta) : delta,
+              pasting ? stripPastedFormats(delta) : dropStylesheetFonts(delta),
           ],
         ],
       },
@@ -1680,6 +1729,7 @@ export function RichTextEditor({
           // propagate that, parent state changes → new value → another "api"
           // event → infinite loop and a frozen tab (Chrome "Page Unresponsive").
           if (source !== "user") return;
+          if (clearStylesheetFonts(quillRef.current?.getEditor())) return;
           onChange(editor.getHTML() || content);
         }}
         modules={modules}
