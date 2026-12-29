@@ -12,6 +12,7 @@ import "@/styles/quill.bubble.css";
 import { readClipboardText } from "@/lib/native-shell";
 import { useRichTextShortcuts } from "@/components/ui/rich-text-shortcuts";
 import { bindLinkBoxPaste } from "./link-box-paste";
+import { bindPictureDrag, pictureIsSelected, selectPicture, type PictureEditor } from "./picture-in-text";
 import {
   copyImageToClipboard,
   ImageContextMenu,
@@ -582,8 +583,29 @@ export function preloadRichTextEditor(): void {
   });
 }
 
-// next/dynamic doesn't forward refs, so thread the instance ref through a
-// regular prop on a small wrapper component.
+/** Move the caret to a place on the screen. False when no text is there. */
+function caretToPointIn(
+  editor: ReturnType<ReactQuillInstance["getEditor"]>,
+  clientX: number,
+  clientY: number
+): boolean {
+  const doc = editor.root.ownerDocument;
+  const range = caretRangeFromPoint(doc, clientX, clientY);
+  if (!range || !editor.root.contains(range.startContainer)) return false;
+  // Focus first. A selection in an element that does not have the
+  // focus draws no caret, and the caret is the whole point of this.
+  editor.root.focus({ preventScroll: true });
+  const selection = doc.getSelection();
+  if (!selection) return false;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  // Quill keeps its own idea of where the caret is, and it reads it
+  // from the DOM. Without this the insert lands where the caret was
+  // before the drag.
+  editor.update();
+  return true;
+}
+
 /**
  * Corner handles on a picture in the message, to drag it to a size.
  *
@@ -648,6 +670,10 @@ function ImageResizeOverlay({
         target.closest(".ql-editor")
       ) {
         setImg(target);
+        // The selection too, not only the frame: cut and copy take what is
+        // selected (picture-in-text.ts).
+        const editor = quillRef.current?.getEditor();
+        if (editor) selectPicture(editor as unknown as PictureEditor, target);
         return;
       }
       if (target instanceof Element && target.closest("[data-image-resize]"))
@@ -655,8 +681,20 @@ function ImageResizeOverlay({
       setImg(null);
     };
     wrapper.addEventListener("click", onClick);
-    return () => wrapper.removeEventListener("click", onClick);
-  }, [wrapperRef]);
+    const unbindDrag = bindPictureDrag(
+      wrapper,
+      () => quillRef.current?.getEditor() as unknown as PictureEditor | undefined,
+      (x, y) => {
+        const editor = quillRef.current?.getEditor();
+        return editor ? caretToPointIn(editor, x, y) : false;
+      },
+      setImg
+    );
+    return () => {
+      wrapper.removeEventListener("click", onClick);
+      unbindDrag();
+    };
+  }, [wrapperRef, quillRef]);
 
   // Follow the picture while it is selected, and let go when it goes.
   useEffect(() => {
@@ -684,7 +722,13 @@ function ImageResizeOverlay({
       if (!img.isConnected) setImg(null);
       else measure();
     };
+    // An arrow key, or a click in the text, takes the selection off the
+    // picture. The frame goes with it. Focus elsewhere (null) changes nothing.
+    const onSelection = (...args: unknown[]) => {
+      if (args[0] && editor && !pictureIsSelected(editor as unknown as PictureEditor, img)) setImg(null);
+    };
     editor?.on("text-change", onEdit);
+    editor?.on("selection-change", onSelection);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onScroll);
     window.addEventListener("keydown", onKey);
@@ -692,6 +736,7 @@ function ImageResizeOverlay({
       ro.disconnect();
       if (editorEl) editorEl.style.caretColor = "";
       editor?.off("text-change", onEdit);
+      editor?.off("selection-change", onSelection);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("keydown", onKey);
@@ -915,6 +960,8 @@ function ImageActions({
   );
 }
 
+// next/dynamic doesn't forward refs, so thread the instance ref through a
+// regular prop on a small wrapper component.
 const ReactQuill = dynamic(
   async () => {
     const { default: RQ, Quill } = await import("react-quill-new");
@@ -1234,22 +1281,7 @@ export function RichTextEditor({
       },
       caretToPoint: (clientX, clientY) => {
         const editor = quillRef.current?.getEditor();
-        if (!editor) return false;
-        const doc = editor.root.ownerDocument;
-        const range = caretRangeFromPoint(doc, clientX, clientY);
-        if (!range || !editor.root.contains(range.startContainer)) return false;
-        // Focus first. A selection in an element that does not have the
-        // focus draws no caret, and the caret is the whole point of this.
-        editor.root.focus({ preventScroll: true });
-        const selection = doc.getSelection();
-        if (!selection) return false;
-        selection.removeAllRanges();
-        selection.addRange(range);
-        // Quill keeps its own idea of where the caret is, and it reads it
-        // from the DOM. Without this the insert lands where the caret was
-        // before the drag.
-        editor.update();
-        return true;
+        return editor ? caretToPointIn(editor, clientX, clientY) : false;
       },
       format: (name, value) => {
         const editor = quillRef.current?.getEditor();

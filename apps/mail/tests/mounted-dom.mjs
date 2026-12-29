@@ -29,6 +29,7 @@ export function installDom(url = "http://localhost:3473/") {
     "matchMedia",
     "HTMLElement",
     "HTMLInputElement",
+    "HTMLImageElement",
     "HTMLIFrameElement",
     "SVGElement",
     "Element",

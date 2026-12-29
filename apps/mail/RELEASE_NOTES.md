@@ -1,6 +1,7 @@
 ## What is new
 
-**Ready for the app stores in 0.14.19**
+**Version 1.0: ready for the app stores**
+- In a message you write, you can cut, copy and paste a picture with the keyboard, and drag it to another place.
 - With one account, its name stands above the list without a frame.
 - At the foot of Settings there is a link to support the Centre for Digital Habits.
 - When a chosen download folder refuses a file, Mail asks where to save it.

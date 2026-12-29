@@ -67,13 +67,13 @@ try {
 
     $version = (Get-Content (Join-Path $AppRoot 'package.json') | ConvertFrom-Json).version
     # The Store wants four parts, and reserves the last for itself. It also
-    # refuses a first part of 0, so the package always counts one higher than
-    # the app: 0.14.19 is package 1.14.19.0, and 1.0.0 will be 2.0.0.0. Keep
-    # the rule after 1.0.0, or an update gets a lower number than the version
-    # before it. The app itself shows its own version.
-    $parts = $version -split '\.'
-    $msixVersion = "$([int]$parts[0] + 1).$($parts[1]).$($parts[2]).0"
-    Write-Host "  Digital Habits: Mail $version, package $msixVersion" -ForegroundColor White
+    # refuses a first part of 0, which is why Mail went to the stores as 1.0.0.
+    if ($version -match '^0\.') {
+        Write-Host "  ERROR: the Store refuses a version that starts with 0 ($version)." -ForegroundColor Red
+        exit 1
+    }
+    $msixVersion = "$version.0"
+    Write-Host "  Digital Habits: Mail $msixVersion" -ForegroundColor White
     Write-Host "  Identity  $identityName" -ForegroundColor Gray
     Write-Host "  Publisher $publisher" -ForegroundColor Gray
     Write-Host '  Signing   none - Partner Center re-signs on upload.' -ForegroundColor Gray
