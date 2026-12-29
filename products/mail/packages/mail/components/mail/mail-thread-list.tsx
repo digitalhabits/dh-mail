@@ -9,7 +9,7 @@
  */
 
 import { usePageAccounts, usePageCompose, usePageLayout, usePageList, usePageReader, usePageSync } from "@/components/mail/mail-page-slices";
-import { useMailT } from "@/lib/mail/i18n";
+import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { tauriInvoke } from "@/lib/mail/store/tauri";
 import type { MailboxHideControls } from "@/components/mail/use-mailbox-hide";
 import * as React from "react";
@@ -32,6 +32,7 @@ import {
   openDraftRow,
   openDraftRowId,
 } from "@/components/mail/draft-opening";
+import { draftRowToOpen } from "@/components/mail/exchange-draft-row";
 import { openMailDraftWindow, openMailThreadWindow } from "@/lib/mail/reader-window";
 import {
   clearDraftSelection,
@@ -367,12 +368,16 @@ function DraftsListView() {
     chosen,
   });
   const openRow = openKey ? rows.find((row) => row.id === openKey) : undefined;
-  const openers = { setSelected, setSelectedPersonKey, startCompose, closeCompose };
+  const gone = () => void toast(mailSay("draftIsGone"));
+  const openers = { setSelected, setSelectedPersonKey, startCompose, closeCompose, gone };
   useDraftKeys(rows, openKey, (row) => {
     setChosen(row.id);
     openDraftRow(row, openers, { keepFocus: true });
   });
-  const expand = (row: MailDraftRow) => {
+  const expand = async (clicked: MailDraftRow) => {
+    // An Exchange row can hold the id of an old version (exchange-draft-row).
+    const row = await draftRowToOpen(clicked).catch(() => clicked);
+    if (!row) return gone();
     // A reply opens its thread in a window of its own, where the
     // composer picks the draft up. A new message of ours opens in a
     // window that holds a composer only. The first click opened it here
@@ -407,7 +412,7 @@ function DraftsListView() {
       setChosen(row.id);
       openDraftRow(row, openers);
     },
-    onExpand: expand,
+    onExpand: (row) => void expand(row),
   });
   return (
     <>
@@ -447,7 +452,7 @@ function DraftsListView() {
         setChosen(row.id);
         openDraftRow(row, openers);
       }}
-      onExpand={expand}
+      onExpand={(row) => void expand(row)}
       onMenu={onMenu}
     />
     {menu}

@@ -113,9 +113,23 @@ fn a_new_version_is_saved_and_then_the_old_one_goes() {
   let server = fx::serve(handler);
   let saved = run(save_draft(&fx::client(&server.url), &mime(), &[], Some(&fx::item_id(10)))).unwrap();
   assert_eq!(saved.item_id, fx::item_id(20));
+  assert!(!saved.old_left);
   let requests = server.requests.lock().unwrap();
   assert_eq!(requests.len(), 2);
   assert!(requests[0].contains("<CreateItem") && requests[1].contains("<DeleteItem"));
+}
+
+/// Before, the old version was only written to the log, and stayed for good.
+#[test]
+fn an_old_version_the_server_keeps_is_said_to_be_left() {
+  let handler: Handler = Arc::new(|operation, _| match operation {
+    "CreateItem" => (200, fx::create_answer(Some(20))),
+    _ => (500, fx::fault("ErrorServerBusy", "The server cannot service this request right now.")),
+  });
+  let server = fx::serve(handler);
+  let saved = run(save_draft(&fx::client(&server.url), &mime(), &[], Some(&fx::item_id(10)))).unwrap();
+  assert_eq!(saved.item_id, fx::item_id(20));
+  assert!(saved.old_left);
 }
 
 #[test]

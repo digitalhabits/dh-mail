@@ -824,6 +824,7 @@ export const en = {
   draftsInboxMadeOne: "1 new draft in Drafts, from the drafts folder",
   draftsInboxNotMade: "A draft from the drafts folder was not made: {reason}",
   draftsInboxOpenOne: "Open",
+  draftIsGone: "This draft is not in the mailbox any more.",
   draftsInboxOpenAll: "Show",
   listIconSearch: "Search all icons",
   listIconNone: "No icon",

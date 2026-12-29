@@ -140,11 +140,13 @@ fn read_deleted(xml: &str) -> EwsResult<()> {
 #[serde(rename_all = "camelCase")]
 pub struct SavedDraft {
   pub item_id: String,
+  /// The version before is still on the server: the page asks for it again.
+  pub old_left: bool,
 }
 
 /// Save a draft, and then delete the version it replaces. A failed delete of
-/// the old version is written to the log, not returned: the new one is
-/// saved, and the old one stays until the next save.
+/// the old version is no failure of the save: the new one is saved. The
+/// answer says that the old one is left, and the page deletes it later.
 pub async fn save_draft(
   client: &EwsClient,
   mime_base64: &str,
@@ -153,12 +155,14 @@ pub async fn save_draft(
 ) -> EwsResult<SavedDraft> {
   let xml = client.call(&save_draft_request(mime_base64, bcc)?).await?;
   let item_id = read_created(&xml)?.ok_or_else(|| EwsError::Parse("The server saved the draft with no id.".into()))?;
+  let mut old_left = false;
   if let Some(old) = replaces.filter(|old| !old.trim().is_empty() && *old != item_id) {
     if let Err(err) = delete_draft(client, old, false).await {
       log::warn!("ews: the old version of a draft was not deleted: {err}");
+      old_left = true;
     }
   }
-  Ok(SavedDraft { item_id })
+  Ok(SavedDraft { item_id, old_left })
 }
 
 pub async fn delete_draft(client: &EwsClient, item_id: &str, discard: bool) -> EwsResult<()> {

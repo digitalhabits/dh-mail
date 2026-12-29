@@ -13,46 +13,14 @@
 
 import * as React from "react";
 
+import { localDraftRow } from "@/components/mail/local-draft-row";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { listMailDrafts, subscribeMailDrafts } from "@/lib/mail/local-drafts";
-import { htmlToPlainText } from "@/lib/client-email-html";
-import { emailsOfRecipients } from "@/lib/mail/contact-list-types";
+import { EXCHANGE_DRAFT_COPIES_EVENT } from "@/lib/mail/exchange-drafts";
 import type { MailDraftRow } from "@/lib/mail/types";
 
-/** One of ours, as a row. */
-function localDraftRow(draft: Awaited<ReturnType<typeof listMailDrafts>>[number]): MailDraftRow {
-  const body = htmlToPlainText(draft.body ?? "").trim();
-  if (draft.kind === "compose") {
-    return {
-      id: draft.key,
-      origin: "here",
-      account: draft.from ?? "",
-      threadId: null,
-      subject: draft.subject.trim() || "(no subject)",
-      snippet: body,
-      to: emailsOfRecipients(draft.toList),
-      updatedAt: new Date(draft.updatedAt).toISOString(),
-      ...(draft.handedOver
-        ? { handedOverAt: new Date(draft.handedOver.at).toISOString() }
-        : null),
-    };
-  }
-  return {
-    id: draft.key,
-    origin: "here",
-    account: draft.account,
-    threadId: draft.threadId,
-    // A reply draft has no subject of its own; the thread owns it. The row
-    // leans on the recipients and the text instead.
-    subject: "",
-    snippet: body,
-    to: emailsOfRecipients(draft.toList),
-    updatedAt: new Date(draft.updatedAt).toISOString(),
-    ...(draft.handedOver
-      ? { handedOverAt: new Date(draft.handedOver.at).toISOString() }
-      : null),
-  };
-}
+/** How long the server copies must be still before the list is read again. */
+const COPIES_WAIT_MS = 400;
 
 export function useMailDrafts(): {
   drafts: MailDraftRow[];
@@ -116,6 +84,23 @@ export function useMailDrafts(): {
     window.addEventListener("focus", refreshLocal);
     return () => window.removeEventListener("focus", refreshLocal);
   }, [refreshLocal]);
+
+  // The server copy of one of ours got a new id. The provider's rows on the
+  // screen can hold the old one, which opens as an empty thread. Once for a
+  // burst, and only when the list was asked for before.
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onCopies = () => {
+      if (!remoteRunRef.current) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refreshRemote, COPIES_WAIT_MS);
+    };
+    window.addEventListener(EXCHANGE_DRAFT_COPIES_EVENT, onCopies);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(EXCHANGE_DRAFT_COPIES_EVENT, onCopies);
+    };
+  }, [refreshRemote]);
 
   const drafts = React.useMemo(
     () =>

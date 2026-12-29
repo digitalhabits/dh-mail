@@ -13,6 +13,7 @@
  * the Drafts list paints, in the same order.
  */
 
+import { draftRowToOpen } from "@/components/mail/exchange-draft-row";
 import { draftRowKey, hideDraftRows, unhideDraftRows } from "@/components/mail/draft-selection-store";
 import { isComposeDraftKey } from "@/lib/mail/local-drafts";
 import { DISCARD_UNDO_MS } from "@/lib/mail/pending-discard";
@@ -32,6 +33,8 @@ export type DraftOpeners = {
     keepFocus?: boolean;
   }) => void;
   closeCompose: () => void;
+  /** Say that the draft of a row is in no place any more. */
+  gone?: () => void;
 };
 
 /** True for a row that has no thread to open — a new message, not a reply. */
@@ -147,6 +150,26 @@ export function openDraftRow(
   /** From the arrow keys: the caret stays in the list, for the next press. */
   options: { keepFocus?: boolean } = {}
 ): void {
+  const turn = ++openings;
+  if (row.origin !== "exchange") {
+    openRowAsItIs(row, open, options);
+    return;
+  }
+  // Its id can be that of an old version: find the draft first.
+  void draftRowToOpen(row)
+    .catch(() => row)
+    .then((found) => {
+      // Another row was opened while this one was looked up.
+      if (turn !== openings) return;
+      if (found) openRowAsItIs(found, open, options);
+      else open.gone?.();
+    });
+}
+
+/** Counts the rows opened, so that a slow look-up cannot open over a later one. */
+let openings = 0;
+
+function openRowAsItIs(row: MailDraftRow, open: DraftOpeners, options: { keepFocus?: boolean }): void {
   if (row.threadId && !isStandaloneDraft(row)) {
     openDraftThread(row.account, row.threadId, open);
     return;

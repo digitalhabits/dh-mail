@@ -819,6 +819,7 @@ export const da: Record<keyof typeof en, string> = {
   draftsInboxMadeOne: "1 ny kladde i Kladder, fra kladdemappen",
   draftsInboxNotMade: "En kladde fra kladdemappen blev ikke lavet: {reason}",
   draftsInboxOpenOne: "Åbn",
+  draftIsGone: "Denne kladde er ikke længere i postkassen.",
   draftsInboxOpenAll: "Vis",
   listIconSearch: "Søg i alle ikoner",
   listIconNone: "Intet ikon",
