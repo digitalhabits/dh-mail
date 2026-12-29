@@ -119,37 +119,49 @@ export function avatarTone(seed: string): string {
   return tones[h];
 }
 
-/** Session caches shared by every recipient field on the page. */
-let contactsCache: Promise<{
+type LoadedContacts = {
   contacts: ContactSuggestion[];
   sources: MailContactSourceSummary[];
-}> | null = null;
+};
+
+/** Session caches shared by every recipient field on the page. */
+let contactsCache: Promise<LoadedContacts> | null = null;
+/** The last list that loaded: a failure after it does not empty the fields. */
+let lastContacts: LoadedContacts | null = null;
+/** The load failed, or came without the team's people. */
+let contactsMissing = false;
+let contactsAskedAt = 0;
+/** How long after a load that missed something the next one may go. */
+const CONTACTS_RETRY_MS = 3_000;
 let listsCache: MailContactList[] | null = null;
 const listsListeners = new Set<(lists: MailContactList[]) => void>();
 let staleSyncStarted = false;
+
+/** True when the contacts are worth asking for again, and it is not too soon. */
+export function contactsWorthAnotherTry(): boolean {
+  return contactsMissing && Date.now() - contactsAskedAt >= CONTACTS_RETRY_MS;
+}
 
 export function invalidateContactsCache(): void {
   contactsCache = null;
 }
 
-export function loadContacts(): Promise<{
-  contacts: ContactSuggestion[];
-  sources: MailContactSourceSummary[];
-}> {
+export function loadContacts(): Promise<LoadedContacts> {
+  if (contactsWorthAnotherTry()) contactsCache = null;
   if (!contactsCache) {
-    contactsCache = apiJson<{
-      contacts: ContactSuggestion[];
-      sources: MailContactSourceSummary[];
-    }>("/api/mail/contacts")
+    contactsAskedAt = Date.now();
+    contactsCache = apiJson<LoadedContacts & { complete?: boolean }>("/api/mail/contacts")
       // An answer without the lists counts as empty ones: a field that
       // reads them must not fall over on a bad answer from the server.
-      .then((r) => ({
-        contacts: r.contacts ?? [],
-        sources: r.sources ?? [],
-      }))
-      .catch(() => {
-        contactsCache = null;
-        return { contacts: [], sources: [] };
+      .then((r) => {
+        contactsMissing = r.complete === false;
+        lastContacts = { contacts: r.contacts ?? [], sources: r.sources ?? [] };
+        return lastContacts;
+      })
+      .catch((err: unknown) => {
+        console.warn("[mail] the contacts for the address fields did not load:", err);
+        contactsMissing = true;
+        return lastContacts ?? { contacts: [], sources: [] };
       });
 
     // First compose in a session: pull provider mirrors if never synced.

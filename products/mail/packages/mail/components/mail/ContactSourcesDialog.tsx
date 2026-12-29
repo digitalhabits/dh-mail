@@ -22,9 +22,10 @@ import {
   openContactsPrivacySettings,
 } from "@/lib/native-shell";
 import { stopAskingForMacContacts } from "@/lib/mail/mac-contacts-ask";
+import { announceContactsChanged, CONTACTS_CHANGED_EVENT } from "@/lib/mail/contacts-changed";
 
 export const OPEN_CONTACT_SOURCES_EVENT = "redd-mail-open-contact-sources";
-export const CONTACTS_CHANGED_EVENT = "redd-mail-contacts-changed";
+export { CONTACTS_CHANGED_EVENT };
 
 export function openContactSourcesDialog(detail?: {
   /** Opened from Settings: closing Back returns to that panel. */
@@ -36,10 +37,7 @@ export function openContactSourcesDialog(detail?: {
   );
 }
 
-function notifyContactsChanged(): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(CONTACTS_CHANGED_EVENT));
-}
+const notifyContactsChanged = announceContactsChanged;
 
 type SourceStatus = {
   key: string;

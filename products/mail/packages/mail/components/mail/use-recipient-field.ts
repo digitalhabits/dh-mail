@@ -20,7 +20,7 @@ import { chipSelectionAfterRemoval } from "@/lib/mail/recipient-chips";
 import { mailSay, useMailT } from "@/lib/mail/i18n";
 import { fieldLayout } from "@/components/mail/recipient-field-layout";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
-import { type ContactSuggestion, type MenuItem, filterMenu, invalidateContactsCache, loadContacts, nameForEmail, parseEmails, selfSuggestionsFromAccounts, useContactLists } from "@/components/mail/recipient-suggestions";
+import { type ContactSuggestion, type MenuItem, contactsWorthAnotherTry, filterMenu, invalidateContactsCache, loadContacts, nameForEmail, parseEmails, selfSuggestionsFromAccounts, useContactLists } from "@/components/mail/recipient-suggestions";
 import { useExchangeDirectory } from "@/components/mail/use-exchange-directory";
 import { useRecipientCarry, useRecipientDrop, withRecipient } from "@/components/mail/recipient-carry";
 
@@ -131,6 +131,15 @@ export function useRecipientMenu({
       window.removeEventListener(CONTACTS_CHANGED_EVENT, onChanged);
     };
   }, [reloadContacts, setContacts, setSourceSummaries]);
+  // The contacts did not load, or came without the team's people: typing
+  // asks again. The field stays open, so nothing else would.
+  React.useEffect(() => {
+    if (!draft || !contactsWorthAnotherTry()) return;
+    void loadContacts().then((payload) => {
+      setContacts(payload.contacts);
+      setSourceSummaries(payload.sources);
+    });
+  }, [draft, setContacts, setSourceSummaries]);
   const hideHistory = async (email: string) => {
     try {
       await apiJson("/api/mail/contact-sources", {

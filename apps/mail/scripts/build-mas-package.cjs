@@ -334,6 +334,22 @@ function decodeProvisioningProfile(profilePath) {
   return { appIdentifier, profileTeamId, expirationDate, name };
 }
 
+/**
+ * Stop when a program in the app has an Info.plist inside itself. The store
+ * reads that copy too, and refuses the package after the upload (error 90049):
+ * the copy that the development build carries has no bundle identifier.
+ */
+function refuseEmbeddedInfoPlist(appBundlePath) {
+  const programs = path.join(appBundlePath, 'Contents', 'MacOS');
+  for (const name of fs.readdirSync(programs)) {
+    const shown = spawnSync('otool', ['-l', path.join(programs, name)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (shown.status !== 0) throw new Error(`Could not read the program ${name}: ${shown.stderr || shown.error}`);
+    if (shown.stdout.includes('__info_plist')) {
+      throw new Error(`${name} has an Info.plist inside it, and the App Store refuses that. See src-tauri/build.rs.`);
+    }
+  }
+}
+
 function buildSigningEntitlements(baseEntitlementsPath, outputEntitlementsPath, appIdentifier, teamId) {
   let xml = fs.readFileSync(baseEntitlementsPath, 'utf8');
   const closeDict = '</dict>';
@@ -594,6 +610,8 @@ function build() {
     ]);
     console.log(`[build:mas] Stamped CFBundleVersion=${masBuildNumber}`);
   }
+
+  refuseEmbeddedInfoPlist(appBundlePath);
 
   // 4) Re-select the CI keychain (long Rust builds can drop it from the
   // search list) and sign executable payloads required by Transporter.

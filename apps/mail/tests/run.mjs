@@ -76,12 +76,14 @@ fs.mkdirSync(path.join(out, "internal"));
  * seams first, and then the app's. Its build file says which. A copy of
  * this app without that directory has no such suites.
  */
-const internalOverrides = suites.some((s) => s.startsWith("internal/"))
+const internalBuild = suites.some((s) => s.startsWith("internal/"))
   // As a URL: an import of a bare Windows path (`C:\…`) is refused, because
   // a drive letter reads as the scheme.
-  ? (await import(pathToFileURL(path.join(appDir, "src/internal/build-flavor.mjs")).href))
-      .flavorTestAliases(appDir)
-  : [];
+  ? await import(pathToFileURL(path.join(appDir, "src/internal/build-flavor.mjs")).href)
+  : null;
+/** A suite with "-records-" in its name fakes the team's server itself, so it gets the team's records too. */
+const internalOverrides = (suite) =>
+  suite.includes("-records-") ? internalBuild.flavorAliases(appDir) : internalBuild.flavorTestAliases(appDir);
 const jobs = Math.max(1, Number(process.env.TEST_JOBS) || os.availableParallelism() - 1);
 
 /**
@@ -109,7 +111,7 @@ async function buildSuite(suite) {
   const name = path.basename(suite);
   const mounted = name.startsWith("mounted-");
   const flavor = suite.includes("-internal") ? "internal" : "public";
-  const overrides = suite.startsWith("internal/") ? internalOverrides : [];
+  const overrides = suite.startsWith("internal/") ? internalOverrides(suite) : [];
   await esbuild.build({
     entryPoints: [path.join(here, suite)],
     outfile: bundle,

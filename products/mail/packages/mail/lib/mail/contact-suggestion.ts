@@ -38,6 +38,15 @@ export type MailContactSuggestion = {
   lastEmailedAt?: string | null;
 };
 
+/**
+ * The name of a person, or "" when what is stored is only an address. Many
+ * mail programs send the address as the name, some of them in quotes.
+ */
+export function personName(name: string | null | undefined): string {
+  const bare = (name ?? "").trim().replace(/^['"<\s]+|['">\s]+$/g, "");
+  return /^[^\s@]+@[^\s@]+$/.test(bare) ? "" : (name ?? "").trim();
+}
+
 export type MailContactSourceSummary = {
   key: string;
   kind: MailContactSourceKind;

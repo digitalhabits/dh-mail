@@ -582,8 +582,8 @@ async function snoozed({ q }: RouteContext): Promise<Response> {
 }
 
 async function contacts(_: RouteContext): Promise<Response> {
-  const contacts = await listMergedMailContacts(OWNER_ID);
-  return ok({ contacts, sources: [] });
+  const { contacts, complete } = await listMergedMailContacts(OWNER_ID);
+  return ok({ contacts, complete, sources: [] });
 }
 
 /** What one mailbox signs with. */

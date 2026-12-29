@@ -524,6 +524,27 @@ fn known_contacts_come_from_connected_mailboxes_once_per_address() {
   assert_eq!(list[0]["lastEmailedAt"], json!("2026-02-02T00:00:00Z"));
 }
 
+/// An address came first as the name, and stayed the name for good.
+#[test]
+fn a_real_name_replaces_an_address_kept_as_a_name() {
+  let db = db();
+  let merge = |name: &str| {
+    db.call("contactSources.mergeHistoryContacts",
+            &json!({"account": "me@example.com",
+                    "contacts": [{"email": "ida@example.org", "name": name, "lastEmailedAt": null}]}))
+      .unwrap();
+    let rows = db.call("contactSources.listVisible", &json!({"accounts": ["me@example.com"]})).unwrap();
+    rows[0]["name"].clone()
+  };
+  assert_eq!(merge("ida@example.org"), json!(""), "an address is not kept as a name");
+  db.conn_mut()
+    .execute("UPDATE source_contacts SET name = ?1", ["'Ida@Example.org'"])
+    .unwrap();
+  assert_eq!(merge("Ida Brook"), json!("Ida Brook"), "one kept by an earlier version goes");
+  assert_eq!(merge("ida@example.org"), json!("Ida Brook"));
+  assert_eq!(merge("I. Brook"), json!("Ida Brook"), "the first real name stays");
+}
+
 #[test]
 fn contact_sources_replace_merge_and_hide() {
   let db = db();

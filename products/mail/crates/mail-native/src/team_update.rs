@@ -192,7 +192,8 @@ async fn check(app: &tauri::AppHandle, source: Source) -> Result<Checked, String
     // The team build's route: the session decides what this means.
     #[cfg(feature = "team")]
     Err(tauri_plugin_updater::Error::ReleaseNotFound) if matches!(source, Source::Team(_)) => {
-      return Err(crate::team_session::update_refused(app));
+      let Source::Team(app_key) = source else { unreachable!("matched above") };
+      return Err(crate::team_session::update_refused(app, app_key).await);
     }
     // The public manifest: a release with no manifest yet, or one without
     // this platform. Nothing to do until the next one.

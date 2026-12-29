@@ -22,26 +22,8 @@ import type { MailContactSuggestion } from "@/lib/mail/contact-suggestion";
 import { useMailT } from "@/lib/mail/i18n";
 import { cn } from "@/lib/utils";
 import { TabIconPicker } from "@/components/mail/TabIconPicker";
-import { useContactLists } from "@/components/mail/recipient-suggestions";
+import { loadContacts, useContactLists } from "@/components/mail/recipient-suggestions";
 import { listSubtitle } from "@/components/mail/recipient-lists";
-import { mailApiJson as apiJson } from "@/lib/mail/api";
-
-
-let contactsCache: Promise<MailContactSuggestion[]> | null = null;
-
-function loadContacts(): Promise<MailContactSuggestion[]> {
-  if (!contactsCache) {
-    contactsCache = apiJson<{ contacts: MailContactSuggestion[] }>(
-      "/api/mail/contacts"
-    )
-      .then((r) => r.contacts ?? [])
-      .catch(() => {
-        contactsCache = null;
-        return [];
-      });
-  }
-  return contactsCache;
-}
 
 function isEmail(value: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim());
@@ -239,7 +221,7 @@ export function MailCustomListEditor({
     setScheduleDays(normalizeScheduleDays(initial?.scheduleDays));
     setQuery("");
     setHighlight(0);
-    void loadContacts().then(setContacts);
+    void loadContacts().then((loaded) => setContacts(loaded.contacts));
     const t = window.setTimeout(() => nameRef.current?.focus(), 0);
     return () => window.clearTimeout(t);
     // Reset whenever the editor opens for a different list.

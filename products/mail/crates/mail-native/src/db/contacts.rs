@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// The name of a person, or "" when what is there is only an address. Many
+/// mail programs send the address as the name, some of them in quotes. The
+/// same rule as `personName` in the page.
+fn person_name(name: &str) -> &str {
+  let bare = name.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>'));
+  let is_address = !bare.contains(char::is_whitespace)
+    && bare
+      .split_once('@')
+      .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'));
+  if is_address { "" } else { name.trim() }
+}
+
 impl MailDb {
   // --- contact sources --------------------------------------------------
 
@@ -95,7 +107,8 @@ impl MailDb {
     Ok(Value::Null)
   }
 
-  /// A stored name wins over an empty one, and the latest send time wins.
+  /// A stored name wins over an empty one, and the latest send time wins. An
+  /// address stored as a name is no name: the first real one takes its place.
   pub(super) fn sources_merge_history(&self, args: &Value) -> DbResult<Value> {
     let account = str_arg(args, "account")?;
     let contacts = args
@@ -111,14 +124,25 @@ impl MailDb {
       if email.is_empty() {
         continue;
       }
-      let name = contact.get("name").and_then(Value::as_str).unwrap_or("");
+      let name = person_name(contact.get("name").and_then(Value::as_str).unwrap_or(""));
       let last = contact.get("lastEmailedAt").and_then(Value::as_str);
+      let stored: Option<String> = tx
+        .query_row(
+          "SELECT name FROM source_contacts WHERE source = 'history' AND account = ?1 AND email = ?2",
+          params![account, email],
+          |r| r.get(0),
+        )
+        .optional()?;
+      let name = match stored.as_deref().map(person_name) {
+        Some(kept) if !kept.is_empty() => kept,
+        _ => name,
+      };
       tx.execute(
         "INSERT INTO source_contacts
            (source, account, email, name, last_emailed_at, synced_at)
          VALUES ('history', ?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(source, account, email) DO UPDATE SET
-           name = CASE WHEN source_contacts.name = '' THEN ?3 ELSE source_contacts.name END,
+           name = ?3,
            last_emailed_at = CASE
              WHEN ?4 IS NULL THEN source_contacts.last_emailed_at
              WHEN source_contacts.last_emailed_at IS NULL THEN ?4
@@ -218,6 +242,7 @@ impl MailDb {
       std::collections::HashMap::new();
     for row in rows {
       let (email, name, last) = row?;
+      let name = person_name(&name).to_string();
       let key = email.trim().to_lowercase();
       if key.is_empty() {
         continue;

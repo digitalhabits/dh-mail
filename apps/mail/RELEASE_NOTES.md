@@ -3,6 +3,7 @@
 **Version 1.0: ready for the app stores**
 - In a message you write, you can cut, copy and paste a picture with the keyboard, and drag it to another place.
 - A draft in an Exchange mailbox opens in the editor with its newest text, and keeps one copy on the server.
+- When you send a draft from Drafts, the next draft opens, as it does when you delete one.
 - With one account, its name stands above the list without a frame.
 - At the foot of Settings there is a link to support the Centre for Digital Habits.
 - When a chosen download folder refuses a file, Mail asks where to save it.

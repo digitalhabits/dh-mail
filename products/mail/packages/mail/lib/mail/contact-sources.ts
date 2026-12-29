@@ -22,9 +22,11 @@ import {
 } from "@/lib/outlook/api";
 import { isOwnOrgAddress } from "@/lib/own-addresses";
 import {
+  personName,
   TEAM_RECORDS_SOURCE,
   type MailContactSuggestion,
 } from "@/lib/mail/contact-suggestion";
+import { announceContactsChanged } from "@/lib/mail/contacts-changed";
 import { loadTeamRecords, loadTeamRoster } from "@/lib/mail/team-records";
 import { mailHasTeamRecords } from "@/lib/mail/product-flavor";
 import {
@@ -371,12 +373,13 @@ function noteRecipient(
   if (!normalized || !normalized.includes("@")) return;
   if (normalized === selfAccount || isOwnOrgAddress(normalized)) return;
   const existing = entries.get(normalized);
+  const known = personName(name);
   if (!existing) {
-    entries.set(normalized, { name: name.trim(), lastAt: at });
+    entries.set(normalized, { name: known, lastAt: at });
     return;
   }
   if (at > existing.lastAt) existing.lastAt = at;
-  if (!existing.name && name.trim()) existing.name = name.trim();
+  if (!existing.name && known) existing.name = known;
 }
 
 /**
@@ -872,13 +875,13 @@ export async function listSourceSuggestions(
     if (!existing) {
       byEmail.set(row.email, {
         email: row.email,
-        name: row.name,
+        name: personName(row.name),
         kind: row.source,
         account: row.account,
         lastEmailedAt: row.lastEmailedAt,
       });
     } else {
-      if (!existing.name && row.name) existing.name = row.name;
+      if (!existing.name) existing.name = personName(row.name);
       if (
         row.lastEmailedAt &&
         (!existing.lastEmailedAt || row.lastEmailedAt > existing.lastEmailedAt)
@@ -898,46 +901,101 @@ export async function hideHistorySuggestion(email: string): Promise<void> {
 }
 
 
+/** How long the contacts wait for the team's people, who come from the team's server. */
+const TEAM_WAIT_MS = 150;
+
+/** The team's people as last read, for a time when that server does not answer. */
+let lastTeamPeople: MailContactSuggestion[] = [];
+
+/**
+ * The team's records (when they are on) and the team roster, the roster last:
+ * it wins on an address that both have. Each may fail with no harm to the
+ * other. `failed` says that one did.
+ */
+async function readTeamPeople(
+  withRecords: boolean
+): Promise<{ people: MailContactSuggestion[]; failed: boolean }> {
+  let failed = false;
+  const read = async (what: string, get: () => Promise<MailContactSuggestion[]>) => {
+    try {
+      return await get();
+    } catch (err) {
+      failed = true;
+      console.warn(`[mail] ${what} suggestions failed; the other contacts still show:`, err);
+      return [];
+    }
+  };
+  const [fromRecords, roster] = await Promise.all([
+    read("team record", async () => {
+      const records = withRecords ? await loadTeamRecords() : null;
+      const rows = records ? await records.listRecipientSuggestions() : [];
+      return rows.map((r) => ({
+        email: r.email,
+        name: personName(r.name),
+        recordName: r.recordName,
+        source: TEAM_RECORDS_SOURCE,
+      }));
+    }),
+    // The team roster is for the team's own build. Public builds have none.
+    read("team recipient", async () => {
+      const team = await loadTeamRoster();
+      const rows = team ? await team.listTeamRecipientSuggestions() : [];
+      return rows.map((r) => ({
+        email: r.email,
+        name: personName(r.name),
+        recordName: "Team",
+        source: "team" as const,
+      }));
+    }),
+  ]);
+  const people = [...fromRecords, ...roster];
+  if (!failed) lastTeamPeople = people;
+  return { people, failed };
+}
+
+/**
+ * The team's people, if they come in time. Late ones are announced, so that an
+ * open field reads the contacts again. With none in time, the ones last read.
+ */
+async function teamPeopleInTime(
+  withRecords: boolean
+): Promise<{ people: MailContactSuggestion[]; complete: boolean }> {
+  if (!mailHasTeamRecords()) return { people: [], complete: true };
+  const before = withRecords
+    ? lastTeamPeople
+    : lastTeamPeople.filter((p) => p.source !== TEAM_RECORDS_SOURCE);
+  const reading = readTeamPeople(withRecords);
+  const inTime = await Promise.race([
+    reading,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), TEAM_WAIT_MS)),
+  ]);
+  if (inTime && !inTime.failed) return { people: inTime.people, complete: true };
+  if (!inTime) {
+    void reading.then((late) => {
+      if (!late.failed && late.people.length) announceContactsChanged();
+    });
+  }
+  return { people: before.length ? before : (inTime?.people ?? []), complete: false };
+}
+
 /**
  * Merged compose suggestions: the team's records (when enabled) + the team roster, then
  * google > outlook > history, plus every connected mailbox so “email yourself”
  * is always a typeahead hit. One row per email.
+ *
+ * The team's server holds the first two. When it is slow or refuses, the answer has
+ * the rest, and `complete` is false: the caller can ask again later.
  */
 export async function listMergedMailContacts(
   clerkUserId: string
-): Promise<MailContactSuggestion[]> {
+): Promise<{ contacts: MailContactSuggestion[]; complete: boolean }> {
   const settings = await getContactSourceSettings();
   const disabled = new Set(settings.disabled);
   const byEmail = new Map<string, MailContactSuggestion>();
 
-  const records = disabled.has(TEAM_RECORDS_SOURCE) ? null : await loadTeamRecords();
-  if (records) {
-    for (const contact of await records.listRecipientSuggestions()) {
-      byEmail.set(contact.email, {
-        email: contact.email,
-        name: contact.name,
-        recordName: contact.recordName,
-        source: TEAM_RECORDS_SOURCE,
-      });
-    }
-  }
-
-  // The team roster is for the team's own build. Public builds have none.
-  const team = await loadTeamRoster();
-  if (team) {
-    try {
-      for (const contact of await team.listTeamRecipientSuggestions()) {
-        byEmail.set(contact.email, {
-          email: contact.email,
-          name: contact.name,
-          recordName: "Team",
-          source: "team",
-        });
-      }
-    } catch (err) {
-      console.warn("[mail] team recipient suggestions failed:", err);
-    }
-  }
+  const team = await teamPeopleInTime(!disabled.has(TEAM_RECORDS_SOURCE));
+  // Copies: a name and a send time are added to a row below.
+  for (const person of team.people) byEmail.set(person.email, { ...person });
 
   try {
     for (const row of await listSourceSuggestions(clerkUserId)) {
@@ -992,7 +1050,7 @@ export async function listMergedMailContacts(
     console.warn("[mail] own-mailbox suggestions failed:", err);
   }
 
-  return [...byEmail.values()].sort((a, b) => {
+  const contacts = [...byEmail.values()].sort((a, b) => {
     // Own mailboxes first when names otherwise collide alphabetically.
     if (a.source === "self" && b.source !== "self") return -1;
     if (b.source === "self" && a.source !== "self") return 1;
@@ -1000,6 +1058,7 @@ export async function listMergedMailContacts(
     const bKey = b.name || b.email;
     return CONTACT_ORDER.compare(aKey, bKey);
   });
+  return { contacts, complete: team.complete };
 }
 
 /**

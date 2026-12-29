@@ -34,6 +34,7 @@ import {
   openDraftAfter,
   providerDraftRefFor,
 } from "@/components/mail/draft-opening";
+import { useNextDraftAfterSend } from "@/components/mail/use-next-draft-after-send";
 import { discardSelectedDrafts } from "@/components/mail/use-draft-row-menu";
 import {
   clearDraftSelection,
@@ -111,6 +112,13 @@ export function ReadingPaneContent({
     startCompose,
     closeCompose,
   };
+  /** The draft in the composer is gone from the list, or on its way out of it. */
+  const openDraftBelow = () => {
+    const key = composeSeed?.draftKey;
+    openDraftAfter(draftRows, (row) => row.id === key, draftOpeners, accountEmails);
+  };
+  // Hooks go before the first return below.
+  const afterSend = useNextDraftAfterSend(draftsView ? openDraftBelow : null, closeCompose);
   // Several drafts held: they, not a draft, are what the keys act on.
   if (draftsView && draftSelection.keys.size > 1) {
     return (
@@ -144,12 +152,12 @@ export function ReadingPaneContent({
             onZoomAdjust={adjustZoom}
             focusMode={listCollapsed}
             onToggleFocus={phone ? undefined : () => setListCollapsed((v) => !v)}
-            onClose={closeCompose}
+            onClose={afterSend.onClose}
+            onSending={afterSend.onSending}
             onDiscarded={
               draftsView
                 ? () => {
-                    const key = composeSeed?.draftKey;
-                    openDraftAfter(draftRows, (row) => row.id === key, draftOpeners, accountEmails);
+                    openDraftBelow();
                     refreshDrafts();
                   }
                 : undefined
