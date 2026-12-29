@@ -1,0 +1,41 @@
+# Send the Mac App Store package to App Store Connect. Only the package: the
+# lane does not change the texts or the pictures, and it does not submit. A
+# person selects the build in App Store Connect and submits it there.
+#
+# The package comes from scripts/build-mas-package.cjs (pnpm app:build:mas).
+# The workflow "Build" runs this lane. See its head for the three secrets:
+#   APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID,
+#   APP_STORE_CONNECT_API_KEY_P8 (base64 of the .p8 file)
+#
+#   fastlane mac upload_mac_app_store version:0.14.19 pkg:/path/to.pkg
+
+default_platform(:mac)
+
+platform :mac do
+  desc "Upload the package to App Store Connect. Submits nothing."
+  lane :upload_mac_app_store do |options|
+    pkg = File.expand_path(options.fetch(:pkg))
+    UI.user_error!("No package at #{pkg}") unless File.exist?(pkg)
+
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("APP_STORE_CONNECT_API_KEY_ID"),
+      issuer_id: ENV.fetch("APP_STORE_CONNECT_API_ISSUER_ID"),
+      key_content: ENV.fetch("APP_STORE_CONNECT_API_KEY_P8"),
+      is_key_content_base64: true
+    )
+
+    deliver(
+      api_key: api_key,
+      app_identifier: "org.digitalhabits.mail",
+      app_version: options.fetch(:version),
+      platform: "osx",
+      pkg: pkg,
+      skip_metadata: true,
+      skip_screenshots: true,
+      skip_app_version_update: true,
+      submit_for_review: false,
+      run_precheck_before_submit: false,
+      force: true # no HTML preview in CI
+    )
+  end
+end

@@ -26,6 +26,11 @@
 #            signed, because Partner Center signs it again on upload. It stays
 #            an artifact of the run and does not go into the release: a person
 #            uploads it in Partner Center, and nobody installs it from here.
+#   mac-store         optional: the .pkg for the Mac App Store, with Apple's
+#            sandbox. `pnpm --dir apps/mail app:build:mas`. An artifact of the
+#            run, as the .msix is.
+#   mac-store-upload  optional: sends that .pkg to App Store Connect. It does
+#            not submit it: a person does that in App Store Connect.
 #
 # Updates. The .dmg and the .exe are direct downloads, and they update
 # themselves: the app reads releases/latest/download/latest.json (team_update.rs
@@ -60,6 +65,14 @@
 #     APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID   for notarization
 #     APPLE_PROVISIONING_PROFILE   optional, base64. With it the tokens go to
 #                                  the data-protection keychain.
+#   For the Mac App Store (only when mac_app_store is not "no"):
+#     MAC_APP_STORE_CERTIFICATE_BASE64             the Apple Distribution .p12
+#     MAC_APP_STORE_CERTIFICATE_PASSWORD           its password
+#     MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64   the Installer .p12
+#     MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD optional, if it is not the same
+#     MAC_APP_STORE_PROVISIONING_PROFILE_BASE64    the profile of this app
+#     APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID,
+#     APP_STORE_CONNECT_API_KEY_P8 (base64)        for the upload
 #   For Windows:
 #     AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_CLIENT_SECRET,
 #     AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
@@ -82,7 +95,7 @@ on:
         description: "What to build"
         type: choice
         default: both
-        options: [both, mac, windows]
+        options: [both, mac, windows, stores only]
       windows_architecture:
         description: "Windows architectures"
         type: choice
@@ -101,6 +114,15 @@ on:
         description: "Also build the Microsoft Store package (.msix)"
         type: boolean
         default: false
+      mac_app_store:
+        description: "Mac App Store package (.pkg). Upload sends it to App Store Connect, and you submit it there"
+        type: choice
+        default: "no"
+        options: ["no", build, upload]
+      mas_build_number:
+        description: "Mac App Store build number, only to send the same version again. Three numbers at most, and higher than the last one"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -183,7 +205,7 @@ jobs:
   # environment and no secrets, as above. Only when something for Windows is
   # built.
   test-windows:
-    if: inputs.platform != 'mac' || inputs.store_package
+    if: inputs.platform == 'both' || inputs.platform == 'windows' || inputs.store_package
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -661,6 +683,175 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The Mac App Store package. It is a different build, not the .dmg in another
+  # wrapper: it runs in Apple's sandbox, holds no private Apple call, has no
+  # updater, and is signed with the two store certificates.
+  mac-store:
+    needs: [test-app, test]
+    if: inputs.mac_app_store != 'no'
+    runs-on: ${{ inputs.mac_machine }}
+    timeout-minutes: 150
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Set up pnpm
+        run: |
+          # Not through corepack: a corepack older than 0.36 cannot start
+          # pnpm 12, and Node 22 can bring an older one.
+          npm install -g pnpm@12.21.0
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: nightly-2026-09-08
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/mail/src-tauri/target
+          key: cargo-mas-${{ runner.arch }}-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-mas-${{ runner.arch }}-nightly-2026-09-08-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # A package that App Store Connect will refuse is not worth the run.
+      - name: Check the secrets
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
+          MAC_APP_STORE_CERTIFICATE_BASE64: ${{ secrets.MAC_APP_STORE_CERTIFICATE_BASE64 }}
+          MAC_APP_STORE_CERTIFICATE_PASSWORD: ${{ secrets.MAC_APP_STORE_CERTIFICATE_PASSWORD }}
+          MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64 }}
+          MAC_APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MAC_APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          missing=""
+          for name in VITE_GOOGLE_CLIENT_ID VITE_MICROSOFT_CLIENT_ID \
+                      MAC_APP_STORE_CERTIFICATE_BASE64 MAC_APP_STORE_CERTIFICATE_PASSWORD \
+                      MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64 MAC_APP_STORE_PROVISIONING_PROFILE_BASE64; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::These secrets are missing from the environment \"release\":$missing"
+            exit 1
+          fi
+
+      # See the same step in the mac job.
+      - name: Write the OAuth clients
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
+        run: |
+          {
+            echo "VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID"
+            echo "VITE_MICROSOFT_CLIENT_ID=$VITE_MICROSOFT_CLIENT_ID"
+          } >> apps/mail/.env.production.local
+
+      - name: Read the version
+        id: version
+        run: node -p "'version=' + require('./apps/mail/package.json').version" >> "$GITHUB_OUTPUT"
+
+      # A keychain of its own for this run, with a password made here. The
+      # script writes where the keychain and the profile are, for the build.
+      - name: Import the App Store certificates
+        env:
+          MAC_APP_STORE_CERTIFICATE_BASE64: ${{ secrets.MAC_APP_STORE_CERTIFICATE_BASE64 }}
+          MAC_APP_STORE_CERTIFICATE_PASSWORD: ${{ secrets.MAC_APP_STORE_CERTIFICATE_PASSWORD }}
+          MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.MAC_APP_STORE_INSTALLER_CERTIFICATE_BASE64 }}
+          MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MAC_APP_STORE_INSTALLER_CERTIFICATE_PASSWORD }}
+          MAC_APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MAC_APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+          export KEYCHAIN_PASSWORD
+          bash apps/mail/scripts/import-mas-certs-for-ci.sh
+
+      # The script also checks the page and the app for secrets.
+      - name: Build
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
+          MAS_BUILD_NUMBER: ${{ inputs.mas_build_number }}
+        run: pnpm --dir apps/mail app:build:mas
+
+      - name: Say what was built
+        working-directory: apps/mail/for-distribution
+        run: |
+          pkgutil --check-signature *.pkg
+          {
+            echo "## Digital Habits Mail ${{ steps.version.outputs.version }} — Mac App Store package"
+            echo
+            for file in *.pkg; do echo "- \`$file\` — $(du -h "$file" | cut -f1)"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest where the package came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: apps/mail/for-distribution/*.pkg
+
+      # The name does not start with "mail-", so the release job leaves it out.
+      - name: Keep the package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: store-pkg-${{ steps.version.outputs.version }}
+          path: apps/mail/for-distribution/*.pkg
+          if-no-files-found: error
+          retention-days: 30
+
+  # A job of its own, so that the App Store Connect key is never on the machine
+  # that ran the packages' install scripts.
+  mac-store-upload:
+    needs: mac-store
+    if: inputs.mac_app_store == 'upload'
+    runs-on: ${{ inputs.mac_machine }}
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: store-pkg-${{ needs.mac-store.outputs.version }}
+          path: store-package
+
+      - name: Send the package to App Store Connect
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          VERSION: ${{ needs.mac-store.outputs.version }}
+        run: |
+          for name in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is missing from the environment \"release\"."
+              exit 1
+            fi
+          done
+          pkg="$(find "$PWD/store-package" -name '*.pkg' | head -1)"
+          cd apps/mail
+          fastlane mac upload_mac_app_store "version:$VERSION" "pkg:$pkg"
+
   # The software bill of materials: every third-party component of this
   # release with its exact version, in CycloneDX form. One file for the
   # JavaScript in the window, and one for the Rust of each system's build.
@@ -669,7 +860,7 @@ jobs:
   # attestation, as the packages do.
   sbom:
     needs: [test-app, test]
-    if: inputs.draft_release
+    if: inputs.draft_release && inputs.platform != 'stores only'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -741,7 +932,7 @@ jobs:
     needs: [test-app, test, test-windows, mac, windows, sbom]
     # Not after failed tests: the builds were skipped then, and there is
     # nothing to put in a release.
-    if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && needs['test-app'].result == 'success' && inputs.draft_release }}
+    if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && needs['test-app'].result == 'success' && inputs.draft_release && inputs.platform != 'stores only' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
