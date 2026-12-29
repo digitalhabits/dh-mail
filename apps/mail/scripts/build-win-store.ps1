@@ -66,9 +66,14 @@ try {
                             else { 'Centre for Digital Habits' }
 
     $version = (Get-Content (Join-Path $AppRoot 'package.json') | ConvertFrom-Json).version
-    # The Store wants four parts, and reserves the last for itself.
-    $msixVersion = "$version.0"
-    Write-Host "  Digital Habits: Mail $msixVersion" -ForegroundColor White
+    # The Store wants four parts, and reserves the last for itself. It also
+    # refuses a first part of 0, so the package always counts one higher than
+    # the app: 0.14.19 is package 1.14.19.0, and 1.0.0 will be 2.0.0.0. Keep
+    # the rule after 1.0.0, or an update gets a lower number than the version
+    # before it. The app itself shows its own version.
+    $parts = $version -split '\.'
+    $msixVersion = "$([int]$parts[0] + 1).$($parts[1]).$($parts[2]).0"
+    Write-Host "  Digital Habits: Mail $version, package $msixVersion" -ForegroundColor White
     Write-Host "  Identity  $identityName" -ForegroundColor Gray
     Write-Host "  Publisher $publisher" -ForegroundColor Gray
     Write-Host '  Signing   none - Partner Center re-signs on upload.' -ForegroundColor Gray
@@ -141,34 +146,27 @@ try {
         $assets = Join-Path $staging 'Assets'
         New-Item -ItemType Directory -Path $assets | Out-Null
 
-        # Every logo the manifest names already exists at exactly the right
-        # size: `tauri icon` generated the Square*Logo set for Windows when it
-        # made the .icns and the .ico. So this renames rather than resizes, and
-        # needs no image library.
-        #
-        # Only scale-100 assets, so Windows scales the tile itself on a
-        # high-DPI display. Adding scale-200 and scale-400 means generating
-        # 300px and 600px versions from a source bigger than the 512px icon.png
-        # - worth doing if the tile ever looks soft, not worth it before then.
+        # The pictures of the package are kept in src-tauri\icons-standalone\store,
+        # made by `node scripts/todo-store-logos.mjs mail` in the monorepo. The
+        # full set, not only scale-100: To-Do's first package had four pictures,
+        # and Partner Center's check of it stopped with no fault named. The
+        # Store then took the same package with this set.
         Write-Host '  [1/4] Icon assets...' -ForegroundColor Gray
-        $iconDir = Join-Path $AppRoot 'src-tauri\icons-standalone'
-        $logos = @{
-            'StoreLogo.png'          = 'StoreLogo.scale-100.png'
-            'Square44x44Logo.png'    = 'Square44x44Logo.scale-100.png'
-            'Square150x150Logo.png'  = 'Square150x150Logo.scale-100.png'
-            'Square71x71Logo.png'    = 'SmallTile.scale-100.png'
+        $iconDir = Join-Path $AppRoot 'src-tauri\icons-standalone\store'
+        $pictures = @(Get-ChildItem (Join-Path $iconDir '*.png') -ErrorAction SilentlyContinue)
+        if ($pictures.Count -lt 28) {
+            Write-Host "  ERROR: $($pictures.Count) pictures in $iconDir, 28 expected." -ForegroundColor Red
+            exit 1
         }
-        foreach ($from in $logos.Keys) {
-            $source = Join-Path $iconDir $from
-            if (-not (Test-Path $source)) {
-                Write-Host "  ERROR: missing icon $source" -ForegroundColor Red
-                Write-Host '  Regenerate with: pnpm tauri icon' -ForegroundColor Yellow
-                exit 1
-            }
-            Copy-Item $source (Join-Path $assets $logos[$from])
-        }
+        $pictures | Copy-Item -Destination $assets
 
         Write-Host '  [2/4] AppxManifest.xml...' -ForegroundColor Gray
+        # The same shape as To-Do's manifest, which the Store accepted. No
+        # comments inside it. makeappx refuses Square310x310Logo with no
+        # Wide310x150Logo beside it (error 80080204), so both are there. The
+        # capability is runFullTrust and nothing else: Mail keeps its store and
+        # its tokens to itself, so it needs no exemption from MSIX's virtual
+        # file system or registry.
         $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
 <Package
@@ -205,19 +203,12 @@ try {
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.scale-100.png"
         Square44x44Logo="Assets\Square44x44Logo.scale-100.png">
-        <!-- No large tile. makeappx refuses Square310x310Logo when there is
-             no Wide310x150Logo beside it (error 80080204), and there is no
-             wide picture. Windows 11 shows no tiles of those sizes. -->
-        <uap:DefaultTile Square71x71Logo="Assets\SmallTile.scale-100.png" />
-        <uap:SplashScreen Image="Assets\Square150x150Logo.scale-100.png" />
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.scale-100.png" Square71x71Logo="Assets\SmallTile.scale-100.png" Square310x310Logo="Assets\LargeTile.scale-100.png" />
+        <uap:SplashScreen Image="Assets\Square150x150Logo.scale-200.png" />
       </uap:VisualElements>
     </Application>
   </Applications>
 
-  <!-- runFullTrust and nothing else. Mail keeps its store and its tokens to
-       itself, so it needs no exemption from MSIX's virtual file system or
-       registry - which is what Blocker needs, and what makes its manifest
-       longer than this one. -->
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
