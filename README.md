@@ -82,12 +82,13 @@ read it:
 ## How it works
 
 A desktop app for macOS and Windows that reads Gmail, Outlook and Microsoft
-Exchange directly from the machine it runs on. No server of ours sits in
-between. The app collects no personal data, only an anonymous daily usage
-count that you can turn off (see [SECURITY.md](SECURITY.md)).
+Exchange directly from the machine it runs on. Your mail never goes through a
+server of ours. Gmail sign-in does pass through a small service that we run,
+which stores nothing. The app collects no personal data, only an anonymous
+daily usage count that you can turn off (see [SECURITY.md](SECURITY.md)).
 
 <p align="center">
-  <img src="apps/mail/docs/how-it-works.svg" width="680" alt="Your computer holds the Mail window, the Mail core, a local copy of your mail and the system keychain. The app connects directly to Gmail, to Outlook and Microsoft 365, or to your own Exchange server. The only other connections are checks for new versions from GitHub, and an anonymous usage count that can be turned off. Neither sends any of your email.">
+  <img src="apps/mail/docs/how-it-works.svg" width="680" alt="Your computer holds the Mail window, the Mail core, a local copy of your mail and the system keychain. The app connects directly to Gmail, to Outlook and Microsoft 365, or to your own Exchange server. Gmail sign-in passes through a small service that we run, which stores nothing. The only other connections are checks for new versions from GitHub, and an anonymous usage count that can be turned off. None of the three sends any of your email.">
 </p>
 
 - **Gmail** is read over IMAP and sent over SMTP, with an OAuth token
@@ -101,6 +102,12 @@ count that you can turn off (see [SECURITY.md](SECURITY.md)).
   app asks first, and then waits eight seconds with an Undo before it tells
   the server. It has no "Empty Trash": it never deletes a folder, only what
   you picked. See `actions.rs` in the same crate.
+- Google requires a client secret for Gmail sign-in, and the released app
+  does not contain it. So the sign-in, and each renewal of the token, goes
+  through a small service at `mail.digitalhabits.org`. The service adds the
+  secret, sends the request to Google and returns the answer. It does not
+  store or log tokens, and no mail goes through it. See
+  `apps/mail/src/oauth-config.ts`, and [hosting](hosting) for the service.
 - **Outlook** is read and sent through Microsoft Graph.
 - **Microsoft Exchange** (an organisation's own Exchange server) is read and
   sent over Exchange Web Services (EWS), at the server's `https://` address

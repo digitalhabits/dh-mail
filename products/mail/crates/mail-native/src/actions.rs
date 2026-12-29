@@ -17,7 +17,7 @@
 //! good one chosen thread at a time, and never by the folder.
 
 mod scope;
-use scope::{excepted, folder_rows, thread_query};
+use scope::{came_later, excepted, folder_rows, known_of, thread_query, without_later};
 
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -271,6 +271,9 @@ impl MailDb {
     let mut conn = self.conn_mut();
     let tx = conn.transaction()?;
     let now = now_ms();
+    // What the reader had seen of the thread goes with the action: a reply
+    // that comes before the action is delivered is not a part of it.
+    let known = if enqueue { known_of(&tx, account, thread_id, kind, payload)? } else { None };
     /*
       What the rows looked like before, for an action that hides them.
 
@@ -319,7 +322,7 @@ impl MailDb {
         let rows = stmt.query_map(params![account, thread_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
         rows
       };
-      for id in ids.into_iter().filter(|id| !excepted(payload).any(|kept| kept == id)) {
+      for id in ids.into_iter().filter(|id| !excepted(payload).any(|kept| kept == id) && !came_later(id, payload)) {
         for l in remove {
           tx.execute(
             "DELETE FROM message_labels WHERE account_email = ?1 AND message_id = ?2 AND label = ?3",
@@ -343,10 +346,16 @@ impl MailDb {
       "archive" => labels(&tx, &[], &[INBOX])?,
       "unarchive" | "untrash" | "notjunk" => labels(&tx, &[INBOX], &[TRASH, SPAM])?,
       "read" => {
-        tx.execute(
-          "UPDATE messages SET unread = 0, updated_at = ?3 WHERE account_email = ?1 AND thread_id = ?2 AND unread = 1",
-          params![account, thread_id, now],
-        )?;
+        let ids: Vec<String> = tx
+          .prepare("SELECT message_id FROM messages WHERE account_email = ?1 AND thread_id = ?2 AND unread = 1")?
+          .query_map(params![account, thread_id], |r| r.get(0))?
+          .collect::<Result<_, _>>()?;
+        for id in ids.iter().filter(|id| !came_later(id, payload)) {
+          tx.execute(
+            "UPDATE messages SET unread = 0, updated_at = ?3 WHERE account_email = ?1 AND message_id = ?2",
+            params![account, id, now],
+          )?;
+        }
       }
       "unread" => {
         tx.execute(
@@ -462,9 +471,12 @@ impl MailDb {
     }
     let id = if enqueue {
       let mut stored = payload.clone();
-      if !before.is_empty() {
-        if let Some(map) = stored.as_object_mut() {
+      if let Some(map) = stored.as_object_mut() {
+        if !before.is_empty() {
           map.insert("before".into(), Value::Object(before));
+        }
+        if let Some(known) = known {
+          map.insert("known".into(), known);
         }
       }
       tx.execute(
@@ -803,13 +815,15 @@ fn deliver(client: &mut Client, action: &PendingAction, folders: &Folders) -> Re
   let create = action.payload.get("create").and_then(Value::as_bool).unwrap_or(false);
   let in_all_mail = |client: &mut Client| -> Result<Vec<u32>, imap::ImapError> {
     let uids = client.uid_search(&thread_query(thrid, &action.payload))?;
+    let found = uids.len();
+    let uids = without_later(client, uids, &action.payload)?;
     /*
       Nothing found is taken as done, and the action leaves the queue. If
       the thread is in fact on the server, it was not changed there, and
       the next read brings it back as it was — an archived row back in the
       inbox. Said in the log, so such a row can be traced (2026-10-13).
     */
-    if uids.is_empty() {
+    if found == 0 {
       log::warn!(
         "[mail-sync] {}: {} found no message of thread {} in All Mail",
         action.account,

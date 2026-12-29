@@ -28,6 +28,7 @@ export type GraphMessage = {
   toRecipients?: GraphRecipient[];
   ccRecipients?: GraphRecipient[];
   bccRecipients?: GraphRecipient[];
+  replyTo?: GraphRecipient[];
   receivedDateTime?: string;
   sentDateTime?: string;
   isRead?: boolean;
@@ -94,6 +95,7 @@ export const MESSAGE_LIST_SELECT = [
   "ccRecipients",
   // Graph gives it only on the sender's own copy. The header shows it there.
   "bccRecipients",
+  "replyTo",
   "receivedDateTime",
   "sentDateTime",
   "isRead",
@@ -1027,6 +1029,7 @@ const DELTA_SELECT = [
   "toRecipients",
   "ccRecipients",
   "bccRecipients",
+  "replyTo",
   "receivedDateTime",
   "sentDateTime",
   "isRead",

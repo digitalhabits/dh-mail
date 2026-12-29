@@ -13,6 +13,7 @@
  */
 
 // First import: it upgrades the storage keys before any module reads a setting.
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import "./storage-upgrade-boot";
 
 import React from "react";
@@ -420,9 +421,11 @@ if (!isPopout && !isReader) await importTeamStateOnce();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     {/* The reader's keys for paste without formatting and Link, in every editor. */}
-    <MailEditorShortcuts>
-      <Root />
-    </MailEditorShortcuts>
+    <MailErrorBoundary part="window">
+      <MailEditorShortcuts>
+        <Root />
+      </MailEditorShortcuts>
+    </MailErrorBoundary>
     {/*
       Five, not the three sonner keeps.
 

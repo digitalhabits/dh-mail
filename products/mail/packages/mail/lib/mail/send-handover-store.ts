@@ -81,6 +81,17 @@ export function idbHandoverRows<P>(): SendHandoverRows<P> {
         db.close();
       }
     },
+    async held() {
+      const db = await openDb();
+      try {
+        const tx = db.transaction(STORE, "readonly");
+        const all = tx.objectStore(STORE).getAll() as IDBRequest<SendHandoverRow<P>[]>;
+        await txDone(tx);
+        return (all.result ?? []).filter((row) => row?.state === "held").map((row) => row.id);
+      } finally {
+        db.close();
+      }
+    },
     async prune(before) {
       const db = await openDb();
       try {

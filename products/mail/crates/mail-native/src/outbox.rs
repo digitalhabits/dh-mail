@@ -81,6 +81,9 @@ pub const STUCK_AFTER_MS: i64 = 10 * 60 * 1000;
 /// crash does not leave a reply sitting there for the afternoon.
 pub const CLAIM_STALE_MS: i64 = 5 * 60 * 1000;
 
+/// How new a message is that Quit waits for, when no worker has it yet.
+const JUST_WRITTEN_MS: i64 = 15 * 1000;
+
 /// Said on a message whose send was cut off (`outbox_note_interrupted`).
 const INTERRUPTED: &str = "Mail stopped while it sent this message. Check Sent before you send it again.";
 
@@ -538,8 +541,9 @@ impl MailDb {
   /// Send now — and for a message that was given up, try again from the
   /// start: the failure is cleared and the attempts begin at nought.
   /// For Exchange and Outlook rows that are `unconfirmed`, `unconfirmed` stays
-  /// set so the worker verifies Sent before resending. For Gmail rows, the
-  /// reader explicitly asked to send again after checking Sent.
+  /// set so the worker verifies Sent before resending. A Gmail row that is
+  /// `unconfirmed` does not come here from the button: sent_check.rs looks in
+  /// Sent first.
   pub fn outbox_send_now(&self, account: &str, id: i64) -> DbResult<bool> {
     let conn = self.conn_mut();
     let n = conn.execute(
@@ -555,6 +559,22 @@ impl MailDb {
       params![id, account, now_ms(), SENT_MARK],
     )?;
     Ok(n > 0)
+  }
+
+  /// Messages on their way out right now, in every mailbox. Quit waits for
+  /// them a short time: one that a worker has taken, and one that was
+  /// written to the outbox seconds ago. Not one that waits for its time, for
+  /// the network or for the reader.
+  pub fn outbox_leaving(&self, now: i64) -> DbResult<i64> {
+    let conn = self.conn_mut();
+    Ok(conn.query_row(
+      "SELECT COUNT(*) FROM outbox
+       WHERE failed_at IS NULL AND unconfirmed = 0
+         AND ((claimed_at > ?1 AND claimed_at <> ?3)
+           OR (claimed_at IS NULL AND last_error IS NULL AND send_at <= ?2 AND created_at > ?4))",
+      params![now - CLAIM_STALE_MS, now, SENT_MARK, now - JUST_WRITTEN_MS],
+      |r| r.get(0),
+    )?)
   }
 
   /// Messages given a time that is still to come, in every mailbox, and the
@@ -967,6 +987,23 @@ mod tests {
     db.outbox_clear_unconfirmed(ME, id).unwrap();
     assert!(db.outbox_send_now(ME, id).unwrap());
     assert!(db.outbox_take_due(ME, "exchange", now_ms()).unwrap()[0].0.unconfirmed);
+  }
+
+  #[test]
+  fn quit_waits_only_for_what_is_on_its_way() {
+    let db = MailDb::open_in_memory().unwrap();
+    let to = ["bo@example.org".to_string()];
+    let now = now_ms();
+    assert_eq!(db.outbox_leaving(now).unwrap(), 0);
+    let id = db.outbox_enqueue(ME, None, &to, "raw", "Just written", &[], None, None).unwrap();
+    assert_eq!(db.outbox_leaving(now_ms()).unwrap(), 1, "written a moment ago");
+    assert_eq!(db.outbox_leaving(now + 60_000).unwrap(), 0, "a minute later it waits for something else");
+    assert!(db.outbox_claim(id, now + 60_000).unwrap());
+    assert_eq!(db.outbox_leaving(now + 60_000).unwrap(), 1, "a worker is sending it");
+    db.outbox_mark_unconfirmed(ME, id, "the line went quiet").unwrap();
+    assert_eq!(db.outbox_leaving(now + 60_000).unwrap(), 0, "it waits for the reader");
+    db.outbox_enqueue(ME, None, &to, "raw", "Later", &[], Some(now + 3_600_000), None).unwrap();
+    assert_eq!(db.outbox_leaving(now_ms()).unwrap(), 0, "it waits for its time");
   }
 
   fn refuse(db: &MailDb, what: &str) {

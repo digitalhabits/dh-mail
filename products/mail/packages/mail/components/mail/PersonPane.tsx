@@ -1,5 +1,6 @@
 "use client";
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import { useThreadDraftKeys } from "@/components/mail/ThreadListRow";
 import { PersonThreadCard, type PersonCardMenu } from "@/components/mail/person-thread-card";
 import { PersonAvatar } from "@/components/mail/PersonAvatar";
@@ -406,24 +407,25 @@ export function PersonPane({
 
           <div className="mt-6 flex flex-col gap-2.5">
             {row.threads.map((t) => (
-              <PersonThreadCard
-                key={threadKey(t)}
-                t={t}
-                hasDraft={draftKeys.has(threadDraftKey(t.account, t.threadId))}
-                inTrash={inTrash}
-                onOpen={() => onOpenThread(t)}
-                onToggleRead={() => onToggleRead([t], t.subject)}
-                onArchive={() => onArchiveThread(t)}
-                onTrash={() => onTrashThread(t)}
-                onDeleteForever={onDeleteForever ? () => onDeleteForever([t]) : undefined}
-                menu={menuFor?.(t)}
-                onSnooze={onSnoozeThread ? (until) => onSnoozeThread(t, until) : undefined}
-                onCancelSnooze={
-                  onUnsnoozeThread && t.snoozedUntil ? () => onUnsnoozeThread(t) : undefined
-                }
-                pinned={pinnedKeys?.has(threadKey(t)) ?? false}
-                onTogglePin={onTogglePin ? () => onTogglePin(t) : undefined}
-              />
+              <MailErrorBoundary key={threadKey(t)} part="row">
+                <PersonThreadCard
+                  t={t}
+                  hasDraft={draftKeys.has(threadDraftKey(t.account, t.threadId))}
+                  inTrash={inTrash}
+                  onOpen={() => onOpenThread(t)}
+                  onToggleRead={() => onToggleRead([t], t.subject)}
+                  onArchive={() => onArchiveThread(t)}
+                  onTrash={() => onTrashThread(t)}
+                  onDeleteForever={onDeleteForever ? () => onDeleteForever([t]) : undefined}
+                  menu={menuFor?.(t)}
+                  onSnooze={onSnoozeThread ? (until) => onSnoozeThread(t, until) : undefined}
+                  onCancelSnooze={
+                    onUnsnoozeThread && t.snoozedUntil ? () => onUnsnoozeThread(t) : undefined
+                  }
+                  pinned={pinnedKeys?.has(threadKey(t)) ?? false}
+                  onTogglePin={onTogglePin ? () => onTogglePin(t) : undefined}
+                />
+              </MailErrorBoundary>
             ))}
           </div>
         </div>

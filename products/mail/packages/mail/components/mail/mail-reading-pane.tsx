@@ -8,6 +8,7 @@
  * comes in as props. The JSX is MailPage's own, word for word.
  */
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import { usePageAccounts, usePageActions, usePageCompose, usePageLayout, usePageList, usePageReader } from "@/components/mail/mail-page-slices";
 import { useMailT } from "@/lib/mail/i18n";
 import { ScheduledMessageView, useOpenHeldMessage } from "@/components/mail/ScheduledMessageView";
@@ -199,9 +200,8 @@ export function ReadingPaneContent({
             onClear={clearMultiSelection}
           />
         ) : selected ? (
-          <>
+          <MailErrorBoundary key={`${threadKey(selected)}|${selected.focusMessageId ?? ""}`} part="pane">
             <ThreadPane
-              key={`${threadKey(selected)}|${selected.focusMessageId ?? ""}`}
               account={selected.account}
               accounts={sendFrom}
               oneMailbox={isMailboxScopeOne(mailboxScopeEmails, accountEmails)}
@@ -469,7 +469,7 @@ export function ReadingPaneContent({
               }}
               onRecordsChanged={() => markThreadInPeople(selected)}
             />
-          </>
+          </MailErrorBoundary>
         ) : showsPerson(viewMode, selectedPerson, openHeld) ? (
           <PersonPane
             row={selectedPerson}

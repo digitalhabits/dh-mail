@@ -33,6 +33,12 @@ import { participantNames } from "@/lib/mail/thread-participants";
 // ---------------------------------------------------------------------------
 
 
+function replyToOf(m: GmailMessage): string[] {
+  return parseAddressList(headerValue(m, "Reply-To"))
+    .map((p) => p.email)
+    .filter((email) => email.includes("@"));
+}
+
 /** One Gmail message as the reader sees it, bodies and headers resolved. */
 async function gmailMailMessage(
   token: string,
@@ -60,6 +66,7 @@ async function gmailMailMessage(
     fromEmail: from.email,
     toEmails: parseAddressList(headerValue(m, "To")).map((p) => p.email),
     ccEmails: parseAddressList(headerValue(m, "Cc")).map((p) => p.email),
+    ...(replyToOf(m).length ? { replyToEmails: replyToOf(m) } : null),
     ...ownBcc(own, parseAddressList(headerValue(m, "Bcc")).map((p) => p.email)),
     sentAt: messageDate(m) ? new Date(messageDate(m)).toISOString() : null,
     bodyText: extractBodyText(m),
@@ -314,6 +321,7 @@ async function getGmailApiThread(
 
   const reply = replyTargets({
     from: last ? (parseAddressList(headerValue(last, "From"))[0]?.email ?? "") : "",
+    replyTo: last ? replyToOf(last) : [],
     to: last ? parseAddressList(headerValue(last, "To")).map((p) => p.email) : [],
     cc: last ? parseAddressList(headerValue(last, "Cc")).map((p) => p.email) : [],
     account,

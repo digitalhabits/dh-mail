@@ -59,7 +59,7 @@ export const GOOGLE_AUTH_ENDPOINT =
   "https://accounts.google.com/o/oauth2/v2/auth";
 
 export const GOOGLE_TOKEN_PROXY =
-  "https://plan.digitalhabits.org/api/public/mail/google-token";
+  "https://mail.digitalhabits.org/google-token";
 
 export const GOOGLE_TOKEN_ENDPOINT =
   (import.meta.env.VITE_GOOGLE_TOKEN_ENDPOINT as string | undefined)?.trim() ||

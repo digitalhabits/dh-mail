@@ -6,6 +6,7 @@
  * the same name.
  */
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import * as React from "react";
 import { Minus, Square, X } from "lucide-react";
 import { attachmentUrl } from "@/lib/mail/attachment-save";
@@ -281,36 +282,38 @@ export function ChatMessages({
                     </p>
                   ) : null}
                   <div key={m.id} className="min-w-0">
-                    <MailBubble
-                      {...bubbleActions(m)}
-                      earlierFromSender={earlierBySender.get(m.id)}
-                      showPrint={false}
-                      // One window, one conversation, one person: their name
-                      // over every message says nothing that the window does
-                      // not already. The time goes in the bubble instead.
-                      showMeta={false}
-                      timeLabel={timeOfDay(m.sentAt)}
-                      message={m}
-                      account={account}
-                      subject={subject}
-                      defaultAllowImages
-                      // Never folded here. This window holds one short
-                      // conversation, and a fold in it hid the very thing
-                      // somebody opened the window to read.
-                      sendStatus={
-                        m.id.startsWith("local-") ? "sending" : undefined
-                      }
-                      onPreviewAttachment={(attachment) =>
-                        openAttachmentOutside({
-                          path: attachmentUrl({
-                            account,
-                            messageId: m.id,
-                            attachment,
-                          }),
-                          filename: attachment.filename,
-                        })
-                      }
-                    />
+                    <MailErrorBoundary part="message">
+                      <MailBubble
+                        {...bubbleActions(m)}
+                        earlierFromSender={earlierBySender.get(m.id)}
+                        showPrint={false}
+                        // One window, one conversation, one person: their name
+                        // over every message says nothing that the window does
+                        // not already. The time goes in the bubble instead.
+                        showMeta={false}
+                        timeLabel={timeOfDay(m.sentAt)}
+                        message={m}
+                        account={account}
+                        subject={subject}
+                        defaultAllowImages
+                        // Never folded here. This window holds one short
+                        // conversation, and a fold in it hid the very thing
+                        // somebody opened the window to read.
+                        sendStatus={
+                          m.id.startsWith("local-") ? "sending" : undefined
+                        }
+                        onPreviewAttachment={(attachment) =>
+                          openAttachmentOutside({
+                            path: attachmentUrl({
+                              account,
+                              messageId: m.id,
+                              attachment,
+                            }),
+                            filename: attachment.filename,
+                          })
+                        }
+                      />
+                    </MailErrorBoundary>
                   </div>
                   </React.Fragment>
                   );

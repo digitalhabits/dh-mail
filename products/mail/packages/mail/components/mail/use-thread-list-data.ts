@@ -9,6 +9,7 @@
  * thread honest; what comes back is the list and the levers.
  */
 
+import { cursorAfterRefresh, fillListRequestParams, LOAD_MORE_PAGES, withOlderRows, type LoadedOlder } from "@/components/mail/list-older-rows";
 import { diagEvent, mailboxNumber } from "@/lib/mail/diagnostics";
 import { noteListRead, noteLiveRead, showsInbox } from "@/components/mail/use-paused-snooze-wakes";
 import { usePausedInboxOverlays } from "@/components/mail/use-paused-watched-threads";
@@ -161,9 +162,9 @@ export function useThreadListData(input: ThreadListDataInput) {
   const { hiddenOnlyEmails, listEmails, listError, pastPause, pauseStateRef, pausedRef, refreshing, resultsQuery, searchHidden, sentHiddenEmails, setListError, setRefreshing, setResultsQuery, setSearchHidden, setUnreadable, unreadable } = useListReach({ accountEmails, activeFolder, debouncedSearch, folder, noneFetching, pauseState });
   const effectiveSearchScopeKey = `${searchScopeKey}${searchDeleted ? "|del" : ""}${searchHidden ? "" : "|nohid"}`;
   const { listCacheKey, listCursor, loadingList, loadingMore, setListCursor, setLoadingList, setLoadingMore, setSnoozedCount, setThreads, snoozedCount, threads, threadsKeyRef } = useListRowsState({ accountCount, accountEmails, activeFolder, debouncedSearch, folder, initialList, pageSnapKey, searchScopeKey: effectiveSearchScopeKey, viewerId });
-  const { appendListParams, hiddenRowsRef, inFlightRef, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, loadingListRef, refreshingRef, reloadAfterRef, threadsRef } = useListRefs({ accountEmails, activeFolder, debouncedSearch, folder, hiddenOnlyEmails, loadingList, mailboxScopeEmails, refreshing, searchDeleted, searchHidden, searchScopeKey: effectiveSearchScopeKey, threads });
-  const { loadThreads } = useListLoad({ activeFolder, appendListParams, debouncedSearch, folder, hiddenRowsRef, inFlightRef, listEmails, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, pastPause, pauseStateRef, reconcileSelection, reloadAfterRef, searchScopeKey: effectiveSearchScopeKey, setListCursor, setListError, setLoadingList, setRefreshing, setResultsQuery, setSnoozedCount, setThreads, setUnreadable, threadsKeyRef, threadsRef, viewerId });
-  const { loadMoreThreads, refreshSentForAccount, scheduleSentRefreshForAccount, shownListCursor } = useListMore({ accountEmails, activeFolder, appendListParams, folder, hiddenRowsRef, listCacheKey, listCursor, listQueryRef, listViewIdRef, loadingList, loadingMore, mailboxScopeEmails, refreshing, setListCursor, setLoadingMore, setSnoozedCount, setThreads, viewerId });
+  const { appendListParams, hiddenRowsRef, inFlightRef, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, loadedOlderRef, loadingListRef, refreshingRef, reloadAfterRef, threadsRef } = useListRefs({ accountEmails, activeFolder, debouncedSearch, folder, hiddenOnlyEmails, loadingList, mailboxScopeEmails, refreshing, searchDeleted, searchHidden, searchScopeKey: effectiveSearchScopeKey, threads });
+  const { loadThreads } = useListLoad({ activeFolder, appendListParams, debouncedSearch, folder, hiddenRowsRef, inFlightRef, listEmails, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, loadedOlderRef, pastPause, pauseStateRef, reconcileSelection, reloadAfterRef, searchScopeKey: effectiveSearchScopeKey, setListCursor, setListError, setLoadingList, setRefreshing, setResultsQuery, setSnoozedCount, setThreads, setUnreadable, threadsKeyRef, threadsRef, viewerId });
+  const { loadMoreThreads, refreshSentForAccount, scheduleSentRefreshForAccount, shownListCursor } = useListMore({ accountEmails, activeFolder, appendListParams, folder, hiddenRowsRef, listCacheKey, listCursor, listQueryRef, listViewIdRef, loadedOlderRef, loadingList, loadingMore, mailboxScopeEmails, refreshing, setListCursor, setLoadingMore, setSnoozedCount, setThreads, threadsKeyRef, viewerId });
   useListPolls({ debouncedSearch, loadThreads, loadingListRef, mailSurfaceRef, pausedRef, refreshingRef, scheduleSentRefreshForAccount });
   const showsSent = !debouncedSearch && listShowsSentOnly(folder, activeFolder);
   const sentFolderAccount = activeFolder?.account?.trim().toLowerCase() ?? null;
@@ -559,17 +560,8 @@ export function useListRefs({
       hiddenOnlyEmails,
     ]
   );
-  return { appendListParams, hiddenRowsRef, inFlightRef, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, loadingListRef, refreshingRef, reloadAfterRef, threadsRef };
-}
-
-function fillListRequestParams(params: URLSearchParams, snoozedView: boolean, debouncedSearch: string, fresh: boolean, incremental: boolean, appendListParams: (p: URLSearchParams) => void): void {
-  if (snoozedView) {
-    if (debouncedSearch) params.set("q", debouncedSearch);
-    return;
-  }
-  appendListParams(params);
-  if (fresh) params.set("fresh", "1");
-  if (incremental) params.set("incremental", "1");
+  const loadedOlderRef = React.useRef<LoadedOlder | null>(null);
+  return { appendListParams, hiddenRowsRef, inFlightRef, listQueryRef, listViewIdRef, loadAbortRef, loadGenRef, loadThreadsRef, loadedOlderRef, loadingListRef, refreshingRef, reloadAfterRef, threadsRef };
 }
 
 /** One read of the list: the fetch, the merge, the caches and the errors. */
@@ -586,6 +578,7 @@ export function useListLoad({
   loadAbortRef,
   loadGenRef,
   loadThreadsRef,
+  loadedOlderRef,
   pastPause,
   pauseStateRef,
   reconcileSelection,
@@ -604,7 +597,7 @@ export function useListLoad({
   viewerId,
 }: Pick<ReturnType<typeof useListRowsState>, "setListCursor" | "setLoadingList" | "setSnoozedCount" | "setThreads" | "threadsKeyRef"> &
   Pick<ReturnType<typeof useListReach>, "listEmails" | "pastPause" | "pauseStateRef" | "setListError" | "setRefreshing" | "setResultsQuery" | "setUnreadable"> &
-  Pick<ReturnType<typeof useListRefs>, "appendListParams" | "hiddenRowsRef" | "inFlightRef" | "listQueryRef" | "listViewIdRef" | "loadAbortRef" | "loadGenRef" | "loadThreadsRef" | "reloadAfterRef" | "threadsRef"> &
+  Pick<ReturnType<typeof useListRefs>, "appendListParams" | "hiddenRowsRef" | "inFlightRef" | "listQueryRef" | "listViewIdRef" | "loadAbortRef" | "loadGenRef" | "loadThreadsRef" | "loadedOlderRef" | "reloadAfterRef" | "threadsRef"> &
   Pick<ThreadListDataInput, "activeFolder" | "debouncedSearch" | "folder" | "reconcileSelection" | "searchScopeKey" | "viewerId">) {
   const loadThreads = React.useCallback(
     async (options?: {
@@ -645,6 +638,8 @@ export function useListLoad({
       /** Rows on screen that answer this view, rather than the last one. */
       const warmRows = sameView ? threadsRef.current : [];
       threadsKeyRef.current = key;
+      // Sync, and another view, start from the first page.
+      if (loadedOlderRef.current?.key !== key || (fresh && !quiet)) loadedOlderRef.current = null;
 
       // Nothing connected yet — don't spin a skeleton waiting on an empty inbox.
       if (!listEmails.length) {
@@ -813,8 +808,7 @@ export function useListLoad({
             });
             if (!isCurrent() || controller.signal.aborted) return;
             const rows = Array.isArray(json.threads) ? json.threads : [];
-            // Same flaky-empty guard as the unified path, per mailbox:
-            // never let an empty warm-browse response erase known rows.
+            // As in the unified path: no empty warm answer erases known rows.
             const accountKey = email.toLowerCase();
             const hadRows = (buckets.get(accountKey)?.length ?? 0) > 0;
             if (!fresh && !debouncedSearch && !rows.length && hadRows) {
@@ -822,8 +816,9 @@ export function useListLoad({
               return;
             }
             successes += 1;
-            Object.assign(cursorTokens, decodeCursorTokens(json.nextCursor));
-            buckets.set(accountKey, rows);
+            const tokens = decodeCursorTokens(json.nextCursor);
+            Object.assign(cursorTokens, tokens);
+            buckets.set(accountKey, withOlderRows(loadedOlderRef.current, rows, buckets.get(accountKey) ?? [], Object.keys(tokens).length > 0));
             if (inboxRead) noteLiveRead([email], json.readUpTo);
             // Rows from one mailbox are already the server's answer, so
             // local narrowing must stop even though others are still out.
@@ -875,7 +870,7 @@ export function useListLoad({
             : new Error("Couldn't load inbox");
         }
         const threads = mergedNow();
-        const nextCursor = encodeCursorTokens(cursorTokens);
+        const nextCursor = cursorAfterRefresh(loadedOlderRef.current, encodeCursorTokens(cursorTokens));
         setThreads(threads);
         options?.onLoaded?.(threads);
         setResultsQuery(debouncedSearch);
@@ -957,7 +952,8 @@ export function useListLoad({
         const rawThreads = Array.isArray(json.threads) ? json.threads : [];
         // One answer for every mailbox: nothing was left out.
         setUnreadable([]);
-        const nextCursor = snoozedView ? null : (json.nextCursor ?? null);
+        const firstPageCursor = snoozedView ? null : (json.nextCursor ?? null);
+        const nextCursor = cursorAfterRefresh(loadedOlderRef.current, firstPageCursor);
         // Never let a flaky empty response erase a warm browse list. Search
         // and explicit refresh are allowed to show a true zero.
         // An empty answer for a view we have rows for is more likely a flaky
@@ -974,7 +970,7 @@ export function useListLoad({
         }
         const threads = snoozedView
           ? rawThreads
-          : filterVisibleSummaryRows(rawThreads, listEmails, hiddenRowsRef.current, listViewIdRef.current);
+          : filterVisibleSummaryRows(withOlderRows(loadedOlderRef.current, rawThreads, threadsRef.current, Boolean(firstPageCursor)), listEmails, hiddenRowsRef.current, listViewIdRef.current);
         setThreads(threads);
         options?.onLoaded?.(threads);
         setResultsQuery(debouncedSearch);
@@ -1040,6 +1036,7 @@ export function useListMore({
   listCursor,
   listQueryRef,
   listViewIdRef,
+  loadedOlderRef,
   loadingList,
   loadingMore,
   mailboxScopeEmails,
@@ -1048,10 +1045,11 @@ export function useListMore({
   setLoadingMore,
   setSnoozedCount,
   setThreads,
+  threadsKeyRef,
   viewerId,
-}: Pick<ReturnType<typeof useListRowsState>, "listCacheKey" | "listCursor" | "loadingList" | "loadingMore" | "setListCursor" | "setLoadingMore" | "setSnoozedCount" | "setThreads"> &
+}: Pick<ReturnType<typeof useListRowsState>, "listCacheKey" | "listCursor" | "loadingList" | "loadingMore" | "setListCursor" | "setLoadingMore" | "setSnoozedCount" | "setThreads" | "threadsKeyRef"> &
   Pick<ReturnType<typeof useListReach>, "refreshing"> &
-  Pick<ReturnType<typeof useListRefs>, "appendListParams" | "hiddenRowsRef" | "listQueryRef" | "listViewIdRef"> &
+  Pick<ReturnType<typeof useListRefs>, "appendListParams" | "hiddenRowsRef" | "listQueryRef" | "listViewIdRef" | "loadedOlderRef"> &
   Pick<ThreadListDataInput, "accountEmails" | "activeFolder" | "folder" | "mailboxScopeEmails" | "viewerId">) {
   /**
    * After a send, refresh only that mailbox's Sent list (not every account).
@@ -1176,7 +1174,10 @@ export function useListMore({
           threads: MailThreadSummary[];
           nextCursor?: string | null;
         }>(`/api/mail/threads?${params.toString()}`);
+        // The reader opened another view meanwhile: these rows are not its own.
+        if (threadsKeyRef.current !== listCacheKey) return 0;
         const nextCursor = json.nextCursor ?? null;
+        loadedOlderRef.current = { key: listCacheKey, cursor: nextCursor };
         const now = Date.now();
         pruneHiddenRows(hiddenRowsRef.current, now);
         const visiblePage = json.threads.filter(
@@ -1208,16 +1209,15 @@ export function useListMore({
     listCacheKey,
     listCursor,
     listViewIdRef,
+    loadedOlderRef,
     loadingList,
     loadingMore,
     refreshing,
     setThreads,
+    threadsKeyRef,
     viewerId, setListCursor, setLoadingMore]);
   return { loadMoreThreads, refreshSentForAccount, scheduleSentRefreshForAccount, shownListCursor };
 }
-
-/** How many pages one Load more reads at most, looking for a row to show. */
-const LOAD_MORE_PAGES = 10;
 
 /** When the list reads again: on open, on new contacts, on the poll, and on signals from other windows. */
 export function useListPolls({

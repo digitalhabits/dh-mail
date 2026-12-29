@@ -38,7 +38,7 @@ import {
   showPendingScheduled,
 } from "@/lib/mail/scheduled-events";
 import { ScheduledOriginalGone, takeOffScheduledOriginal, type ScheduledOriginal } from "@/lib/mail/scheduled-replace";
-import { takeAnnouncedHandover } from "@/lib/mail/send-handover";
+import { claimHeldSends, takeAnnouncedHandover } from "@/lib/mail/send-handover";
 import { idbHandoverRows } from "@/lib/mail/send-handover-store";
 import { toast } from "@/lib/mail/toast";
 import type { MailMessage, MailScheduledMessage } from "@/lib/mail/types";
@@ -69,7 +69,7 @@ export type SendLaunchOps = {
   /** Shut the composer that the message was written in. */
   closeComposer: () => void;
   /** The send itself, after the count. */
-  dispatch: (launch: SendLaunch) => void;
+  dispatch: (launch: SendLaunch) => void | Promise<unknown>;
   /** Undo, or a send that can not start: the words go back. */
   putBack: (launch: SendLaunch) => void;
   /** A later send is with the provider: look at the scheduled list again. */
@@ -81,9 +81,66 @@ export type SendLaunchOps = {
 /** The message once its original is off the list: it replaces nothing now. */
 const replaced = (launch: SendLaunch): SendLaunch => ({ ...launch, original: null });
 
+const heldId = (localId: string) => `held:${localId}`;
+
+/**
+ * The message in the store until it is handed over. The composer closed and
+ * took the draft with it, so a crash during the count left nothing. Nor did
+ * a send that failed while the app was closing: there was no page left to
+ * show it on. So the row goes only when the message is in the outbox or with
+ * the provider, or when its words are back in a composer or a draft.
+ */
+async function keepHeldSend(launch: SendLaunch): Promise<void> {
+  try {
+    await idbHandoverRows<SendLaunch>().update(heldId(launch.localId), (row) =>
+      // The count can be over before the store has the row.
+      row ? undefined : { id: heldId(launch.localId), state: "held", at: Date.now(), payload: launch }
+    );
+  } catch {
+    /* Not kept: the message still goes at the end of its count. */
+  }
+}
+
+/** The message is handed over, or its words are back: nothing to bring back. */
+export async function dropHeldSend(localId: string): Promise<void> {
+  try {
+    await idbHandoverRows<SendLaunch>().update(heldId(localId), () => ({
+      id: heldId(localId),
+      state: "claimed",
+      at: Date.now(),
+      payload: null,
+    }));
+  } catch {
+    /* It was not kept either, or it comes back as a draft: never lost. */
+  }
+}
+
+/**
+ * Messages that were never handed over, because the app stopped. Each is a
+ * draft in its conversation again, and a notice says so. A conversation
+ * that has a draft keeps it: the message is not written over it.
+ */
+export async function bringBackHeldSends(now: number = Date.now()): Promise<number> {
+  let back = 0;
+  for (const launch of await claimHeldSends(idbHandoverRows<SendLaunch>(), now)) {
+    if (await getDraft(threadDraftKey(launch.account, launch.threadId))) continue;
+    await setDraft(draftFromLaunch(launch));
+    back += 1;
+    toast.error(mailSay("handedSendFailedDraft", { who: launch.entry.request.to[0] ?? "" }), {
+      duration: 60_000,
+      action: { label: mailSay("openConversation"), onClick: () => host?.openThread(launch.account, launch.threadId) },
+    });
+  }
+  return back;
+}
+
 /** Hold the message for the count, with Undo, then send it. */
 export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
   const { entry, original, later } = launch;
+  const putBack = (back: SendLaunch) => {
+    void dropHeldSend(back.localId);
+    ops.putBack(back);
+  };
   /**
    * A message that has not gone yet does not belong in the conversation.
    *
@@ -98,12 +155,13 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
     // One notice, which says the one condition: a message this computer
     // sends goes only if it is on with Mail open (docs/mail-send-later.md).
     ops.closeComposer();
+    void keepHeldSend(launch);
     const pendingId = showPendingScheduled(later.pending, original);
     sendWithUndo({
       object: entry.request.subject,
       label: () => later.notice,
       onSend: () =>
-        void (async () => {
+        (async () => {
           let current = launch;
           try {
             if (original) await takeOffScheduledOriginal(original);
@@ -113,6 +171,7 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(entry.request),
             });
+            void dropHeldSend(launch.localId);
             settlePendingScheduled(pendingId);
             ops.closeCard();
             // Twice: the message is held as a draft, and Exchange takes a
@@ -127,12 +186,12 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
           } catch (err) {
             dropPendingScheduled(pendingId);
             toast.error(err instanceof Error ? err.message : "Couldn't schedule the message");
-            ops.putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : current);
+            putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : current);
           }
         })(),
       onUndo: () => {
         dropPendingScheduled(pendingId);
-        ops.putBack(launch);
+        putBack(launch);
       },
     });
     return;
@@ -140,6 +199,7 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
 
   ops.show(launch);
   ops.closeComposer();
+  void keepHeldSend(launch);
   /**
    * A few seconds before it leaves.
    *
@@ -151,26 +211,28 @@ export function runSendLaunch(launch: SendLaunch, ops: SendLaunchOps): void {
   sendWithUndo({
     object: entry.request.subject,
     onSend: () => {
+      let going: void | Promise<unknown>;
       // An edit of a scheduled reply, sent now: the original goes first,
       // and if it cannot, this one is put back rather than sent.
       if (original) {
-        void takeOffScheduledOriginal(original).then(
+        going = takeOffScheduledOriginal(original).then(
           () => ops.dispatch(replaced(launch)),
           (err: unknown) => {
             toast.error(err instanceof Error ? err.message : "Couldn't take the scheduled message off");
             // Not there any more: the reader read that, and can send this one.
-            ops.putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : launch);
+            putBack(err instanceof ScheduledOriginalGone ? replaced(launch) : launch);
           }
         );
-      } else ops.dispatch(launch);
+      } else going = ops.dispatch(launch);
       // And now the card, which was this message and nothing else. The
       // send takes what it needs with it, so nothing here is waited for.
       ops.closeCard();
+      return going;
     },
     // With the launch, not by a look in the outbox. Each new answer about
     // the thread clears the outbox of rows that have no bubble, and a
     // message with no bubble would then have nothing to come back from.
-    onUndo: () => ops.putBack(launch),
+    onUndo: () => putBack(launch),
   });
 }
 
@@ -288,6 +350,7 @@ async function sendDetached(launch: SendLaunch): Promise<void> {
     await sendDetachedFailed(launch, err);
     return;
   }
+  void dropHeldSend(launch.localId);
   if (followUp) {
     startTeamFollowUp({
       origin: { account, threadId },
@@ -327,6 +390,7 @@ async function sendDetachedFailed(launch: SendLaunch, err: unknown): Promise<voi
   }
   if (open) open.putBack(launch);
   else await setDraft(draftFromLaunch(launch));
+  void dropHeldSend(launch.localId);
   toast.error(mailSay("handedSendFailedDraft", { who }), {
     description: plainMailError(err),
     duration: 60_000,
@@ -345,7 +409,7 @@ async function sendDetachedFailed(launch: SendLaunch, err: unknown): Promise<voi
 export const detachedSendOps: SendLaunchOps = {
   show: () => {},
   closeComposer: () => {},
-  dispatch: (launch) => void sendDetached(launch),
+  dispatch: (launch) => sendDetached(launch),
   putBack: putBackDetached,
   scheduledChanged: () => {},
   closeCard: () => {},

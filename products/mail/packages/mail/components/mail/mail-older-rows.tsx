@@ -6,6 +6,7 @@
  * See lib/mail/older-search.ts and use-older-mail.ts.
  */
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import { usePageActions, usePageLayout, usePageList, usePageReader } from "@/components/mail/mail-page-slices";
 import { useMailT } from "@/lib/mail/i18n";
 import { History, Loader2 } from "lucide-react";
@@ -75,26 +76,28 @@ function OlderRow({ thread }: { thread: OlderMail["threads"][number] }) {
   const { highlightTerms, multiKeys, pinKeySet } = usePageList();
   const { rowMenuActions, togglePin, toggleRead } = usePageActions();
   return (
-    <ThreadListRow
-      highlight={highlightTerms}
-      thread={thread}
-      selected={
-        !listExpanded &&
-        ((selected != null && rowStandsFor(thread, selected)) || multiKeys.has(threadKey(thread)))
-      }
-      withYear
-      pinned={pinKeySet.has(threadKey(thread))}
-      onNavy={chromeDark}
-      density={listDensity}
-      narrow={listNarrow}
-      wide={listRowWide}
-      onOpen={(e) => clickThreadRow(thread, e)}
-      onExpand={() => expandThreadRow(thread)}
-      onTogglePin={() => togglePin(thread)}
-      onToggleRead={() => void toggleRead([thread], "it")}
-      {...rowMenuActions(thread)}
-      dragKind="folder"
-      touch={phone}
-    />
+    <MailErrorBoundary part="row">
+      <ThreadListRow
+        highlight={highlightTerms}
+        thread={thread}
+        selected={
+          !listExpanded &&
+          ((selected != null && rowStandsFor(thread, selected)) || multiKeys.has(threadKey(thread)))
+        }
+        withYear
+        pinned={pinKeySet.has(threadKey(thread))}
+        onNavy={chromeDark}
+        density={listDensity}
+        narrow={listNarrow}
+        wide={listRowWide}
+        onOpen={(e) => clickThreadRow(thread, e)}
+        onExpand={() => expandThreadRow(thread)}
+        onTogglePin={() => togglePin(thread)}
+        onToggleRead={() => void toggleRead([thread], "it")}
+        {...rowMenuActions(thread)}
+        dragKind="folder"
+        touch={phone}
+      />
+    </MailErrorBoundary>
   );
 }

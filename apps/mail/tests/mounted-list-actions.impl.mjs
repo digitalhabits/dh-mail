@@ -418,6 +418,35 @@ async function loadMoreUnderUnreadOnly() {
   unreadOnly(false);
 }
 
+/**
+ * A refresh keeps what Load more brought. It read the first page again and
+ * put only that in the list, about once a minute (2026-12-29).
+ */
+async function refreshKeepsLoadedRows() {
+  const old = (id) => row(id, `Old letter ${id}`, "Ida Old", "ida@old.example", `2026-01-0${id.slice(-1)}T09:00:00Z`, "An old letter").summary;
+  const loadMore = () => [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "Load more");
+  // As the list reads again when the address book changed: quietly.
+  const refresh = async () => {
+    window.dispatchEvent(new CustomEvent("redd-mail-contacts-changed"));
+    await sleep(600);
+  };
+  await mount({ pages: [[old("p8"), old("p7")], [old("p6")]] });
+  // The button can come a moment after the rows.
+  clickEl(await waitFor(loadMore));
+  await waitFor(() => inList({ subject: "Old letter p7" }));
+  const fresh = row("p9", "News of today", "Ida Old", "ida@old.example", "2026-12-01T09:00:00Z", "Just in").summary;
+  server.arriving.push(fresh);
+  await refresh();
+  assert(inList(fresh), "the refresh brought the new mail");
+  assert(inList({ subject: "Old letter p8" }) && inList({ subject: "Old letter p7" }), "and the older rows are still there");
+  clickEl(await waitFor(loadMore));
+  await waitFor(() => inList({ subject: "Old letter p6" }));
+  assert(inList({ subject: "Old letter p6" }), "Load more goes on where it stopped");
+  await refresh();
+  assert(inList({ subject: "Old letter p6" }) && !loadMore(), "and the last page stays the last");
+  pass("a refresh keeps the rows that Load more brought, and its place");
+}
+
 /** Escape puts the open thread away: nothing is open, and the resting picture comes. */
 async function escapeClosesTheThread() {
   await mount();
@@ -1833,6 +1862,7 @@ async function archiveOfflineStaysGone() {
 async function main() {
   try {
     await loadMoreUnderUnreadOnly();
+    await refreshKeepsLoadedRows();
     await escapeClosesTheThread();
     await archiveThenCommandZ();
     await deleteThenCommandZ();

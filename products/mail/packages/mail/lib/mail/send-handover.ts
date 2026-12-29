@@ -20,7 +20,12 @@
  * keeps them in IndexedDB, which all windows of the app share).
  */
 
-export type SendHandoverState = "offered" | "claimed" | "withdrawn";
+/**
+ * "held" is no offer. It is a message that counts down to its send in its
+ * own window, kept in case the app stops first (send-launch.ts). Only
+ * `claimHeldSends` takes one.
+ */
+export type SendHandoverState = "offered" | "claimed" | "withdrawn" | "held";
 
 export type SendHandoverRow<P> = {
   id: string;
@@ -45,6 +50,8 @@ export type SendHandoverRows<P> = {
     change: (row: SendHandoverRow<P> | null) => SendHandoverRow<P> | undefined
   ): Promise<void>;
   read(id: string): Promise<SendHandoverRow<P> | null>;
+  /** The ids of the rows that are "held". */
+  held(): Promise<string[]>;
   /** Drop rows offered before this time. */
   prune(before: number): Promise<void>;
 };
@@ -75,11 +82,35 @@ export function memoryHandoverRows<P>(): SendHandoverRows<P> & {
     async read(id) {
       return rows.get(id) ?? null;
     },
+    async held() {
+      return [...rows.values()].filter((row) => row.state === "held").map((row) => row.id);
+    },
     async prune(before) {
       for (const [id, row] of rows) if (row.at < before) rows.delete(id);
     },
     all: () => [...rows.values()],
   };
+}
+
+/**
+ * Take the messages that were held and never went. Each comes once, and
+ * only when it is older than any count: a younger one belongs to a window
+ * that is still counting.
+ */
+export async function claimHeldSends<P>(rows: SendHandoverRows<P>, now: number = Date.now()): Promise<P[]> {
+  const taken: P[] = [];
+  for (const id of await rows.held()) {
+    let mine: P | null = null;
+    await rows.update(id, (row) => {
+      mine = null;
+      if (!row || row.state !== "held" || row.payload == null) return undefined;
+      if (now - row.at < SEND_HANDOVER_MAX_AGE_MS) return undefined;
+      mine = row.payload;
+      return { ...row, state: "claimed", payload: null };
+    });
+    if (mine) taken.push(mine);
+  }
+  return taken;
 }
 
 /** The reply window writes the message. A second offer of one id writes nothing. */

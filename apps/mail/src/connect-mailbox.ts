@@ -255,7 +255,10 @@ export async function connectMailbox(
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: body.toString(),
     });
-    tokens = (await response.json()) as TokenResponse;
+    // A service that is down can answer with a page, not with JSON.
+    const answer = (await response.json().catch(() => null)) as TokenResponse | null;
+    if (!answer) throw new Error(`The sign-in service did not answer. ${config.label} was not connected. Try again in a few minutes.`);
+    tokens = answer;
     if (!response.ok || tokens.error) {
       throw new Error(
         tokens.error_description || tokens.error || "The sign-in was refused"

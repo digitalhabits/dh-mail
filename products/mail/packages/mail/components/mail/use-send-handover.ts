@@ -18,8 +18,8 @@
 
 import * as React from "react";
 
-import { setSendHandoverHost, takeSendHandover } from "@/components/mail/send-launch";
-import { SEND_HANDOVER_KEEP_MS } from "@/lib/mail/send-handover";
+import { bringBackHeldSends, setSendHandoverHost, takeSendHandover } from "@/components/mail/send-launch";
+import { SEND_HANDOVER_KEEP_MS, SEND_HANDOVER_MAX_AGE_MS } from "@/lib/mail/send-handover";
 import { idbHandoverRows } from "@/lib/mail/send-handover-store";
 
 type OpenThread = { account: string; threadId: string; inPeople: boolean };
@@ -54,8 +54,14 @@ export function useSendHandover({
         setSelected({ account, threadId, inPeople: false });
       },
     });
-    // Rows of offers that are long closed. Their messages left them then.
-    void idbHandoverRows().prune(Date.now() - SEND_HANDOVER_KEEP_MS).catch(() => {});
+    // First what a stopped app left behind, then the rows of offers that are
+    // long closed. Once more when a message held just before the stop is old
+    // enough to be told from one that a window is counting down now.
+    const lookForHeld = () => bringBackHeldSends().catch(() => 0);
+    void lookForHeld().then(() =>
+      idbHandoverRows().prune(Date.now() - SEND_HANDOVER_KEEP_MS).catch(() => {})
+    );
+    const again = window.setTimeout(() => void lookForHeld(), SEND_HANDOVER_MAX_AGE_MS + 1000);
     let unlisten: (() => void) | null = null;
     let cancelled = false;
     void listen("mail-send-handover", (event) => {
@@ -69,6 +75,7 @@ export function useSendHandover({
       .catch(() => {});
     return () => {
       cancelled = true;
+      window.clearTimeout(again);
       unlisten?.();
       dropHost();
     };

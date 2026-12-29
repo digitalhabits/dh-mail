@@ -32,12 +32,15 @@ use crate::imap::{self, Client, Credential, Fetched, Item};
 use crate::messages::{Address, MessageRow, SyncState, DRAFT, IMPORTANT, INBOX, SENT, SPAM, STARRED, TRASH};
 
 mod flush;
+mod tend;
+mod reply_to;
 mod rows;
 
 #[cfg(test)]
 mod tests;
 
 use flush::flush_outbox;
+use tend::{tell_given_up, tend, Between, TEND_EVERY};
 use rows::{fetch_items, keep_bodies};
 pub use rows::{is_draft_by, labels_from, map_label};
 pub(crate) use rows::row_from;
@@ -51,9 +54,9 @@ pub const CHANGED_EVENT: &str = "mail-sync-changed";
 pub const ACTION_FAILED_EVENT: &str = "mail-sync-action-failed";
 /// Emitted with `{ account, id, subject, error }` when a message in the
 /// outbox was refused for good and given back.
-pub const SEND_FAILED_EVENT: &str = "mail-sync-send-failed";
+pub(crate) const SEND_FAILED_EVENT: &str = "mail-sync-send-failed";
 /// Emitted with `{ account, id, threadId }` when a message left the outbox.
-pub const SENT_EVENT: &str = "mail-sync-sent";
+pub(crate) const SENT_EVENT: &str = "mail-sync-sent";
 /// Messages due for a while that could not go: the server was not reached.
 pub const SEND_STUCK_EVENT: &str = "mail-sync-send-stuck";
 
@@ -75,7 +78,7 @@ const BODY_BATCH: usize = 20;
 /// Seconds before the next try after a session fails, by failure count.
 const BACKOFF_SECS: [u64; 4] = [10, 30, 60, 300];
 const HEADER_FIELDS: &str =
-  "From To Cc Bcc Subject Date Message-ID In-Reply-To References Content-Type Content-Transfer-Encoding";
+  "From To Cc Bcc Reply-To Subject Date Message-ID In-Reply-To References Content-Type Content-Transfer-Encoding";
 const SNIPPET_BYTES: usize = 2048;
 const SNIPPET_CHARS: usize = 200;
 
@@ -648,6 +651,10 @@ pub fn mail_sync_outbox_cancel(app: AppHandle, account: String, id: i64) -> Resu
 pub fn mail_sync_outbox_send_now(app: AppHandle, account: String, id: i64) -> Result<bool, String> {
   let email = account.trim().to_lowercase();
   let db = app.state::<MailDb>();
+  // Nobody knows if this one went: look in Sent, and send nothing.
+  if let Some(row) = db.outbox_doubtful_gmail(&email, id).map_err(db_user_err)? {
+    return crate::sent_check::check_sent(&app, &email, id, &row).map(|()| true);
+  }
   let found = db.outbox_send_now(&email, id).map_err(db_user_err)?;
   wake(&app, &email);
   Ok(found)
@@ -706,7 +713,7 @@ fn run_worker(
   let mut failures: usize = 0;
   let mut transient: usize = 0;
   while !stop.load(Ordering::SeqCst) {
-    match session(&app, &email, &stop, &wake) {
+    match guarded(|| session(&app, &email, &stop, &wake)) {
       Ok(()) => {
         failures = 0;
         transient = 0;
@@ -755,6 +762,15 @@ fn run_worker(
     set_phase(&app, &email, "none");
     log::info!("[mail-sync] {email}: worker stopped");
   }
+}
+
+/// A session that panics fails like any other, so the worker tries again
+/// and the list says so. A panic used to end the thread and nothing else:
+/// the worker stayed on the list of running ones, the phase stayed "live",
+/// and no mail came or went until the app was started again.
+fn guarded(run: impl FnOnce() -> Result<(), SyncError>) -> Result<(), SyncError> {
+  std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+    .unwrap_or_else(|_| Err(SyncError::Failed("the sync stopped unexpectedly and starts again".into())))
 }
 
 /// A removed mailbox's messages, bodies and sync state, gone.
@@ -914,13 +930,31 @@ fn session(app: &AppHandle, email: &str, stop: &AtomicBool, wake: &AtomicBool) -
     hour is ordinary — and the outbox used to wait for it: a message sent
     in that hour was shown as sent and went nowhere, and nothing said so.
     SMTP needs no IMAP state, so the outbox is emptied here, before the
-    catch-up, and again between its batches whenever a send wakes the
-    worker. A message that went out mid-sync is then read back from the
-    server at once, so it stands at the top of Sent while the rest of the
-    mailbox is still coming in.
+    catch-up, and again between its batches. What the reader did goes to
+    the server there too, and new mail is read: at once when something
+    wakes the worker, else about once a minute. Before 2026-12-29 both
+    waited for the end of the first read, which can take hours.
   */
   flush_outbox(app, &db, email);
-  let mut between = || wake.swap(false, Ordering::SeqCst) && flush_outbox(app, &db, email) > 0;
+  let mut tended = Instant::now();
+  let mut due = || {
+    let now = wake.swap(false, Ordering::SeqCst) || tended.elapsed() >= TEND_EVERY;
+    if now {
+      tended = Instant::now();
+    }
+    now
+  };
+  let mut send = || {
+    flush_outbox(app, &db, email);
+  };
+  let mut told = |report| {
+    if tell_given_up(app, &db, email, report)? {
+      // The folder is read again, by a session that starts over.
+      return Err(SyncError::Transient("a refused delete is put back".into()));
+    }
+    Ok(())
+  };
+  let mut between = Between { due: &mut due, send: &mut send, told: &mut told, main: &targets[0], folders: &folders };
 
   // Each folder caught up in turn, All Mail first; then All Mail is the
   // one selected, and the one IDLE watches.
@@ -941,26 +975,13 @@ fn session(app: &AppHandle, email: &str, stop: &AtomicBool, wake: &AtomicBool) -
     // the pass that follows reads the server as it now is.
     let sent = flush_outbox(app, &db, email);
     let report = flush_actions(&db, &mut client, email, &folders)?;
-    let mut reread = false;
-    for (action, error) in report.given_up {
-      log::warn!("[mail-sync] {email}: gave up on {} for {}: {error}", action.kind, action.thread_id);
-      let _ = app.emit(
-        ACTION_FAILED_EVENT,
-        json!({ "account": email, "threadId": action.thread_id, "kind": action.kind, "error": error }),
-      );
-      // A refused "delete forever" took rows from the copy that the server
-      // still has. The folder is read again, by a session that starts over.
-      if let Some(folder) = crate::actions::purged_folder(&action) {
-        db.messages_restart_folder(email, folder)?;
-        reread = true;
-      }
-    }
-    if reread {
+    let delivered = report.delivered;
+    if tell_given_up(app, &db, email, report)? {
       let _ = app.emit(CHANGED_EVENT, json!({ "account": email }));
       return Ok(());
     }
     let mut changed = live_pass(&db, &mut client, &targets[0], &mut states[0], email, &mut last_sweep, sweep_now)?
-      || report.delivered > 0
+      || delivered > 0
       || sent > 0;
     sweep_now = false;
     states[0].phase = "live".into();
@@ -972,7 +993,10 @@ fn session(app: &AppHandle, email: &str, stop: &AtomicBool, wake: &AtomicBool) -
     if look_aside || side_at.elapsed() >= SIDE_EVERY {
       for i in 1..targets.len() {
         client.select(&targets[i].raw)?;
-        let mut sweep = Instant::now() - DELETION_SWEEP; // a side folder always checks deletions
+        // A side folder always checks deletions: `sweep_now` below. The time
+        // is not set back an hour. On Windows the clock starts at boot, and
+        // that subtraction panicked on a PC that started within the hour.
+        let mut sweep = Instant::now();
         if live_pass(&db, &mut client, &targets[i], &mut states[i], email, &mut sweep, true)? {
           changed = true;
         }
@@ -1007,6 +1031,9 @@ fn session(app: &AppHandle, email: &str, stop: &AtomicBool, wake: &AtomicBool) -
     // all in.
     check_stop(stop)?;
     if prefetch_bodies(&db, &mut client, email)? == BODY_BATCH {
+      continue;
+    }
+    if reply_to::fill_reply_to(&db, &mut client, email)? {
       continue;
     }
     // The wake flag ends the wait: what the reader did goes out at once.
@@ -1044,12 +1071,6 @@ fn prefetch_bodies(db: &MailDb, client: &mut Client, email: &str) -> Result<usiz
   Ok(asked)
 }
 
-/// What the worker does between two batches of a full sync, when it has
-/// anything to do: empty the outbox if a send woke it. Answers true when a
-/// message went out, so the sync reads the sent copy from the server at
-/// once rather than at the end.
-type BetweenBatches<'a> = &'a mut dyn FnMut() -> bool;
-
 /// Select the folder, check its identity, and fill it if it is not live.
 fn catch_up(
   app: Option<&AppHandle>,
@@ -1058,7 +1079,7 @@ fn catch_up(
   folder: &SyncFolder,
   email: &str,
   stop: &AtomicBool,
-  between: Option<BetweenBatches<'_>>,
+  between: Option<&mut Between<'_>>,
 ) -> Result<SyncState, SyncError> {
   let info = client.select(&folder.raw)?;
   let mut state = db.sync_state_get(email, &folder.logical)?.unwrap_or_else(|| SyncState {
@@ -1116,7 +1137,7 @@ fn full_sync(
   state: &mut SyncState,
   email: &str,
   stop: &AtomicBool,
-  mut between: Option<BetweenBatches<'_>>,
+  mut between: Option<&mut Between<'_>>,
 ) -> Result<(), SyncError> {
   let mut uids = client.uid_search("ALL")?;
   uids.sort_unstable_by(|a, b| b.cmp(a));
@@ -1140,14 +1161,12 @@ fn full_sync(
     state.full_sync_done = Some(state.full_sync_done.unwrap_or(0) + chunk.len() as i64);
     state.full_sync_cursor = chunk.last().map(|u| *u as i64);
     publish(app, db, state)?;
-    // A send that arrived during the batch goes out now, and its copy
-    // comes in now: the reader sees it at the top of Sent, over a list
-    // that is still filling.
-    if let Some(between) = between.as_mut() {
-      if between() {
-        fetch_new_above(db, client, folder, email, top_uid)?;
-      }
+    if let Some(between) = between.as_deref_mut() {
+      tend(db, client, between, folder, email, top_uid)?;
     }
+    // A batch asked for before an action reached the server shows the mail
+    // as it was. What is still in the queue goes back on top.
+    replay_queue(db, email);
     if let Some(app) = app {
       let _ = app.emit(CHANGED_EVENT, json!({ "account": email }));
     }

@@ -8,6 +8,7 @@
  * returns come in as props. The JSX is ThreadPane's own, word for word.
  */
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import { titleBoxStyle, useTitleFit } from "@/components/mail/title-fit";
 import {
   OUTLINE_READER_ROOM,
@@ -452,9 +453,7 @@ export function ThreadMessages({
             {/* Where this thread stands in the ranked list, when it is in it
                 (the organization's build). */}
             <TriageBanner account={account} threadId={thread.threadId} />
-            {headHasOlderInPart ||
-            canLoadOlderAcrossParts ||
-            loadingOlder ? (
+            {headHasOlderInPart || canLoadOlderAcrossParts || loadingOlder ? (
               <div className="flex justify-center py-1">
                 {loadingOlder ? (
                   <Loader2 className="h-4 w-4 animate-spin text-stone-400" />
@@ -489,24 +488,26 @@ export function ThreadMessages({
                           "mail-search-hit rounded-surface"
                       )}
                     >
-                      <MailBubble
-                        message={m}
-                        account={m.account ?? account}
-                        subject={sourceSubjectOf(m, thread.subject)}
-                        defaultAllowImages={inPeople}
-                        zoom={zoom}
-                        meta={metaById.get(m.id)}
-                        earlierFromSender={earlierBySender.get(m.id)}
-                        timeLabel={timeOfDay(m.sentAt)}
-                        highlight={m.id === focusMessageId ? searchTerms : undefined}
-                        {...bubbleActions(m)}
-                        onPreviewAttachment={(attachment) =>
-                          setAttachmentPreview({
-                            messageId: m.id,
-                            attachment,
-                          })
-                        }
-                      />
+                      <MailErrorBoundary part="message">
+                        <MailBubble
+                          message={m}
+                          account={m.account ?? account}
+                          subject={sourceSubjectOf(m, thread.subject)}
+                          defaultAllowImages={inPeople}
+                          zoom={zoom}
+                          meta={metaById.get(m.id)}
+                          earlierFromSender={earlierBySender.get(m.id)}
+                          timeLabel={timeOfDay(m.sentAt)}
+                          highlight={m.id === focusMessageId ? searchTerms : undefined}
+                          {...bubbleActions(m)}
+                          onPreviewAttachment={(attachment) =>
+                            setAttachmentPreview({
+                              messageId: m.id,
+                              attachment,
+                            })
+                          }
+                        />
+                      </MailErrorBoundary>
                     </div>
                     </React.Fragment>
                   ))}
@@ -560,32 +561,34 @@ export function ThreadMessages({
                     confirmingIds.has(m.id) && "mail-sent-confirm"
                   )}
                 >
-                  <MailBubble
-                    message={m}
-                    account={m.account ?? account}
-                    subject={sourceSubjectOf(m, thread.subject)}
-                    defaultAllowImages={inPeople}
-                    sendStatus={outboxStatus}
-                    sendError={outboxEntry?.error}
-                    zoom={zoom}
-                    meta={metaById.get(m.id)}
-                    earlierFromSender={earlierBySender.get(m.id)}
-                    timeLabel={timeOfDay(m.sentAt)}
-                    highlight={m.id === focusMessageId ? searchTerms : undefined}
-                    onRetrySend={
-                      actionableOutbox ? () => retryOutboxSend(m.id) : undefined
-                    }
-                    onEditSend={
-                      actionableOutbox ? () => editOutboxSend(m.id) : undefined
-                    }
-                    onCancelSend={
-                      actionableOutbox ? () => cancelOutboxSend(m.id) : undefined
-                    }
-                    {...bubbleActions(m)}
-                    onPreviewAttachment={(attachment) =>
-                      setAttachmentPreview({ messageId: m.id, attachment })
-                    }
-                  />
+                  <MailErrorBoundary part="message">
+                    <MailBubble
+                      message={m}
+                      account={m.account ?? account}
+                      subject={sourceSubjectOf(m, thread.subject)}
+                      defaultAllowImages={inPeople}
+                      sendStatus={outboxStatus}
+                      sendError={outboxEntry?.error}
+                      zoom={zoom}
+                      meta={metaById.get(m.id)}
+                      earlierFromSender={earlierBySender.get(m.id)}
+                      timeLabel={timeOfDay(m.sentAt)}
+                      highlight={m.id === focusMessageId ? searchTerms : undefined}
+                      onRetrySend={
+                        actionableOutbox ? () => retryOutboxSend(m.id) : undefined
+                      }
+                      onEditSend={
+                        actionableOutbox ? () => editOutboxSend(m.id) : undefined
+                      }
+                      onCancelSend={
+                        actionableOutbox ? () => cancelOutboxSend(m.id) : undefined
+                      }
+                      {...bubbleActions(m)}
+                      onPreviewAttachment={(attachment) =>
+                        setAttachmentPreview({ messageId: m.id, attachment })
+                      }
+                    />
+                  </MailErrorBoundary>
                 </div>
                 </React.Fragment>
               );

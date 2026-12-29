@@ -297,35 +297,87 @@ fn a_rebuilt_folder_is_read_again_from_nothing() {
   assert_eq!(state.phase, "live");
 }
 
+fn gmail_folders() -> Folders {
+  Folders { all_mail: "[Gmail]/All Mail".into(), trash: Some("[Gmail]/Trash".into()), junk: None, drafts: None }
+}
+
+/// During the first read, which can take hours: what the reader sent and
+/// did goes out between two batches, and new mail comes in.
 #[test]
-fn a_message_sent_during_the_first_sync_is_read_in_before_the_sync_goes_on() {
+fn the_first_sync_stops_for_what_is_new_between_its_batches() {
   let db = MailDb::open_in_memory().unwrap();
   let folder = all_mail();
+  let folders = gmail_folders();
   let stop = AtomicBool::new(false);
   let stream = fake_server(vec![
     ("SELECT", select_reply(7, 100)),
     ("UID SEARCH ALL", "* SEARCH 1 2\r\n{tag} OK\r\n"),
     ("UID FETCH 2,1", leak(format!("{}{}{{tag}} OK\r\n", fetched(2, 2, 0x22, 0x20, false, 90, "Second"), fetched(1, 1, 0x11, 0x10, false, 80, "First")))),
-    // The batch is done, a send went out between batches, and the copy
-    // Gmail filed is read from above everything the search returned.
-    ("UID FETCH 3:*", leak(format!("{}{{tag}} OK\r\n", fetched(3, 3, 0x33, 0x30, true, 120, "To my parents")))),
+    // The batch is done. The archive goes out …
+    ("UID SEARCH X-GM-THRID 32", "* SEARCH 2\r\n{tag} OK\r\n"),
+    ("UID STORE 2 -X-GM-LABELS", "{tag} OK\r\n"),
+    // … and what came since is read from above everything in the copy.
+    ("NOOP", "* 3 EXISTS\r\n{tag} OK\r\n"),
+    ("UID FETCH 3:*", leak(format!("{}{{tag}} OK\r\n", fetched(3, 3, 0x33, 0x30, true, 120, "New today")))),
   ]);
   let mut client = Client::connect_plain(stream).unwrap();
 
-  let mut sends = 0;
-  let mut between = || {
-    sends += 1;
+  let (mut sends, mut delivered) = (0, 0);
+  let mut due = || {
+    // The reader archives while the batch is on its way.
+    db.actions_apply(ME, "20", "archive", &json!({}), true).unwrap();
     true
   };
+  let mut send = || sends += 1;
+  let mut told = |report: crate::actions::FlushReport| {
+    delivered += report.delivered;
+    Ok(())
+  };
+  let mut between = Between { due: &mut due, send: &mut send, told: &mut told, main: &folder, folders: &folders };
   let state = catch_up(None, &db, &mut client, &folder, ME, &stop, Some(&mut between)).unwrap();
-  assert_eq!(sends, 1, "asked once, after the one batch");
-  assert_eq!(uids_of(&db), vec![1, 2, 3], "the sent copy is in with the rest");
+  assert_eq!(sends, 1, "the outbox was asked once, after the one batch");
+  assert_eq!(delivered, 1, "the archive reached the server");
+  assert_eq!(db.actions_count(ME).unwrap(), 0);
+  assert_eq!(uids_of(&db), vec![1, 2, 3], "the new message is in with the rest");
   assert_eq!(state.phase, "live");
   assert_eq!(state.highest_uid, Some(3), "and the high-water mark counts it");
-  let listed = db
-    .messages_list(&json!({ "accounts": [ME], "view": "all", "limit": 10 }))
-    .unwrap();
-  assert!(listed["threads"].as_array().unwrap().iter().any(|t| t["subject"] == "To my parents"));
+}
+
+/// Trash is filled after All Mail. New mail comes to All Mail, so the worker
+/// goes there and back.
+#[test]
+fn a_side_folder_being_filled_still_lets_new_mail_in() {
+  let db = MailDb::open_in_memory().unwrap();
+  let main = all_mail();
+  let folders = gmail_folders();
+  let trash = SyncFolder { logical: "trash".into(), raw: "[Gmail]/Trash".into(), inject: Some(TRASH) };
+  let stream = fake_server(vec![
+    ("SELECT \"[Gmail]/Trash\"", select_reply(9, 100)),
+    ("UID SEARCH ALL", "* SEARCH 5\r\n{tag} OK\r\n"),
+    ("UID FETCH 5", leak(format!("{}{{tag}} OK\r\n", fetched(1, 5, 0x55, 0x50, true, 90, "Thrown out")))),
+    ("SELECT \"[Gmail]/All Mail\"", select_reply(7, 100)),
+    ("NOOP", "{tag} OK\r\n"),
+    ("UID FETCH 1:*", leak(format!("{}{{tag}} OK\r\n", fetched(1, 1, 0x11, 0x10, false, 80, "New")))),
+    ("SELECT \"[Gmail]/Trash\"", select_reply(9, 100)),
+  ]);
+  let mut client = Client::connect_plain(stream).unwrap();
+  let mut due = || true;
+  let mut send = || {};
+  let mut told = |_| Ok(());
+  let mut between = Between { due: &mut due, send: &mut send, told: &mut told, main: &main, folders: &folders };
+  catch_up(None, &db, &mut client, &trash, ME, &AtomicBool::new(false), Some(&mut between)).unwrap();
+  assert_eq!(uids_of(&db), vec![1], "All Mail has the new message");
+  assert_eq!(db.messages_known_uids(ME, "trash").unwrap(), vec![5]);
+}
+
+/// The worker lives on after a panic, and the reader is told.
+#[test]
+fn a_session_that_panics_is_a_failed_session() {
+  match guarded(|| panic!("overflow when subtracting duration from instant")) {
+    Err(SyncError::Failed(reason)) => assert!(!reason.contains("reconnect"), "{reason}"),
+    other => panic!("{other:?}"),
+  }
+  assert!(guarded(|| Ok(())).is_ok());
 }
 
 #[test]
@@ -449,4 +501,43 @@ fn live_pass_sends_noop_before_fetch_and_sweeps_on_expunge() {
   let changed = live_pass(&db, &mut client, &folder, &mut state, ME, &mut last_sweep, false).unwrap();
   assert!(changed);
   assert_eq!(uids_of(&db), vec![1, 3], "NOOP flushed the new message and triggered the expunge sweep");
+}
+
+/// Reply-To comes with a message, and for mail from before the app read it,
+/// it is asked for once.
+#[test]
+fn reply_to_is_kept_and_read_for_older_rows() {
+  let db = MailDb::open_in_memory().unwrap();
+  let headers = "From: Form <noreply@forms.test>\r\nReply-To: Asta <asta@garden.test>, nobody\r\n\r\n";
+  let row = |uid: u32, msgid: u64, block: &str| {
+    let f = Fetched {
+      seq: 1,
+      attributes: vec![
+        ("UID".into(), Item::Num(uid as u64)),
+        ("X-GM-MSGID".into(), Item::Num(msgid)),
+        ("X-GM-THRID".into(), Item::Num(msgid)),
+        ("BODY[HEADER.FIELDS (FROM)]".into(), Item::Bytes(block.as_bytes().to_vec())),
+      ],
+    };
+    row_from(&f, &all_mail()).unwrap()
+  };
+  let new = row(3, 0x33, headers);
+  assert_eq!(new.reply_to.as_ref().unwrap().iter().map(|a| a.email.as_str()).collect::<Vec<_>>(), ["asta@garden.test"]);
+  // Two rows from an older build: the header was not read.
+  let (mut one, mut two) = (row(1, 0x11, headers), row(2, 0x22, headers));
+  one.reply_to = None;
+  two.reply_to = None;
+  db.messages_upsert(ME, &[new, one, two]).unwrap();
+
+  let answer = "Reply-To: bo@garden.test\r\n\r\n";
+  let stream = fake_server(vec![(
+    "BODY.PEEK[HEADER.FIELDS (REPLY-TO)]",
+    // Nothing comes for the second one, which left the server meanwhile.
+    leak(format!("* 1 FETCH (UID 1 BODY[HEADER.FIELDS (REPLY-TO)] {{{}}}\r\n{answer})\r\n{{tag}} OK\r\n", answer.len())),
+  )]);
+  let mut client = Client::connect_plain(stream).unwrap();
+  assert!(!reply_to::fill_reply_to(&db, &mut client, ME).unwrap(), "fewer than a batch: no more to read");
+  let stored = db.messages_thread(&json!({ "account": ME, "threadId": "11" })).unwrap();
+  assert!(stored.to_string().contains("bo@garden.test"), "{stored}");
+  assert!(db.messages_reply_to_missing(ME, 0, 10).unwrap().is_empty(), "and none is asked for again");
 }

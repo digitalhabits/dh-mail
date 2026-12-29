@@ -725,6 +725,7 @@ mod tests {
       to: vec![crate::messages::Address { name: "Vera".into(), email: "vera@example.com".into() }],
       cc: vec![],
       bcc: vec![],
+      reply_to: None,
       subject: "Pack".into(),
       snippet: "Please send the pack.".into(),
       sent_at: 1_000,

@@ -28,7 +28,7 @@ import { unwatchAccount } from "@/lib/mail/pause-watch";
 import { searchOlderMail } from "@/lib/mail/older-search";
 import { makeRule, removeSenderRule, saveSenderRule } from "@/lib/mail/sender-rules";
 import { runSenderRulesSoon, senderRuleState } from "@/lib/mail/sender-rules-run";
-import { trackMailWrite } from "./pending-writes";
+import { trackMailWrite } from "@/lib/mail/pending-writes";
 import {
   archiveMailThread,
   getMailThread,

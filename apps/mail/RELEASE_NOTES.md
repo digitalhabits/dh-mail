@@ -1,5 +1,26 @@
 ## What is new
 
+**Safer sending, and Gmail for everybody in 0.14.17**
+
+*Gmail*
+- Google approved Mail. The warning when you connect Gmail is gone.
+- While Mail reads a large mailbox for the first time, new mail comes in, and what you archive or delete goes to Gmail.
+- You can cancel a sign-in that waits for the browser. The browser says "connected" only when it is true.
+- On a Mac, the first screen says that macOS can ask for your Mac password to open the keychain. Mail never sees that password.
+
+*Sending*
+- A reply goes to the address that the sender asks for (Reply-To), not to a "noreply" address. For Gmail and Outlook.
+- When you quit just after Send, the message still goes. If it cannot go, or after a crash, it comes back as a draft.
+- Check Sent looks in Sent. It does not send the message again.
+
+*Reading*
+- Load more keeps the older mail in the list when new mail comes.
+- When you archive or delete a conversation offline, a reply that comes later stays in your inbox.
+- One message that Mail cannot show no longer leaves an empty window.
+
+*Windows*
+- Gmail no longer stops just after the computer starts.
+
 **Emails look as they were sent in 0.14.16**
 - Mail shows more of the styles that an email brings, such as buttons, spacing and colors.
 - A link that looked like plain text now looks like a link.

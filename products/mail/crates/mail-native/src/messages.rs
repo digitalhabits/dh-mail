@@ -72,6 +72,7 @@ pub const SCHEMA: &str = r#"
     body_state      TEXT NOT NULL DEFAULT 'none',
     folder          TEXT NOT NULL DEFAULT '',
     updated_at      INTEGER NOT NULL,
+    reply_to_json   TEXT,
     PRIMARY KEY (account_email, message_id)
   );
   CREATE INDEX IF NOT EXISTS messages_thread_idx ON messages (account_email, thread_id, sent_at);
@@ -174,6 +175,10 @@ pub struct MessageRow {
   pub cc: Vec<Address>,
   #[serde(default)]
   pub bcc: Vec<Address>,
+  /// Where the sender wants the answer. None when it was never read: a row
+  /// from before 2026-12-29. Empty when the message names no such address.
+  #[serde(default)]
+  pub reply_to: Option<Vec<Address>>,
   #[serde(default)]
   pub subject: String,
   #[serde(default)]

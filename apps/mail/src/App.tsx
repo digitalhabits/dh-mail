@@ -44,7 +44,7 @@ import {
   type OwnIdentity,
 } from "./own-identity";
 
-import { connectMailbox } from "./connect-mailbox";
+import { cancelMailConnect, connectMailbox } from "./connect-mailbox";
 import { DEMO_MAILBOXES } from "./demo/data";
 import { isDemoMode } from "./demo/mode";
 import { connectConfigError } from "./oauth-config";
@@ -207,7 +207,15 @@ export function App() {
      effect, so it stays here, after the update check, where its lines were. */
   const teamSessionBar = useTeamSessionBar(isPane);
   const teamAvatars = useTeamAvatars(Boolean(mailboxes?.length));
+  // A reader who closed the browser must not wait for it: Cancel ends the
+  // sign-in, and what the wait then says is not an error to report.
+  const cancelledRef = React.useRef(false);
+  const cancelConnect = () => {
+    cancelledRef.current = true;
+    void cancelMailConnect();
+  };
   const connect = async (provider: MailStoreProvider, email?: string) => {
+    cancelledRef.current = false;
     setConnecting(true);
     try {
       // Exchange signs in with the password form, never in a browser.
@@ -222,7 +230,9 @@ export function App() {
       if (!email) announceMailboxConnected(connected.email);
       await load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't connect");
+      if (cancelledRef.current) return;
+      // The shell's own errors come as text.
+      toast.error(err instanceof Error ? err.message : typeof err === "string" && err ? err : "Couldn't connect");
     } finally {
       setConnecting(false);
     }
@@ -323,6 +333,15 @@ export function App() {
               Connect a mailbox to start. The sign-in opens in your browser, and
               the token is kept in your keychain. You can add more later.
             </p>
+            {/* macOS asks when another app made the keychain item. Said before it
+                comes: a password dialog in the middle of a sign-in is a fright.
+                A Mac gives no system name here (main.tsx). */}
+            {!document.documentElement.dataset.dhOs ? (
+              <p className="max-w-sm text-xs text-stone-500">
+                macOS can ask for your Mac password to open the keychain. That
+                question comes from macOS. Mail never sees the password.
+              </p>
+            ) : null}
             <div className="flex gap-2">
               {PROVIDERS.map((provider) => (
                 <ConnectButton
@@ -333,6 +352,7 @@ export function App() {
                 />
               ))}
             </div>
+            {connecting ? <CancelConnect onCancel={cancelConnect} /> : null}
           </ExchangeConnectInPlace>
         </div>
       </>
@@ -383,6 +403,7 @@ export function App() {
           >
             {connecting ? "Waiting for your browser…" : "Reconnect"}
           </button>
+          {connecting ? <CancelConnect onCancel={cancelConnect} /> : null}
         </div>
       ) : null}
       <MailPage
@@ -403,6 +424,15 @@ export function App() {
         onOwnIdentityChange={saveOwnIdentity}
       />
     </>
+  );
+}
+
+/** The way out while the sign-in waits for the browser. */
+function CancelConnect({ onCancel }: { onCancel: () => void }) {
+  return (
+    <button type="button" onClick={onCancel} className="shrink-0 px-2 py-1 text-sm font-medium underline underline-offset-2">
+      Cancel sign-in
+    </button>
   );
 }
 

@@ -9,8 +9,10 @@
  * not a recall, and nothing has to be taken back from anybody.
  *
  * The cost of that is a message held in this window. If the app goes away
- * inside the count it has not been sent, so a pending send is flushed when
- * the page is hidden or closed rather than dropped. Each caller also keeps
+ * inside the count it has not been sent, so a pending send goes at once when
+ * the page is hidden or closed, or the app quits, rather than being dropped.
+ * The shell waits for it: the count is one of the writes that hold a closing
+ * window (`pending-writes.ts`). Each caller also keeps
  * what it needs to put the reader back where they were: the reply composer
  * has its outbox entry, and the main composer still has its local draft,
  * which is only deleted once the mail is actually away.
@@ -22,6 +24,7 @@
 import * as React from "react";
 import { useMailT } from "@/lib/mail/i18n";
 import { mailSay } from "@/lib/mail/i18n-strings";
+import { holdMailWrite } from "@/lib/mail/pending-writes";
 import { toast } from "@/lib/mail/toast";
 import { mailUndoSlot } from "@/lib/mail/undo-slot";
 
@@ -47,6 +50,13 @@ function bindFlush(): void {
   // pagehide rather than beforeunload: it is the one that fires on a closed
   // tab and on a Mac app quitting, and it does not ask the reader anything.
   window.addEventListener("pagehide", flushPendingSends);
+  // The Mac app asks its pages first, and then waits for them (lib.rs).
+  const listen = (
+    window as unknown as {
+      __TAURI__?: { event?: { listen?: (name: string, handler: () => void) => Promise<unknown> } };
+    }
+  ).__TAURI__?.event?.listen;
+  void listen?.("mail-app-closing", flushPendingSends).catch(() => {});
 }
 
 /**
@@ -94,7 +104,7 @@ export function CountdownPill({
  * runs twice, and never both.
  */
 export function sendWithUndo(options: {
-  onSend: () => void;
+  onSend: () => void | Promise<unknown>;
   onUndo: () => void;
   seconds?: number;
   /** What it says; "Sending in 5…" when left out. */
@@ -107,6 +117,7 @@ export function sendWithUndo(options: {
   const label = options.label ?? ((left: number) => mailSay("sendingIn", { seconds: left }));
 
   let settled = false;
+  const letGo = holdMailWrite();
   const item: Pending = { fire: () => {}, timer: 0 };
   const slotId = `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   let toastId: string | number | null = null;
@@ -118,8 +129,15 @@ export function sendWithUndo(options: {
     window.clearTimeout(item.timer);
     if (toastId != null) toast.dismiss(toastId);
     mailUndoSlot.clear(slotId);
-    if (what === "send") options.onSend();
-    else options.onUndo();
+    if (what === "undo") {
+      options.onUndo();
+      letGo();
+      return;
+    }
+    // Held a moment longer than the send asks for: between two of its
+    // requests the count would be zero, and the shell would close.
+    const release = () => window.setTimeout(letGo, 300);
+    void Promise.resolve(options.onSend()).then(release, release);
   };
 
   item.fire = () => finish("send");

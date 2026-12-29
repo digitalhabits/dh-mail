@@ -706,6 +706,7 @@ function rowFrom(m: GraphMessage, label: string | null): MailStoredMessage {
     to: graphAddresses(m.toRecipients).map((a) => ({ name: a.name ?? "", email: a.email })),
     cc: graphAddresses(m.ccRecipients).map((a) => ({ name: a.name ?? "", email: a.email })),
     bcc: graphAddresses(m.bccRecipients).map((a) => ({ name: a.name ?? "", email: a.email })),
+    ...(m.replyTo ? { replyTo: graphAddresses(m.replyTo).map((a) => ({ name: a.name ?? "", email: a.email })) } : null),
     subject: (m.subject ?? "").trim(),
     snippet: (m.bodyPreview ?? "").trim().slice(0, 200),
     sentAt: at,

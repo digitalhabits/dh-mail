@@ -139,7 +139,7 @@ const CORE_TABLES: &str = r#"
   CREATE INDEX IF NOT EXISTS chat_message_ids_chat_idx ON chat_message_ids (chat_id);"#;
 
 /// The number of the last upgrade step. A store at this number is current.
-pub const VERSION: i32 = 3;
+pub const VERSION: i32 = 4;
 
 type Step = fn(&Connection) -> DbResult<()>;
 
@@ -148,7 +148,14 @@ const STEPS: &[(i32, Step)] = &[
   (1, columns_added_before_versions),
   (2, crate::outbox::add_columns_v2),
   (3, mark_gmail_drafts),
+  (4, reply_to_column),
 ];
+
+/// Reply-To, which no build read before. NULL says that it was not read, and
+/// the worker reads it for the last year (`sync::reply_to`).
+fn reply_to_column(conn: &Connection) -> DbResult<()> {
+  add_column(conn, "messages", "reply_to_json", "TEXT")
+}
 
 /// Make the tables, and bring an older store up to date.
 pub fn migrate(conn: &Connection) -> DbResult<()> {

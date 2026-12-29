@@ -314,6 +314,7 @@ async function graphMessageToMailMessage(
     toEmails: graphAddresses(m.toRecipients).map((p) => p.email),
     ccEmails: graphAddresses(m.ccRecipients).map((p) => p.email),
     ...ownBcc(own, graphAddresses(m.bccRecipients).map((p) => p.email)),
+    ...(m.replyTo?.length ? { replyToEmails: graphAddresses(m.replyTo).map((p) => p.email) } : null),
     sentAt: m.sentDateTime || m.receivedDateTime || null,
     bodyText,
     bodyHtml,
@@ -445,6 +446,10 @@ function markOpenedConversationRead(
   }
 }
 
+function replyToOf(m: GraphMessage | undefined): string[] {
+  return graphAddresses(m?.replyTo).map((p) => p.email);
+}
+
 export async function getOutlookMailThread(
   account: string,
   threadId: string,
@@ -507,6 +512,7 @@ export async function getOutlookMailThread(
 
   const reply = replyTargets({
     from: last ? graphAddress(last.from).email : "",
+    replyTo: replyToOf(last),
     to: last ? graphAddresses(last.toRecipients).map((p) => p.email) : [],
     cc: last ? graphAddresses(last.ccRecipients).map((p) => p.email) : [],
     account,

@@ -613,6 +613,19 @@ export async function rescheduleScheduledMailMessage(input: {
   invalidateInboxCache();
 }
 
+/** A row of the outbox: send it now, or look in Sent if it may have gone. */
+async function sendOutboxRowNow(
+  invoke: NonNullable<ReturnType<typeof tauriInvoke>>,
+  row: { account: string; id: string }
+): Promise<void> {
+  try {
+    await invoke("mail_sync_outbox_send_now", { account: row.account, id: Number(row.id) });
+  } catch (err) {
+    // The shell answers with words for the reader (sent_check.rs).
+    throw typeof err === "string" ? new PlanError(err, 502) : err;
+  }
+}
+
 /** Send it now instead of when it was set for. */
 export async function sendScheduledMailMessageNow(input: {
   account: string;
@@ -627,7 +640,7 @@ export async function sendScheduledMailMessageNow(input: {
   if (isLocalOutboxId(input.id)) {
     const invoke = tauriInvoke();
     if (!invoke) throw new PlanError("Only the Mail app holds this message", 400);
-    await invoke("mail_sync_outbox_send_now", { account: input.account, id: Number(input.id) });
+    await sendOutboxRowNow(invoke, input);
     if (provider === "exchange") void flushExchangeOutbox(input.account);
     else if (provider === "outlook") void flushOutlookOutbox(input.account);
     invalidateInboxCache();
@@ -641,7 +654,7 @@ export async function sendScheduledMailMessageNow(input: {
   if (provider !== "outlook") {
     const invoke = tauriInvoke();
     if (!invoke) throw new PlanError("Only Outlook holds a message for a time", 400);
-    await invoke("mail_sync_outbox_send_now", { account: input.account, id: Number(input.id) });
+    await sendOutboxRowNow(invoke, input);
     invalidateInboxCache();
     return;
   }

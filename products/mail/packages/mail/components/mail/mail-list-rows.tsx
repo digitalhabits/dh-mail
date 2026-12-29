@@ -8,6 +8,7 @@
  * mail-page-slices.tsx). The JSX is the list's own, word for word.
  */
 
+import { MailErrorBoundary } from "@/components/mail/MailErrorBoundary";
 import { useShowListPreviews } from "@/lib/mail/list-previews-setting";
 import {
   LIST_END_NO_LINE,
@@ -97,49 +98,50 @@ export function ThreadRows() {
               />
               <div className="max-h-[18rem] overflow-y-auto overscroll-contain">
                 {pinnedThreads.map((t) => (
-                  <ThreadListRow
-                    highlight={highlightTerms}
-                    key={`pin|${threadKey(t)}`}
-                    thread={t}
-                    /* Expanding hides the reader. A fill would mark
-                       a thread that is not on screen to be read. */
-                    selected={
-                      !listExpanded &&
-                      ((selected != null &&
-                        rowStandsFor(t, selected)) ||
-                        multiKeys.has(threadKey(t)))
-                    }
-                    withYear={Boolean(debouncedSearch)}
-                    pinned
-                    onNavy={chromeDark}
-                    density={listDensity}
-                    narrow={listNarrow}
-                    wide={listRowWide}
-                    onOpen={(e) => clickThreadRow(t, e)}
-                    onExpand={() => expandThreadRow(t)}
-                    onTogglePin={() => togglePin(t)}
-                    onToggleRead={() => void toggleRead([t], "it")}
-                    onSnooze={(untilIso) => void snooze(t, untilIso)}
-                    onCancelSnooze={
-                      t.snoozedUntil ? () => void unsnooze(t) : undefined
-                    }
-                    // Not in Trash: there is nothing to archive out of
-                    // it and nothing left to delete.
-                    onArchive={
-                      inTrashView ? undefined : () => void archive(t)
-                    }
-                    onTrash={
-                      inTrashView ? undefined : () => void trash(t)
-                    }
-                    {...rowMenuActions(t)}
-                    dragKind="pin"
-                    touch={phone}
-                    onSelectionMenu={
-                      rowInSelection(multiKeys, threadKey(t))
-                        ? (x, y) => setSelectionMenu({ x, y })
-                        : undefined
-                    }
-                  />
+                  <MailErrorBoundary key={`pin|${threadKey(t)}`} part="row">
+                    <ThreadListRow
+                      highlight={highlightTerms}
+                      thread={t}
+                      /* Expanding hides the reader. A fill would mark
+                         a thread that is not on screen to be read. */
+                      selected={
+                        !listExpanded &&
+                        ((selected != null &&
+                          rowStandsFor(t, selected)) ||
+                          multiKeys.has(threadKey(t)))
+                      }
+                      withYear={Boolean(debouncedSearch)}
+                      pinned
+                      onNavy={chromeDark}
+                      density={listDensity}
+                      narrow={listNarrow}
+                      wide={listRowWide}
+                      onOpen={(e) => clickThreadRow(t, e)}
+                      onExpand={() => expandThreadRow(t)}
+                      onTogglePin={() => togglePin(t)}
+                      onToggleRead={() => void toggleRead([t], "it")}
+                      onSnooze={(untilIso) => void snooze(t, untilIso)}
+                      onCancelSnooze={
+                        t.snoozedUntil ? () => void unsnooze(t) : undefined
+                      }
+                      // Not in Trash: there is nothing to archive out of
+                      // it and nothing left to delete.
+                      onArchive={
+                        inTrashView ? undefined : () => void archive(t)
+                      }
+                      onTrash={
+                        inTrashView ? undefined : () => void trash(t)
+                      }
+                      {...rowMenuActions(t)}
+                      dragKind="pin"
+                      touch={phone}
+                      onSelectionMenu={
+                        rowInSelection(multiKeys, threadKey(t))
+                          ? (x, y) => setSelectionMenu({ x, y })
+                          : undefined
+                      }
+                    />
+                  </MailErrorBoundary>
                 ))}
               </div>
             </div>
@@ -199,44 +201,46 @@ export function ThreadRows() {
                 )}
                 {group.items.map((t) => (
                   <React.Fragment key={threadKey(t)}>
-                  <ThreadListRow
-                    highlight={highlightTerms}
-                    thread={t}
-                    selected={
-                      !listExpanded &&
-                      ((selected != null &&
-                        rowStandsFor(t, selected)) ||
-                        multiKeys.has(threadKey(t)))
-                    }
-                    withYear={Boolean(debouncedSearch)}
-                    pinned={pinKeySet.has(threadKey(t))}
-                    onNavy={chromeDark}
-                    density={listDensity}
-                    narrow={listNarrow}
-                    wide={listRowWide}
-                    onOpen={(e) => clickThreadRow(t, e)}
-                    onExpand={() => expandThreadRow(t)}
-                    onTogglePin={() => togglePin(t)}
-                    onToggleRead={() => void toggleRead([t], "it")}
-                    onSnooze={(untilIso) => void snooze(t, untilIso)}
-                    onCancelSnooze={
-                      t.snoozedUntil ? () => void unsnooze(t) : undefined
-                    }
-                    onArchive={
-                      inTrashView ? undefined : () => void archive(t)
-                    }
-                    onTrash={
-                      inTrashView ? undefined : () => void trash(t)
-                    }
-                    {...rowMenuActions(t)}
-                    dragKind="folder"
-                    touch={phone}
-                    onSelectionMenu={
-                      rowInSelection(multiKeys, threadKey(t))
-                        ? (x, y) => setSelectionMenu({ x, y })
-                        : undefined
-                    }
-                  />
+                  <MailErrorBoundary part="row">
+                    <ThreadListRow
+                      highlight={highlightTerms}
+                      thread={t}
+                      selected={
+                        !listExpanded &&
+                        ((selected != null &&
+                          rowStandsFor(t, selected)) ||
+                          multiKeys.has(threadKey(t)))
+                      }
+                      withYear={Boolean(debouncedSearch)}
+                      pinned={pinKeySet.has(threadKey(t))}
+                      onNavy={chromeDark}
+                      density={listDensity}
+                      narrow={listNarrow}
+                      wide={listRowWide}
+                      onOpen={(e) => clickThreadRow(t, e)}
+                      onExpand={() => expandThreadRow(t)}
+                      onTogglePin={() => togglePin(t)}
+                      onToggleRead={() => void toggleRead([t], "it")}
+                      onSnooze={(untilIso) => void snooze(t, untilIso)}
+                      onCancelSnooze={
+                        t.snoozedUntil ? () => void unsnooze(t) : undefined
+                      }
+                      onArchive={
+                        inTrashView ? undefined : () => void archive(t)
+                      }
+                      onTrash={
+                        inTrashView ? undefined : () => void trash(t)
+                      }
+                      {...rowMenuActions(t)}
+                      dragKind="folder"
+                      touch={phone}
+                      onSelectionMenu={
+                        rowInSelection(multiKeys, threadKey(t))
+                          ? (x, y) => setSelectionMenu({ x, y })
+                          : undefined
+                      }
+                    />
+                  </MailErrorBoundary>
                   </React.Fragment>
                 ))}
               </div>

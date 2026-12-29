@@ -145,6 +145,24 @@ suite(async () => {
   const note = replyTargets({ from: OUTLOOK, to: [OUTLOOK], cc: [], account: OUTLOOK });
   check("Reply to a note to ourselves comes back to the mailbox", note.to.join() === OUTLOOK, JSON.stringify(note));
 
+  // A contact form writes from an address that nobody reads, and names the
+  // person in Reply-To. Until 2026-12-29 the reply went to the form.
+  const FORM = "noreply@forms.example";
+  const PERSON = "asta@haveklub.example";
+  const form = replyTargets({ from: FORM, replyTo: [PERSON], to: [OUTLOOK], cc: ["frida@fisker.example"], account: OUTLOOK });
+  check("Reply goes to the Reply-To, not to the sender", form.to.join() === PERSON, JSON.stringify(form));
+  check(
+    "Reply all has the Reply-To in the sender's place, and the others",
+    form.allTo.join() === PERSON && form.allCc.join() === "frida@fisker.example",
+    JSON.stringify(form)
+  );
+  const two = replyTargets({ from: FORM, replyTo: [PERSON, "list@torvet.example"], to: [OUTLOOK], cc: [], account: OUTLOOK });
+  check("a Reply-To with two addresses gets both", two.to.join() === `${PERSON},list@torvet.example` && two.allTo.join() === two.to.join(), JSON.stringify(two));
+  const back = replyTargets({ from: OTHER, replyTo: [OUTLOOK], to: [OUTLOOK], cc: [], account: OUTLOOK });
+  check("a Reply-To that is this mailbox does not send the reply back here", back.to.join() === OTHER, JSON.stringify(back));
+  const ours = replyTargets({ from: OUTLOOK, replyTo: [PERSON], to: [OTHER], cc: [], account: OUTLOOK });
+  check("our own message is answered where it went, whatever its Reply-To", ours.to.join() === OTHER, JSON.stringify(ours));
+
   check(
     "a thread is named for the others, once each, in the order they wrote, then You",
     participantNames([

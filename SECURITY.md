@@ -11,8 +11,13 @@ Windows installer.
 ## What leaves your machine
 
 Your mail goes between your computer and your provider, and nowhere else.
-There is no server of ours in the path — nothing to run, nothing to breach,
-and no copy of your mail anywhere we could read it.
+No mail goes through a server of ours, and we have no copy of your mail.
+
+Gmail sign-in is the one exception to "direct". The sign-in code and the
+tokens pass through a small service that we run, which does not store or log
+them. A refresh token gives access to the mailbox, so we say this plainly.
+See "How sign-in works" below. Outlook and Exchange sign-in does not use
+the service.
 
 The app talks to these hosts:
 
@@ -26,7 +31,8 @@ The app talks to these hosts:
 | Your Exchange server, at the address you give | Exchange: mail, folders, the address book and the out-of-office reply, over EWS. Only an `https://` address is accepted | [`ews.rs`](/products/mail/crates/mail-native/src/ews.rs), [`ntlm.rs`](/products/mail/crates/mail-native/src/ntlm.rs) |
 | Your organisation's Autodiscover addresses | Only when you connect an Exchange account and the app does not know the server: finding the server's address over `https://` only — see "Exchange is different" below | [`ews_autodiscover.rs`](/products/mail/crates/mail-native/src/ews_autodiscover.rs) |
 | `accounts.google.com`, `oauth2.googleapis.com`, `login.microsoftonline.com` | Sign-in, and every token refresh after it | [`oauth.rs`](/products/mail/crates/mail-native/src/oauth.rs), [`oauth-config.ts`](/apps/mail/src/oauth-config.ts) |
-| `plan.digitalhabits.org` | Stateless Google OAuth token exchange (adds the client secret on the server so no secret ships in the app), plus the optional anonymous daily usage count — see below | [`oauth-config.ts`](/apps/mail/src/oauth-config.ts), [`usage-ping.ts`](/apps/mail/src/usage-ping.ts) |
+| `mail.digitalhabits.org` | Gmail sign-in and token refresh. The service adds the client secret, so no secret ships in the app — see "How sign-in works" below | [`oauth-config.ts`](/apps/mail/src/oauth-config.ts), and the service itself in [`hosting`](/hosting) |
+| `plan.digitalhabits.org` | The optional anonymous daily usage count — see below | [`usage-ping.ts`](/apps/mail/src/usage-ping.ts) |
 | `github.com`, and GitHub's download servers | Checking for a new version and downloading it. The direct downloads only — see below | [`team_update.rs`](/products/mail/crates/mail-native/src/team_update.rs) |
 | Whatever host a sender put an image on (`https://` only) | Remote images in HTML mail — see "Reading a message safely" below. Plaintext `http://` image URLs are upgraded to `https://` and refused if HTTPS fails. On by default; off in Settings | [`images.rs`](/products/mail/crates/mail-native/src/images.rs) |
 
@@ -173,8 +179,8 @@ It never sees one.
 
 The flow uses PKCE (S256). No Google OAuth client secret is compiled into
 the distributed app. Google token exchange and refresh requests go through a
-stateless HTTPS endpoint (`plan.digitalhabits.org/api/public/mail/google-token`)
-that attaches the client secret on the server and forwards directly to
+stateless HTTPS endpoint (`mail.digitalhabits.org/google-token`, source in
+[`hosting`](/hosting)) that attaches the client secret on the server and forwards directly to
 `oauth2.googleapis.com/token` without logging or storing tokens. The loopback
 redirect listener on `127.0.0.1` verifies that the connecting process belongs
 to the same operating-system user before it accepts the redirect

@@ -155,6 +155,8 @@ export type MailMessage = {
    * on messages of ours. Absent when there is none.
    */
   bccEmails?: string[];
+  /** Where the sender wants the answer (Reply-To). Absent when not named. */
+  replyToEmails?: string[];
   sentAt: string | null;
   bodyText: string;
   /** Raw text/html part when present; sanitized client-side before display. */

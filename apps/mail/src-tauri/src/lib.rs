@@ -366,6 +366,11 @@ const PUBLIC_UPDATE_MANIFEST: &str =
   "https://github.com/digitalhabits/dh-mail/releases/latest/download/latest.json";
 
 const WRITE_DRAIN_CAP_MS: u64 = 8000;
+/// Longer for a message that is leaving: cut off in the middle, nobody can
+/// tell if it went.
+const SEND_DRAIN_CAP_MS: u64 = 20_000;
+/// Tells the pages to send now what still counts down to its send.
+const CLOSING_EVENT: &str = "mail-app-closing";
 /// Set by the drain thread, so its own exit is not prevented again.
 static EXIT_AFTER_DRAIN: std::sync::atomic::AtomicBool =
   std::sync::atomic::AtomicBool::new(false);
@@ -567,6 +572,10 @@ pub fn run() {
         if mail_native::pending::pending_for(window.label()) > 0 {
           api.prevent_close();
           let window = window.clone();
+          {
+            use tauri::Emitter as _;
+            let _ = window.emit_to(window.label(), CLOSING_EVENT, ());
+          }
           std::thread::spawn(move || {
             let start = std::time::Instant::now();
             while mail_native::pending::pending_for(window.label()) > 0
@@ -735,15 +744,24 @@ pub fn run() {
       }
       if let tauri::RunEvent::ExitRequested { api, .. } = &_event {
         if !EXIT_AFTER_DRAIN.load(std::sync::atomic::Ordering::SeqCst)
-          && mail_native::pending::pending_total() > 0
+          && (mail_native::pending::pending_total() > 0 || mail_native::pending::sends_leaving(_app))
         {
           api.prevent_exit();
           let app = _app.clone();
+          {
+            use tauri::Emitter as _;
+            let _ = app.emit(CLOSING_EVENT, ());
+          }
           std::thread::spawn(move || {
             let start = std::time::Instant::now();
             while mail_native::pending::pending_total() > 0
               && start.elapsed() < std::time::Duration::from_millis(WRITE_DRAIN_CAP_MS)
             {
+              std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            // The page's part is done: the message is in the outbox. Now the
+            // worker sends it.
+            while mail_native::pending::sends_leaving(&app) && start.elapsed() < std::time::Duration::from_millis(SEND_DRAIN_CAP_MS) {
               std::thread::sleep(std::time::Duration::from_millis(100));
             }
             EXIT_AFTER_DRAIN.store(true, std::sync::atomic::Ordering::SeqCst);

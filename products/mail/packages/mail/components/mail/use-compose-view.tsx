@@ -1069,7 +1069,7 @@ export function useComposeSend({
     sendWithUndo({
       object: subject,
       ...(sendAt ? { label: () => notice } : null),
-      onSend: () => void deliver(),
+      onSend: () => deliver(),
       // With the key, because a composer opened with nothing looks for the
       // shared draft and this one was written under its own.
       onUndo: () => {

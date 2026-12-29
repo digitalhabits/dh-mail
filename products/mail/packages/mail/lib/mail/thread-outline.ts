@@ -27,12 +27,13 @@ import { outlookAccessTokenFor } from "@/lib/mail/outlook-token";
 import { resolveMailProvider } from "@/lib/mail/providers";
 import type { MailOutlineItem } from "@/lib/mail/types";
 import { graphAddress, listConversationOutline } from "@/lib/outlook/api";
+import { entityCharacter } from "@/lib/html-entities";
 import { isOwnOrgAddress, normalizeEmail } from "@/lib/own-addresses";
 
 /** Gmail writes its snippets with HTML entities: `&#39;`, `&amp;`. */
 function decodeEntities(text: string): string {
   return text
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (whole, n) => entityCharacter(Number(n), whole))
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

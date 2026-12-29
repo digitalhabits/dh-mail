@@ -106,7 +106,7 @@ export function useSendLaunch({
             setArmedSendAt(null);
             closeComposer();
           },
-      dispatch: (launch) => void dispatchOutboxSend(launch.localId, launch.entry),
+      dispatch: (launch) => dispatchOutboxSend(launch.localId, launch.entry),
       putBack: (launch) => {
         if (handed && !paneAliveRef.current) putBackDetached(launch);
         else putBackHere(launch);

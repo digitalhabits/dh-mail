@@ -56,6 +56,7 @@ pub(crate) fn row_from(f: &Fetched, folder: &SyncFolder) -> Option<MessageRow> {
     to: addresses("to"),
     cc: addresses("cc"),
     bcc: addresses("bcc"),
+    reply_to: Some(reply_to_of(&headers)),
     subject: imap::header(&headers, "subject").map(imap::decode_encoded_words).unwrap_or_default(),
     snippet,
     sent_at,
@@ -66,6 +67,18 @@ pub(crate) fn row_from(f: &Fetched, folder: &SyncFolder) -> Option<MessageRow> {
     is_draft: is_draft_by(&labels),
     labels,
   })
+}
+
+/// The addresses in Reply-To. Only real ones: a header with words and no
+/// address must not take the sender's place.
+pub(super) fn reply_to_of(headers: &[(String, String)]) -> Vec<Address> {
+  imap::header(headers, "reply-to")
+    .map(imap::parse_address_list)
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|m| m.email.contains('@'))
+    .map(|m| Address { name: m.name, email: m.email })
+    .collect()
 }
 
 /// Whether a Gmail message is a draft, from its labels.

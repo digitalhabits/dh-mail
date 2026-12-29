@@ -96,6 +96,7 @@ pub mod popout;
 pub mod printing;
 pub mod pending;
 pub mod secrets;
+mod sent_check;
 
 /// The commands both apps register. In a module of their own, because a
 /// `#[tauri::command]` at a library crate's root exports its macro twice.

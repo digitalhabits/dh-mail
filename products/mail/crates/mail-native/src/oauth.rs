@@ -28,10 +28,16 @@ pub struct OauthListener {
 }
 
 /// Shown in the browser tab the user is left looking at.
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8>\
-<title>Digital Habits: Mail</title>\
-<body style=\"font:16px -apple-system,sans-serif;padding:3rem;text-align:center\">\
-<p>Mailbox connected. You can close this tab.</p>";
+/// What the browser says after the redirect. The mailbox is not connected
+/// yet: the app still has to ask for the tokens, and that can fail.
+fn page(words: &str) -> String {
+  format!(
+    "<!doctype html><meta charset=utf-8><title>Digital Habits: Mail</title>\
+<body style=\"font:16px -apple-system,sans-serif;padding:3rem;text-align:center\"><p>{words}</p>"
+  )
+}
+const BACK_TO_MAIL: &str = "Go back to Mail to finish. You can close this tab.";
+const NOT_CONNECTED: &str = "The mailbox was not connected. Go back to Mail to try again. You can close this tab.";
 
 impl OauthListener {
   /// Bind a free port on the loopback address, and keep it.
@@ -112,19 +118,17 @@ impl OauthListener {
       }
     }
 
+    let result = if let Some(error) = error {
+      Err(format!("the authorization was refused: {error}"))
+    } else if state.as_deref() != Some(expected_state) {
+      Err("the redirect did not match this request".to_string())
+    } else {
+      code.map(|code| json!({ "code": code })).ok_or_else(|| "the redirect carried no code".to_string())
+    };
     let header: Header = "Content-Type: text/html; charset=utf-8".parse().unwrap();
-    let _ = request.respond(Response::from_string(DONE_PAGE).with_header(header));
-
-    if let Some(error) = error {
-      return Err(format!("the authorization was refused: {error}"));
-    }
-    if state.as_deref() != Some(expected_state) {
-      return Err("the redirect did not match this request".to_string());
-    }
-    match code {
-      Some(code) => Ok(json!({ "code": code })),
-      None => Err("the redirect carried no code".to_string()),
-    }
+    let words = if result.is_ok() { BACK_TO_MAIL } else { NOT_CONNECTED };
+    let _ = request.respond(Response::from_string(page(words)).with_header(header));
+    result
   }
 }
 
@@ -133,7 +137,7 @@ mod tests {
   use super::*;
   use std::time::Duration;
 
-  fn get(port: u16, query: &str) {
+  fn get(port: u16, query: &str) -> String {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -142,18 +146,21 @@ mod tests {
       "GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
     )
     .expect("write");
-    // Stay open until the server answers, as a browser does while waiting for DONE_PAGE.
-    let mut buf = [0u8; 256];
-    let _ = stream.read(&mut buf);
+    // Stay open until the server answers, as a browser does while waiting for the page.
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer
   }
 
   #[test]
   fn it_catches_the_code_from_the_redirect() {
     let listener = OauthListener::default();
     let port = listener.bind().expect("bind");
-    std::thread::spawn(move || get(port, "code=the-code&state=st8"));
+    let browser = std::thread::spawn(move || get(port, "code=the-code&state=st8"));
     let result = listener.await_redirect("st8").expect("redirect");
     assert_eq!(result["code"], json!("the-code"));
+    let shown = browser.join().unwrap();
+    assert!(shown.contains(BACK_TO_MAIL) && !shown.contains("connected"), "{shown}");
   }
 
   #[test]
@@ -169,9 +176,11 @@ mod tests {
   fn it_reports_a_refusal_from_the_user() {
     let listener = OauthListener::default();
     let port = listener.bind().expect("bind");
-    std::thread::spawn(move || get(port, "error=access_denied&state=st8"));
+    let browser = std::thread::spawn(move || get(port, "error=access_denied&state=st8"));
     let err = listener.await_redirect("st8").unwrap_err();
     assert!(err.contains("access_denied"), "{err}");
+    let shown = browser.join().unwrap();
+    assert!(shown.contains(NOT_CONNECTED), "the browser does not say that it worked: {shown}");
   }
 
   #[test]
@@ -228,8 +237,8 @@ mod tests {
 /// the app process, with no origin and no same-origin rules. That is the point,
 /// and it is also why the address is not the caller's to choose.
 const TOKEN_HOSTS: &[&str] = &["login.microsoftonline.com", "oauth2.googleapis.com"];
-const GOOGLE_PROXY_HOST: &str = "plan.digitalhabits.org";
-const GOOGLE_PROXY_PATH: &str = "/api/public/mail/google-token";
+const GOOGLE_PROXY_HOST: &str = "mail.digitalhabits.org";
+const GOOGLE_PROXY_PATH: &str = "/google-token";
 
 fn is_allowed_token_endpoint(parsed: &url::Url) -> bool {
   let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
@@ -299,9 +308,9 @@ mod token_request_tests {
     assert!(refuse("https://login.microsoftonline.com.evil.test/t")
       .contains("not a token endpoint"));
     // On the proxy host, only the exact token proxy path is allowed.
-    assert!(refuse("https://plan.digitalhabits.org/api/ping")
+    assert!(refuse("https://mail.digitalhabits.org/health")
       .contains("not a token endpoint"));
-    let allowed = url::Url::parse("https://plan.digitalhabits.org/api/public/mail/google-token").unwrap();
+    let allowed = url::Url::parse("https://mail.digitalhabits.org/google-token").unwrap();
     assert!(is_allowed_token_endpoint(&allowed));
   }
 

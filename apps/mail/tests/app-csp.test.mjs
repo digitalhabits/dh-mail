@@ -24,7 +24,7 @@ import { join } from "node:path";
 
 import { MAIL_LINK_BRIDGE_CSP_HASH } from "@/lib/mail/link-bridge";
 import { MAIL_IMAGE_CSP_SOURCE, pictureAddress } from "@/lib/mail/image-proxy";
-import { GOOGLE_TOKEN_ENDPOINT } from "../src/oauth-config";
+import { GOOGLE_TOKEN_ENDPOINT, GOOGLE_TOKEN_PROXY } from "../src/oauth-config";
 import { USAGE_PING_URL } from "@/lib/mail/usage-ping";
 
 import { check, suite } from "./harness.mjs";
@@ -124,6 +124,14 @@ suite(async () => {
     GOOGLE_TOKEN_ENDPOINT
   );
 
+  // The suites run with a client secret, so the endpoint above is Google's
+  // own. A released app has none, and signs in through this service.
+  check(
+    "a released app can reach the Gmail sign-in service",
+    has("connect-src", new URL(GOOGLE_TOKEN_PROXY).origin),
+    GOOGLE_TOKEN_PROXY
+  );
+
   for (const host of [
     "https://gmail.googleapis.com",
     "https://people.googleapis.com",
@@ -135,9 +143,9 @@ suite(async () => {
 
   // The anonymous usage count goes to the Digital Habits server, and only to its origin.
   check(
-    "the usage count can reach the server's ping, and nothing else of ours is named",
+    "the usage count can reach the server's ping, and only the sign-in service beside it is ours",
     has("connect-src", new URL(USAGE_PING_URL).origin) &&
-      (sources("connect-src") ?? []).filter((s) => /digitalhabits/.test(s)).length === 1,
+      (sources("connect-src") ?? []).filter((s) => /digitalhabits/.test(s)).length === 2,
     sources("connect-src")?.join(" ")
   );
 

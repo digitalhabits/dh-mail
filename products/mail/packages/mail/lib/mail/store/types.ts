@@ -600,6 +600,8 @@ export type MailStoredMessage = {
   to: MailStoredAddress[];
   cc: MailStoredAddress[];
   bcc: MailStoredAddress[];
+  /** Reply-To. Null when it was never read, empty when there is none. */
+  replyTo?: MailStoredAddress[] | null;
   subject: string;
   snippet: string;
   sentAt: number;

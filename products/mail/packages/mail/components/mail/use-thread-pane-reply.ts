@@ -15,7 +15,7 @@ import { useChatStyle } from "@/components/mail/use-chat-style";
 import { useComposerAttachments } from "@/components/mail/use-composer-attachments";
 import { useForwardFiles } from "@/components/mail/use-forward-files";
 import { findLoadedMessage } from "@/components/mail/thread-messages";
-import { replyTargets } from "@/lib/mail/reply-target";
+import { answerAddresses, replyTargets } from "@/lib/mail/reply-target";
 import { useComposerHome } from "@/components/mail/use-composer-home";
 import { useThreadComposerState } from "@/components/mail/use-thread-composer";
 import { useReplyBand } from "@/components/mail/use-thread-pane-geometry";
@@ -480,6 +480,7 @@ export function useReplyFlow({
         const targets = picked
           ? replyTargets({
               from: picked.fromEmail,
+              replyTo: picked.replyToEmails,
               to: picked.toEmails ?? [],
               cc: picked.ccEmails ?? [],
               account: from,
@@ -507,7 +508,7 @@ export function useReplyFlow({
         const picked = findLoadedMessage(thread, olderParts, messageId);
         const to =
           picked && !picked.own && picked.fromEmail
-            ? [picked.fromEmail]
+            ? answerAddresses({ from: picked.fromEmail, replyTo: picked.replyToEmails, account: thread?.reply.from ?? account })
             : (thread?.reply.to ?? []);
         openComposer({
           quoteMessageId: messageId,

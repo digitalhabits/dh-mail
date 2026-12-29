@@ -112,6 +112,7 @@ export function detailWithoutHeldBack(detail: MailThreadDetail): { detail: MailT
   const from = last ? (last.account ?? detail.account) : detail.account;
   const targets = replyTargets({
     from: last?.fromEmail ?? "",
+    replyTo: last?.replyToEmails,
     to: last?.toEmails ?? [],
     cc: last?.ccEmails ?? [],
     account: from,
@@ -526,6 +527,7 @@ function replyOf(last: StoredWithBody, account: string, sentTo: string | null = 
   const from = last.copy?.account ?? sentTo ?? account;
   const targets = replyTargets({
     from: last.fromEmail,
+    replyTo: (last.replyTo ?? []).map((a) => a.email),
     to: last.to.map((a) => a.email),
     cc: last.cc.map((a) => a.email),
     account: from,
@@ -670,6 +672,7 @@ function toMailMessage(row: StoredWithBody, threadAccount: string): MailMessage 
     toEmails: row.to.map((a) => a.email),
     ccEmails: row.cc.map((a) => a.email),
     ...ownBcc(own, (row.bcc ?? []).map((a) => a.email)),
+    ...(row.replyTo?.length ? { replyToEmails: row.replyTo.map((a) => a.email) } : null),
     sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null,
     bodyText: body?.text ?? "",
     ...(body ? null : { notLoaded: "body" as const }),

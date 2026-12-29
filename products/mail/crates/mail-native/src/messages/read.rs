@@ -866,7 +866,8 @@ fn messages_of_threads(
        m.snippet, m.sent_at, m.size_estimate, m.has_attachments, m.unread, m.starred, m.is_draft,
        m.folder,
        (SELECT group_concat(label, char(31)) FROM message_labels l
-          WHERE l.account_email = m.account_email AND l.message_id = m.message_id) AS labels
+          WHERE l.account_email = m.account_email AND l.message_id = m.message_id) AS labels,
+       m.reply_to_json
      FROM messages m WHERE m.account_email = ? AND m.thread_id IN ({marks})
      ORDER BY m.thread_id, m.sent_at ASC"
   );
@@ -892,6 +893,7 @@ fn messages_of_threads(
         to: serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_default(),
         cc: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
         bcc: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
+        reply_to: r.get::<_, Option<String>>(23)?.and_then(|s| serde_json::from_str(&s).ok()),
         subject: r.get(13)?,
         snippet: r.get(14)?,
         sent_at: r.get(15)?,

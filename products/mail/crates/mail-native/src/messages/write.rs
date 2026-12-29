@@ -252,6 +252,34 @@ impl MailDb {
     Ok(rows.collect::<Result<_, _>>()?)
   }
 
+  /// Received Gmail messages whose Reply-To was never read, newest first.
+  pub fn messages_reply_to_missing(&self, account: &str, since: i64, limit: usize) -> DbResult<Vec<(String, i64)>> {
+    let conn = self.conn_mut();
+    let mut stmt = conn.prepare(
+      "SELECT message_id, uid FROM messages
+       WHERE account_email = ?1 AND folder = '' AND uid IS NOT NULL
+         AND reply_to_json IS NULL AND sent_at >= ?2
+       ORDER BY sent_at DESC LIMIT ?3",
+    )?;
+    let rows = stmt.query_map(params![account, since, limit as i64], |r| {
+      Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+  }
+
+  pub fn messages_set_reply_to(&self, account: &str, rows: &[(String, Vec<Address>)]) -> DbResult<()> {
+    let mut conn = self.conn_mut();
+    let tx = conn.transaction()?;
+    for (message_id, reply_to) in rows {
+      tx.execute(
+        "UPDATE messages SET reply_to_json = ?3 WHERE account_email = ?1 AND message_id = ?2",
+        params![account, message_id, serde_json::to_string(reply_to)?],
+      )?;
+    }
+    tx.commit()?;
+    Ok(())
+  }
+
   /// Give up on a body: the server did not hand it over, and asking again
   /// every pass would be asking forever.
   pub fn messages_body_skipped(&self, account: &str, message_id: &str) -> DbResult<()> {
@@ -377,8 +405,8 @@ pub(crate) fn upsert_one(tx: &Connection, account: &str, row: &MessageRow) -> Db
   tx.execute(
     "INSERT INTO messages (account_email, message_id, thread_id, uid, modseq, rfc_message_id,
        in_reply_to, ref_headers, from_name, from_email, to_json, cc_json, bcc_json, subject,
-       snippet, sent_at, size_estimate, has_attachments, unread, starred, is_draft, updated_at, folder)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+       snippet, sent_at, size_estimate, has_attachments, unread, starred, is_draft, updated_at, folder, reply_to_json)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
      ON CONFLICT(account_email, message_id) DO UPDATE SET
        thread_id = excluded.thread_id,
        folder = excluded.folder,
@@ -389,6 +417,7 @@ pub(crate) fn upsert_one(tx: &Connection, account: &str, row: &MessageRow) -> Db
        ref_headers = COALESCE(excluded.ref_headers, messages.ref_headers),
        from_name = excluded.from_name, from_email = excluded.from_email,
        to_json = excluded.to_json, cc_json = excluded.cc_json, bcc_json = excluded.bcc_json,
+       reply_to_json = COALESCE(excluded.reply_to_json, messages.reply_to_json),
        subject = excluded.subject, snippet = excluded.snippet, sent_at = excluded.sent_at,
        size_estimate = COALESCE(excluded.size_estimate, messages.size_estimate),
        has_attachments = excluded.has_attachments, unread = excluded.unread,
@@ -418,6 +447,7 @@ pub(crate) fn upsert_one(tx: &Connection, account: &str, row: &MessageRow) -> Db
       row.is_draft as i64,
       now_ms(),
       row.folder,
+      row.reply_to.as_ref().map(serde_json::to_string).transpose()?,
     ],
   )?;
   replace_labels(tx, account, &row.message_id, &row.labels)?;

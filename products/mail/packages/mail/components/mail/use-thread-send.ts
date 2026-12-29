@@ -42,6 +42,7 @@ import {
   quotedReplyMessage,
   reactionMessage,
 } from "@/lib/mail/reaction-message";
+import { dropHeldSend } from "@/components/mail/send-launch";
 import { useSendLaunch, type Deliver } from "@/components/mail/use-send-launch";
 import { formatSnoozeWakeLabel } from "@/components/mail/SnoozeMenu";
 import { bodyHasContent, bodyHasPicture, bodyToEmailHtml } from "@/lib/client-email-html";
@@ -275,6 +276,7 @@ export function useSendOutbox({
    */
   const putBackFromOutbox = React.useCallback(
     (localId: string, entry: OutboxEntry, original: ScheduledOriginal | null = null) => {
+      void dropHeldSend(localId);
       setOutbox((prev) => {
         if (!(localId in prev)) return prev;
         const next = { ...prev };
@@ -467,6 +469,7 @@ export function useSendOutbox({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(sendRequest),
         });
+        void dropHeldSend(localId);
         if (followUp) {
           startTeamFollowUp({
             origin: { account, threadId },
@@ -998,7 +1001,12 @@ export function useSendReply({
         }).catch((err: unknown) => {
           setOutbox((prev) => ({
             ...prev,
-            [localId]: { ...entry, status: "failed", error: plainMailError(err) },
+            // Gmail could not be asked if it has the message: still not known.
+            [localId]: {
+              ...entry,
+              status: entry.status === "unconfirmed" ? "unconfirmed" : "failed",
+              error: plainMailError(err),
+            },
           }));
         });
         return;
@@ -1032,6 +1040,7 @@ export function useSendReply({
     (localId: string) => {
       const entry = outbox[localId];
       if (!entry) return;
+      void dropHeldSend(localId);
       if (entry.outboxId != null) {
         void apiJson("/api/mail/outbox", {
           method: "POST",

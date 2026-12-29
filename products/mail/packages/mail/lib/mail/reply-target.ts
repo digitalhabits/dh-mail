@@ -145,21 +145,46 @@ function replyRecipients(items: string[], account: string): string[] {
 }
 
 /**
+ * Where the answer to a received message goes: its Reply-To, else its
+ * sender. A Reply-To that names only this mailbox is passed over, or the
+ * reply would come back to the one who writes it.
+ */
+export function answerAddresses(input: {
+  from: string;
+  replyTo?: readonly string[];
+  account: string;
+}): string[] {
+  const account = normalizeEmail(input.account);
+  const named = (input.replyTo ?? [])
+    .map((email) => email.trim())
+    .filter((email) => email && normalizeEmail(email) !== account);
+  return named.length ? named : [input.from];
+}
+
+/**
  * Whom Reply and Reply all go to, from a thread's newest message.
  *
  * Reply goes to the sender, or, when this mailbox sent it, to whoever it
- * was addressed to. The Gmail, Outlook and local-copy readers all ask
+ * was addressed to. A message that names a Reply-To is answered there: a
+ * contact form or a shop writes from an address that nobody reads. The Gmail, Outlook and local-copy readers all ask
  * here, each with the addresses read from its own shape of message.
  */
 export function replyTargets(input: {
   from: string;
+  /** The message's Reply-To, if it has one. */
+  replyTo?: readonly string[];
   to: string[];
   cc: string[];
   account: string;
 }): { to: string[]; allTo: string[]; allCc: string[] } {
   const sentByUs = sentFromThisMailbox(input);
-  const replyTo = sentByUs ? input.to : [input.from];
-  const replyAll = replyAllRecipients({ ...input, sentByUs });
+  const answerTo = sentByUs ? [] : answerAddresses(input);
+  const replyTo = sentByUs ? input.to : answerTo;
+  // Reply all: the Reply-To stands in for the sender, in To before the rest.
+  const replyAll =
+    answerTo.length > 0 && answerTo[0] !== input.from
+      ? replyAllRecipients({ ...input, from: answerTo[0], to: [...answerTo.slice(1), ...input.to], sentByUs })
+      : replyAllRecipients({ ...input, sentByUs });
   return {
     to: withSelfFallback(replyRecipients(replyTo, input.account), input.account),
     allTo: replyAll.to,

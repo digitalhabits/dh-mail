@@ -43,3 +43,12 @@ pub fn pending_total() -> usize {
 pub fn forget_window(label: &str) {
   map().locked().remove(label);
 }
+
+/// Is a message leaving the outbox right now (`MailDb::outbox_leaving`).
+pub fn sends_leaving(app: &tauri::AppHandle) -> bool {
+  use tauri::Manager as _;
+  app
+    .try_state::<crate::db::MailDb>()
+    .and_then(|db| db.outbox_leaving(crate::db::now_ms()).ok())
+    .is_some_and(|n| n > 0)
+}
