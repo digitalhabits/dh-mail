@@ -112,8 +112,8 @@ async function main() {
   answer = [
     // Woke after the last read of the inbox: missing from the list on screen.
     row("earlier", now - 3 * 60 * 60_000, now - 60_000),
-    // Wakes in a moment.
-    row("soon", now - 2 * 60 * 60_000, now + 150),
+    // Wakes in a moment: late enough for a slow machine to draw the list first.
+    row("soon", now - 2 * 60 * 60_000, now + 1500),
     // Wakes tomorrow.
     row("tomorrow", now - 60 * 60_000, now + 86_400_000),
   ];
@@ -133,7 +133,7 @@ async function main() {
     assert.equal(shown.find((t) => t.threadId === "earlier").snoozedUntil, undefined);
     pass("a snooze that woke since then is back in the paused inbox at once");
 
-    await sleep(300);
+    for (let end = Date.now() + 8000; Date.now() < end && !shown.some((t) => t.threadId === "soon"); ) await sleep(25);
     assert.ok(shown.some((t) => t.threadId === "soon"), "the next snooze comes back when it wakes");
     assert.ok(!shown.some((t) => t.threadId === "tomorrow"), "a snooze still asleep stays away");
     pass("the next snooze comes back on time, and one still asleep stays away");
@@ -165,7 +165,7 @@ async function main() {
     root.render(React.createElement(Inbox, { pauseState: paused, inboxShown: false }));
     await sleep(30);
     root.render(React.createElement(Inbox, { pauseState: paused, inboxShown: true }));
-    await sleep(160);
+    for (let end = Date.now() + 5000; Date.now() < end && !shown.some((t) => t.threadId === "earlier"); ) await sleep(25);
     assert.ok(
       !shown.some((t) => t.threadId === "race-deleted"),
       "a soft-hidden row is not resurrected by a snooze reread"

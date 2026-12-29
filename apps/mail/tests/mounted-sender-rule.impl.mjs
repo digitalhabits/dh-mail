@@ -192,6 +192,7 @@ async function main() {
   const save = () => byText("button", "Save rule");
   assert(save().disabled, "Save waits for a folder");
   const option = (name) => byText("[role=option]", name);
+  await waitFor(() => option("Garden"));
   assert(option("Clients") && option("Ferries") && option("Garden"), "the mailbox's own folders are listed");
   assert(!option("Inbox") && !option("Elsewhere"), "not the provider's own, nor another mailbox's");
   typeInto(document.querySelector('input[placeholder="Filter folders…"]'), "ferr");
