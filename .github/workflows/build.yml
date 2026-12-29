@@ -7,7 +7,8 @@
 #
 # What a run makes:
 #
-#   test     first: the typecheck, the app's suites and the native tests, with
+#   test     first: the typecheck and the app's suites (test-app, on Linux), and
+#            the native tests, with
 #            no secrets. If one fails, nothing is built or signed.
 #            The native tests run on Windows too, before a Windows build.
 #   mac      one universal .dmg (Apple silicon and Intel), signed, notarized
@@ -91,6 +92,11 @@ on:
         description: "Put the files in a draft release"
         type: boolean
         default: true
+      mac_machine:
+        description: "Which Mac builds it. Take the other when one has no free machine"
+        type: choice
+        default: macos-latest
+        options: [macos-latest, macos-26-intel]
       store_package:
         description: "Also build the Microsoft Store package (.msix)"
         type: boolean
@@ -103,13 +109,12 @@ jobs:
   # The tests, before anything is built or signed. No environment and no
   # secrets: a failing test stops the run before a signing key is reached.
   #
-  # An Intel Mac, here and in `mac`: on 2026-12-29 GitHub had no free Apple
-  # silicon Mac for four runs, and each waited more than an hour first. The
-  # app is universal wherever it is built. An Intel Mac is slower, so the
-  # limits are longer, and it keeps a cargo cache of its own.
-  test:
-    runs-on: macos-26-intel
-    timeout-minutes: 90
+  # The app's own tests run on Linux: they need no Mac, and a Linux machine is
+  # always free. On GitHub's Intel Mac they were slow, and once the machine
+  # stood still (2026-12-29). The native tests are in the job after it.
+  test-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,6 +130,24 @@ jobs:
           # pnpm 12, and Node 22 can bring an older one.
           npm install -g pnpm@12.21.0
 
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --dir apps/mail typecheck
+
+      - name: Test the app
+        working-directory: apps/mail
+        run: node tests/run.mjs
+
+  test:
+    runs-on: ${{ inputs.mac_machine }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
 
@@ -135,18 +158,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-test-intel-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-test-intel-
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm --dir apps/mail typecheck
-
-      - name: Test the app
-        working-directory: apps/mail
-        run: node tests/run.mjs
+          key: cargo-test-${{ runner.arch }}-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.arch }}-
 
       # Through the app's lock file: the mirror carries no lock file of the
       # crate's own, and a test run must use the versions a release uses.
@@ -195,9 +208,9 @@ jobs:
         run: cargo test --manifest-path apps/mail/src-tauri/Cargo.toml -p mail-native --lib --locked
 
   mac:
-    needs: test
+    needs: [test-app, test]
     if: inputs.platform == 'both' || inputs.platform == 'mac'
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.mac_machine }}
     timeout-minutes: 150
     environment: release
     permissions:
@@ -234,8 +247,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-mac-intel-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-mac-intel-nightly-2026-09-08-
+          key: cargo-mac-${{ runner.arch }}-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-mac-${{ runner.arch }}-nightly-2026-09-08-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -363,7 +376,7 @@ jobs:
           retention-days: 30
 
   windows:
-    needs: [test, test-windows]
+    needs: [test-app, test, test-windows]
     if: inputs.platform == 'both' || inputs.platform == 'windows'
     runs-on: windows-latest
     timeout-minutes: 90
@@ -531,7 +544,7 @@ jobs:
   # identity is in build-win-store.ps1. It is not a secret: each package that
   # ships shows it.
   store:
-    needs: [test, test-windows]
+    needs: [test-app, test, test-windows]
     if: inputs.store_package
     runs-on: windows-latest
     timeout-minutes: 90
@@ -655,7 +668,7 @@ jobs:
   # job has no environment and no secrets. Each file gets a build provenance
   # attestation, as the packages do.
   sbom:
-    needs: test
+    needs: [test-app, test]
     if: inputs.draft_release
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -725,10 +738,10 @@ jobs:
   # A draft, and only a draft. It has no public page until a person publishes
   # it. A run for the same version puts the new files over the old ones.
   release:
-    needs: [test, test-windows, mac, windows, sbom]
+    needs: [test-app, test, test-windows, mac, windows, sbom]
     # Not after failed tests: the builds were skipped then, and there is
     # nothing to put in a release.
-    if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && inputs.draft_release }}
+    if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && needs['test-app'].result == 'success' && inputs.draft_release }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

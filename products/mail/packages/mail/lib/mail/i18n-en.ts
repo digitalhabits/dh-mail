@@ -1068,6 +1068,7 @@ export const en = {
   snoozeClash: "{slot} is already “{label}”.",
   snoozeClashUnnamed: "{slot} is already another option.",
   settingsFeedback: "Feedback?",
+  settingsSupport: "Support the Centre for Digital Habits",
   settingsOpenIssue: "Open an issue",
   settingsOrEmail: "or email",
   settingsReading: "Reading",

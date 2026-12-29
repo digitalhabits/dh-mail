@@ -231,7 +231,8 @@ export function MailAccountTabs({
   const allMailboxes = selected.length === 0;
   /**
    * One mailbox, and nothing to choose between: its tab alone, without All.
-   * A press opens its menu at once, and an arrow says that there is one.
+   * A press opens its menu at once, and an arrow says that there is one. No
+   * track and no fill: they say "chosen", and nothing is.
    */
   const alone = !selectOnly && accounts.length + hiddenIds.length === 1;
   const tabIds = alone ? rowIds.filter((id) => id !== ALL_TAB_ID) : rowIds;
@@ -251,7 +252,9 @@ export function MailAccountTabs({
       // `relative`: the out-of-office badge sits on the tab's own corner.
       // 8px, 2px rounder than a control, as New email and the search field.
       "relative flex shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[13px] transition-colors",
-      active
+      alone
+        ? "font-semibold text-[var(--mail-segment-active-fg)] hover:bg-[var(--mail-segment-active)]"
+        : active
         ? "bg-[var(--mail-segment-active)] font-semibold text-[var(--mail-segment-active-fg)] shadow-sm"
         : "text-[var(--mail-segment-fg)] hover:text-[var(--mail-segment-active-fg)]"
     );
@@ -434,7 +437,8 @@ export function MailAccountTabs({
           // The tabs' 8px plus 2px: their track stays around them evenly.
           // An outline, not a fill (2026-10-28): lighter on the cream, and
           // still a track in the dark theme.
-          "w-fit max-w-full overflow-x-auto rounded-[10px] p-1 shadow-[inset_0_0_0_1px_var(--mail-pane-divider)] [scrollbar-width:thin]"
+          "w-fit max-w-full overflow-x-auto rounded-[10px] py-1 [scrollbar-width:thin]",
+          !alone && "px-1 shadow-[inset_0_0_0_1px_var(--mail-pane-divider)]"
         )}
       >
         <div className="flex w-max items-center gap-1">

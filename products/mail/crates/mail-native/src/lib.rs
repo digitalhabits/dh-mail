@@ -72,6 +72,9 @@ pub mod download_safety;
 #[cfg(target_os = "macos")]
 pub mod dragout;
 pub mod drafts_inbox;
+// Open in Outlook, which only a team build offers. It drives Outlook by
+// AppleScript, so the public app does not carry it. Its tests always run.
+#[cfg(any(feature = "team", test))]
 pub mod handover;
 // A message another app leaves for Mail's composer. See handoff.rs.
 pub mod handoff;

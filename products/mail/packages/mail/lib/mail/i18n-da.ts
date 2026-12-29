@@ -1058,6 +1058,7 @@ export const da: Record<keyof typeof en, string> = {
   snoozeClash: "{slot} er allerede “{label}”.",
   snoozeClashUnnamed: "{slot} er allerede et andet valg.",
   settingsFeedback: "Feedback?",
+  settingsSupport: "Støt Centre for Digital Habits",
   settingsOpenIssue: "Opret et issue",
   settingsOrEmail: "eller skriv til",
   settingsReading: "Læsning",

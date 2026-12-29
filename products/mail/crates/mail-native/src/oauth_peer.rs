@@ -12,7 +12,9 @@
 pub fn verify_same_user(peer_port: u16, local_port: u16) -> Result<(), String> {
   #[cfg(target_os = "macos")]
   {
-    verify_macos(peer_port, local_port)
+    // The App Store build runs in Apple's sandbox, which lists no other
+    // process. The kernel's table of connections names the user as well.
+    verify_macos(peer_port, local_port).or_else(|_| verify_macos_socket_table(peer_port, local_port))
   }
   #[cfg(target_os = "windows")]
   {
@@ -147,6 +149,68 @@ fn verify_macos(peer_port: u16, local_port: u16) -> Result<(), String> {
   }
 
   Err("rejected OAuth loopback connection from unverified process".into())
+}
+
+/// The user of the connecting socket, from `net.inet.tcp.pcblist_n`: the
+/// table that `netstat` reads. It is a list of records, each with its length
+/// and its kind first. A connection is an `xinpcb_n` (its ports) and then an
+/// `xsocket_n` (its user), as in XNU's <netinet/in_pcb.h> and
+/// <sys/socketvar.h>.
+#[cfg(target_os = "macos")]
+fn verify_macos_socket_table(peer_port: u16, local_port: u16) -> Result<(), String> {
+  let unread = || "could not read the connections for OAuth loopback verification".to_string();
+  let name = c"net.inet.tcp.pcblist_n";
+  let mut size: libc::size_t = 0;
+  // SAFETY: a null buffer asks for the size only.
+  if unsafe { libc::sysctlbyname(name.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+    return Err(unread());
+  }
+  // Connections can be made between the two calls.
+  size += size / 2 + 4096;
+  let mut table = vec![0u8; size];
+  // SAFETY: the buffer is `size` bytes long, and the kernel writes no more.
+  let read = unsafe {
+    libc::sysctlbyname(name.as_ptr(), table.as_mut_ptr() as *mut libc::c_void, &mut size, std::ptr::null_mut(), 0)
+  };
+  if read != 0 {
+    return Err(unread());
+  }
+  match socket_user(&table[..size.min(table.len())], peer_port, local_port) {
+    // SAFETY: getuid cannot fail.
+    Some(uid) if uid == unsafe { libc::getuid() } => Ok(()),
+    Some(_) => Err("rejected OAuth loopback connection from different user".into()),
+    None => Err("rejected OAuth loopback connection from unverified process".into()),
+  }
+}
+
+/// The user id of the socket on `own_port` that is connected to `far_port`.
+#[cfg(target_os = "macos")]
+fn socket_user(table: &[u8], own_port: u16, far_port: u16) -> Option<u32> {
+  const XSO_SOCKET: u32 = 0x001;
+  const XSO_INPCB: u32 = 0x010;
+  const OFF_FPORT: usize = 16;
+  const OFF_LPORT: usize = 18;
+  const OFF_SO_UID: usize = 64;
+  let u32_at = |at: usize| Some(u32::from_ne_bytes(table.get(at..at + 4)?.try_into().ok()?));
+  // Ports are kept in network order.
+  let port_at = |at: usize| Some(u16::from_be_bytes(table.get(at..at + 2)?.try_into().ok()?));
+  let next = |at: usize, len: usize| at + len.div_ceil(8) * 8;
+
+  let mut at = next(0, u32_at(0)? as usize);
+  let mut ours = false;
+  while let (Some(len), Some(kind)) = (u32_at(at), u32_at(at + 4)) {
+    // The table ends with a header record, which is 24 bytes.
+    if len <= 24 {
+      break;
+    }
+    if kind == XSO_INPCB {
+      ours = port_at(at + OFF_LPORT)? == own_port && port_at(at + OFF_FPORT)? == far_port;
+    } else if kind == XSO_SOCKET && ours {
+      return u32_at(at + OFF_SO_UID);
+    }
+    at = next(at, len as usize);
+  }
+  None
 }
 
 #[cfg(target_os = "windows")]
@@ -293,5 +357,30 @@ fn verify_windows(peer_port: u16, local_port: u16) -> Result<(), String> {
     Ok(())
   } else {
     Err("rejected OAuth loopback connection from different user".into())
+  }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+  use super::*;
+  use std::net::{TcpListener, TcpStream};
+
+  #[test]
+  fn the_connection_table_names_the_user_of_a_connection() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = server.local_addr().unwrap().port();
+    let browser = TcpStream::connect(("127.0.0.1", local)).unwrap();
+    let peer = browser.local_addr().unwrap().port();
+    verify_macos_socket_table(peer, local).expect("our own connection");
+    let err = verify_macos_socket_table(peer, local.wrapping_add(1)).unwrap_err();
+    assert!(err.contains("unverified"), "{err}");
+  }
+
+  #[test]
+  fn a_table_cut_short_names_nobody() {
+    for size in 0..64 {
+      assert_eq!(socket_user(&vec![0xffu8; size], 1, 2), None);
+      assert_eq!(socket_user(&vec![0u8; size], 1, 2), None);
+    }
   }
 }

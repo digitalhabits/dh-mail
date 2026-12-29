@@ -36,6 +36,10 @@ fn page(words: &str) -> String {
 <body style=\"font:16px -apple-system,sans-serif;padding:3rem;text-align:center\"><p>{words}</p>"
   )
 }
+fn html(words: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+  let header: Header = "Content-Type: text/html; charset=utf-8".parse().unwrap();
+  Response::from_string(page(words)).with_header(header)
+}
 const BACK_TO_MAIL: &str = "Go back to Mail to finish. You can close this tab.";
 const NOT_CONNECTED: &str = "The mailbox was not connected. Go back to Mail to try again. You can close this tab.";
 
@@ -97,11 +101,11 @@ impl OauthListener {
       .remote_addr()
       .ok_or_else(|| "missing peer address on OAuth loopback".to_string())?;
     if !peer.ip().is_loopback() {
-      let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+      let _ = request.respond(html(NOT_CONNECTED).with_status_code(403));
       return Err("rejected non-loopback OAuth connection".to_string());
     }
     if let Err(reason) = crate::oauth_peer::verify_same_user(peer.port(), local_port) {
-      let _ = request.respond(Response::from_string("Forbidden").with_status_code(403));
+      let _ = request.respond(html(NOT_CONNECTED).with_status_code(403));
       return Err(reason);
     }
     let url = format!("http://127.0.0.1{}", request.url());
@@ -125,9 +129,7 @@ impl OauthListener {
     } else {
       code.map(|code| json!({ "code": code })).ok_or_else(|| "the redirect carried no code".to_string())
     };
-    let header: Header = "Content-Type: text/html; charset=utf-8".parse().unwrap();
-    let words = if result.is_ok() { BACK_TO_MAIL } else { NOT_CONNECTED };
-    let _ = request.respond(Response::from_string(page(words)).with_header(header));
+    let _ = request.respond(html(if result.is_ok() { BACK_TO_MAIL } else { NOT_CONNECTED }));
     result
   }
 }

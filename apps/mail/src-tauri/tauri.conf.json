@@ -38,6 +38,7 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
+    "category": "Productivity",
     "macOS": {
       "minimumSystemVersion": "11.0",
       "hardenedRuntime": true,

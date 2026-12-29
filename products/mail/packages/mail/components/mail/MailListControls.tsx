@@ -11,7 +11,7 @@ import { MailAccountsPanel } from "@/components/mail/MailAccountsPanel";
 import { ExchangeSettingsPane, useExchangeConnectRequest } from "@/components/mail/ExchangeConnectForm";
 import { useLoadImagesByDefault } from "@/components/mail/MailBubble";
 import { useMailListPlacement } from "@/components/mail/use-mail-layout";
-import { ChevronDown, ChevronLeft, RefreshCw, Settings } from "lucide-react";
+import { ChevronDown, ChevronLeft, RefreshCw, Settings, Heart } from "lucide-react";
 import { beginNativeWindowDragOnMove, openExternalUrl } from "@/lib/native-shell";
 import { type AutoReplyDto } from "@/components/mail/AutoReplyDialog";
 import { ContactSourcesPanel } from "@/components/mail/ContactSourcesDialog";
@@ -193,6 +193,28 @@ export type MailLayoutMenuProps = {
 /** Where "Open an issue" goes, under the sidebar. */
 const MAIL_ISSUES_URL = "https://github.com/digitalhabits/dh-mail/issues";
 const MAIL_TEAM_EMAIL = "team@digitalhabits.org";
+const SUPPORT_URL = "https://digitalhabits.org/support";
+
+/** A link at the foot of Settings. It opens in the browser. */
+function FootLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-teal-700 underline underline-offset-2"
+      onClick={(e) => {
+        // The desktop app opens a link in the browser through the shell.
+        e.preventDefault();
+        void openExternalUrl(href).then((opened) => {
+          if (!opened) window.open(href, "_blank", "noopener,noreferrer");
+        });
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 /**
  * The Settings button, and Settings as a page.
@@ -408,21 +430,7 @@ export function MailLayoutMenu({
     <div className="flex flex-col gap-3 text-[13px] leading-normal text-stone-500">
       <p>
         {t("settingsFeedback")}{" "}
-        <a
-          href={MAIL_ISSUES_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-teal-700 underline underline-offset-2"
-          onClick={(e) => {
-            // The desktop app opens a link in the browser through the shell.
-            e.preventDefault();
-            void openExternalUrl(MAIL_ISSUES_URL).then((opened) => {
-              if (!opened) window.open(MAIL_ISSUES_URL, "_blank", "noopener,noreferrer");
-            });
-          }}
-        >
-          {t("settingsOpenIssue")}
-        </a>{" "}
+        <FootLink href={MAIL_ISSUES_URL}>{t("settingsOpenIssue")}</FootLink>{" "}
         {t("settingsOrEmail")}{" "}
         <a
           href={`mailto:${MAIL_TEAM_EMAIL}`}
@@ -430,6 +438,11 @@ export function MailLayoutMenu({
         >
           {MAIL_TEAM_EMAIL}
         </a>
+      </p>
+      {/* The line that our other tools have at their foot, with its heart. */}
+      <p className="flex items-start gap-1.5">
+        <Heart className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden />
+        <FootLink href={SUPPORT_URL}>{t("settingsSupport")}</FootLink>
       </p>
       {MAIL_APP_VERSION ? (
         <p>

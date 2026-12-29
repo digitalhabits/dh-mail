@@ -1,6 +1,6 @@
 {
   "name": "digital-habits-mail",
-  "version": "0.14.18",
+  "version": "0.14.19",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
@@ -23,6 +23,7 @@
     "app:build:demo": "MAIL_DEMO=1 bash scripts/build-standalone.sh",
     "app:build:win": "powershell -ExecutionPolicy Bypass -File ./scripts/build-win.ps1",
     "app:build:win:unsigned": "powershell -ExecutionPolicy Bypass -File ./scripts/build-win.ps1 -Unsigned",
+    "app:build:mas": "node scripts/build-mas-package.cjs",
     "app:build:win-store": "powershell -ExecutionPolicy Bypass -File ./scripts/build-win-store.ps1",
     "ui:dev": "vite",
     "ui:dev:phone": "VITE_MAIL_DEMO=1 VITE_MAIL_MOBILE=1 vite",

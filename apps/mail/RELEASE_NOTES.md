@@ -1,5 +1,11 @@
 ## What is new
 
+**Ready for the app stores in 0.14.19**
+- With one account, its name stands above the list without a frame.
+- At the foot of Settings there is a link to support the Centre for Digital Habits.
+- When a chosen download folder refuses a file, Mail asks where to save it.
+- When a sign-in is refused, the browser says so, and sends you back to Mail.
+
 **Signatures with names, and the hours of an account, in 0.14.18**
 
 *Signatures*

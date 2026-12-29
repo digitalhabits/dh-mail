@@ -330,9 +330,13 @@ macro_rules! mail_commands {
       open_external_url,
       downloads::save_attachment,
       downloads::download_places,
+      #[cfg(feature = "team")]
       mail_native::handover::activate_outlook,
+      #[cfg(feature = "team")]
       mail_native::handover::open_outlook_compose,
+      #[cfg(feature = "team")]
       mail_native::handover::arrange_outlook_handover,
+      #[cfg(feature = "team")]
       mail_native::handover::outlook_draft,
       oauth::oauth_token_request,
       #[cfg(any(feature = "team-updater", feature = "public-updater"))]

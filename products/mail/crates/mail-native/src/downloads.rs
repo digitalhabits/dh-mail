@@ -225,20 +225,40 @@ fn save_attachment_now(
   let dir = save_folder(app, folder)?;
   let name = safe_file_name(filename);
 
-  let path = if ask {
+  // The Mac's own dialog, which asks before it replaces a file. Its answer
+  // is None when the reader cancelled.
+  let ask_where = || -> Result<Option<PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
-    // The Mac's own dialog, which asks before it replaces a file.
     match app.dialog().file().set_directory(&dir).set_file_name(&name).blocking_save_file() {
-      Some(chosen) => chosen.into_path().map_err(|e| {
+      Some(chosen) => chosen.into_path().map(Some).map_err(|e| {
         log::warn!("[mail-downloads] invalid save location: {e}");
         "Could not use that location.".to_string()
-      })?,
+      }),
+      None => Ok(None),
+    }
+  };
+  let mut path = if ask {
+    match ask_where()? {
+      Some(path) => path,
       None => return Ok(String::new()),
     }
   } else {
     unique_path(&dir, &name, &|p| p.exists())
   };
-  std::fs::write(&path, &bytes).map_err(|e| {
+  let mut written = std::fs::write(&path, &bytes);
+  // The App Store build runs in Apple's sandbox. It may write in a folder
+  // the reader chose only until Mail quits, so the next day that folder is
+  // refused. The dialog gives the leave again, and starts in that folder.
+  if !ask && matches!(&written, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied) {
+    match ask_where()? {
+      Some(chosen) => {
+        path = chosen;
+        written = std::fs::write(&path, &bytes);
+      }
+      None => return Ok(String::new()),
+    }
+  }
+  written.map_err(|e| {
     log::warn!("[mail-downloads] could not save attachment: {e}");
     "Could not save the file.".to_string()
   })?;

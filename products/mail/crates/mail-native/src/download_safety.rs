@@ -104,6 +104,14 @@ fn mark_platform(path: &Path) -> std::io::Result<()> {
       position: u32,
       options: c_int,
     ) -> c_int;
+    fn getxattr(
+      path: *const c_char,
+      name: *const c_char,
+      value: *mut c_void,
+      size: usize,
+      position: u32,
+      options: c_int,
+    ) -> isize;
   }
 
   let c_path = CString::new(path.as_os_str().as_bytes())
@@ -119,9 +127,17 @@ fn mark_platform(path: &Path) -> std::io::Result<()> {
     setxattr(c_path.as_ptr(), name.as_ptr(), value.as_ptr() as *const c_void, value.len(), 0, 0)
   };
   if result == 0 {
+    return Ok(());
+  }
+  let refused = std::io::Error::last_os_error();
+  // In Apple's sandbox (the App Store build) macOS marks each file that the
+  // app writes, and lets nobody change the mark. The file has one: enough.
+  // SAFETY: As above. A null buffer of no size asks for the length only.
+  let there = unsafe { getxattr(c_path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+  if there > 0 {
     Ok(())
   } else {
-    Err(std::io::Error::last_os_error())
+    Err(refused)
   }
 }
 

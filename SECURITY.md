@@ -183,7 +183,9 @@ stateless HTTPS endpoint (`mail.digitalhabits.org/google-token`, source in
 [`hosting`](/hosting)) that attaches the client secret on the server and forwards directly to
 `oauth2.googleapis.com/token` without logging or storing tokens. The loopback
 redirect listener on `127.0.0.1` verifies that the connecting process belongs
-to the same operating-system user before it accepts the redirect
+to the same operating-system user before it accepts the redirect. The Mac App
+Store version cannot list other processes, so it reads the user of the
+connection from the kernel's own table
 ([`oauth_peer.rs`](/products/mail/crates/mail-native/src/oauth_peer.rs)).
 
 **Exchange is different.** Exchange Web Services has no sign-in through the

@@ -73,6 +73,8 @@ async function main() {
     assert(!arrow(), "with two, the tabs are as they were");
     window.dispatchEvent(new CustomEvent(OPEN_MAIL_ACCOUNTS_EVENT, { detail: "accounts" }));
     await waitFor(() => change(ONE) && change(TWO), "each account in Settings has change hours");
+    const support = document.querySelector('a[href="https://digitalhabits.org/support"]');
+    assert.equal(support?.textContent, "Support the Centre for Digital Habits", "the foot has the support link");
     const line = change(TWO).parentElement.textContent;
     assert(line.includes("Shown always, except 09:00 – 17:00 weekdays"), line);
     assert(line.includes("New mail all day, every day"), line);
