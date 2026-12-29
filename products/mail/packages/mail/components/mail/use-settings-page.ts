@@ -89,7 +89,8 @@ export function useSettingsPage<Id extends string>(
       if (e.key !== "Escape") return;
       taken = Boolean(
         pageRef.current?.querySelector('[role="menu"], [role="listbox"]') ||
-          document.querySelector('[role="dialog"][aria-modal="true"], [data-radix-popper-content-wrapper]')
+          // An account's menus hang on <body>, beside the page (PointerMenu).
+          document.querySelector('[role="dialog"][aria-modal="true"], [data-radix-popper-content-wrapper], [data-mail-mark-menu]')
       );
     };
     const onKey = (e: KeyboardEvent) => {

@@ -6,6 +6,7 @@ import { showWelcomeScreen } from "@/lib/mail/welcome";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useMailColorMode, useMailTheme, type MailTheme } from "@/lib/mail/theme";
+import type { AccountHoursControls } from "@/components/mail/account-hours-row";
 import { MailAccountsPanel } from "@/components/mail/MailAccountsPanel";
 import { ExchangeSettingsPane, useExchangeConnectRequest } from "@/components/mail/ExchangeConnectForm";
 import { useLoadImagesByDefault } from "@/components/mail/MailBubble";
@@ -175,6 +176,8 @@ export type MailLayoutMenuProps = {
   /** Trigger sits on the navy list chrome. */
   onNavy?: boolean;
   knownEmails: string[];
+  /** Hiding and pausing, for the accounts' hours. */
+  hours?: AccountHoursControls;
   onVisibilityChange: (email: string, inMailTab: boolean) => void;
   onAccountsChanged: () => void;
   autoReplies: AutoReplyDto[];
@@ -204,6 +207,7 @@ const MAIL_TEAM_EMAIL = "team@digitalhabits.org";
 export function MailLayoutMenu({
   onNavy = false,
   knownEmails,
+  hours,
   onVisibilityChange,
   onAccountsChanged,
   autoReplies,
@@ -233,6 +237,7 @@ export function MailLayoutMenu({
       <SettingsPane title={t("accounts")}>
         <MailAccountsPanel
           knownEmails={knownEmails}
+          hours={hours}
           onVisibilityChange={onVisibilityChange}
           onChanged={onAccountsChanged}
           autoReplies={autoReplies}

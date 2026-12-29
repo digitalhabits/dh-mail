@@ -28,6 +28,7 @@ import {
   demoThreads,
   demoSideThreads,
 } from "./data";
+import { settingsFromBook, type SignatureBook } from "@/lib/mail/signature-book";
 // What a build adds around the interface, if anything. See build-aliases.mjs.
 import { demoTeamAnswer } from "@/team-shell";
 
@@ -250,6 +251,22 @@ function changeDemoFolders(method: string, input: unknown) {
   return { success: false, error: `${method} on folders is not built yet` };
 }
 
+let demoSignatures: SignatureBook = {
+  signatures: [
+    { id: "workshop", name: "Workshop", html: `<p>${DEMO_NAME}</p><p>Vinter Værksted</p>` },
+    { id: "short", name: "Short", html: "<p>Vera</p>" },
+    {
+      id: "press",
+      name: "Press",
+      html: `<p><strong>${DEMO_NAME}</strong></p><p>Press contact, Vinter Værksted</p><p><a href="https://vaerksted.example">vaerksted.example</a></p>`,
+    },
+  ],
+  defaults: {
+    [DEMO_ACCOUNT]: { fresh: "workshop", reply: "short", onReplies: "first" },
+    [DEMO_SECOND_ACCOUNT]: { fresh: "short", reply: null, onReplies: "first" },
+  },
+};
+
 export async function handleDemoMailApi(
   path: string,
   init?: RequestInit
@@ -333,12 +350,12 @@ export async function handleDemoMailApi(
     // settings at the top level, not under a key. The old `{ settings }`
     // left the signature undefined, and Add signature blanked the window.
     case "/api/mail/signature":
-      return json({
-        success: true,
-        signature: `${DEMO_NAME}<br>Vinter Værksted`,
-        includeOnNew: true,
-        onReplies: "first",
-      });
+      return json(settingsFromBook(demoSignatures, url.searchParams.get("account") ?? DEMO_ACCOUNT));
+
+    // Kept until the page is loaded again, so the choices can be tried.
+    case "/api/mail/signatures":
+      if (init?.method === "PUT") demoSignatures = sentJson(init) as SignatureBook;
+      return json(demoSignatures);
 
     // The out-of-office reply, so the row under the account in Settings and
     // the dialog behind its Edit button have something to show. One account

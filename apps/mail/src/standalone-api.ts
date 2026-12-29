@@ -84,9 +84,11 @@ import {
   getSenderNameSettings,
 } from "@/lib/mail/sender-identity";
 import {
+  getMailSignatureBook,
   getMailSignatureSettings,
-  setMailSignatureSettings,
+  setMailSignatureBook,
 } from "@/lib/mail/settings";
+import type { SignatureBook } from "@/lib/mail/signature-book";
 import {
   ensureThreadConversation,
   getChatForThread,
@@ -584,19 +586,17 @@ async function contacts(_: RouteContext): Promise<Response> {
   return ok({ contacts, sources: [] });
 }
 
-async function signature({ q, method, body }: RouteContext): Promise<Response> {
-  if (method === "GET") {
-    const account = q.get("account");
-    if (!account) return failed("account is required", 400);
-    return ok(await getMailSignatureSettings(account));
-  }
-  const { account, ...settings } = await body<{
-    account: string;
-    signature: string;
-    includeOnNew: boolean;
-    onReplies: "never" | "first" | "every";
-  }>();
-  await setMailSignatureSettings(account, settings);
+/** What one mailbox signs with. */
+async function signature({ q }: RouteContext): Promise<Response> {
+  const account = q.get("account");
+  if (!account) return failed("account is required", 400);
+  return ok(await getMailSignatureSettings(account));
+}
+
+/** Every signature by name, and each mailbox's defaults. */
+async function signatures({ q, method, body }: RouteContext): Promise<Response> {
+  if (method === "GET") return ok(await getMailSignatureBook(q.getAll("account")));
+  await setMailSignatureBook(await body<SignatureBook>());
   return ok({ ok: true });
 }
 
@@ -1206,6 +1206,7 @@ export const STANDALONE_MAIL_ROUTES: Record<string, Route> = {
   "/api/mail/snoozed": snoozed,
   "/api/mail/contacts": contacts,
   "/api/mail/signature": signature,
+  "/api/mail/signatures": signatures,
   "/api/mail/sender-name": senderName,
   "/api/mail/outlook-draft": outlookDraft,
   "/api/mail/send": send,
@@ -1269,6 +1270,7 @@ export const STANDALONE_MAIL_PATHS = [
   "/api/mail/snoozed",
   "/api/mail/contacts",
   "/api/mail/signature",
+  "/api/mail/signatures",
   "/api/mail/sender-name",
   "/api/mail/chat/parts",
   "/api/mail/attachment",

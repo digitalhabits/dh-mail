@@ -356,6 +356,7 @@ function pauseMenuHoursLine(
     daily: t("everyDayShort"),
     weekdays: t("weekdaysShort"),
     weekends: t("weekendsShort"),
+    except: (hours: string) => t("hoursAlwaysExcept", { hours }),
   };
   const say = (kept: MailQuietWindow[]) => onHoursSummary(kept, words, SCHEDULE_DAY_LABELS) ?? t("hoursAlways");
   const parts = [say(state.quietHours)];

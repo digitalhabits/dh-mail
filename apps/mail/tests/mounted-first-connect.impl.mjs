@@ -35,6 +35,8 @@ async function main() {
     document.body.innerHTML = '<div id="r"></div>';
     createRoot(document.getElementById("r")).render(React.createElement(App));
     await waitFor(() => button("Connect Gmail"), "the first screen offers Gmail");
+    assert((document.body.textContent || "").includes("Google shows three boxes. Tick them all."), "said before the browser opens");
+    pass("the connect screen says to tick Google's boxes");
     button("Connect Gmail").click();
     await waitFor(() => endWait, "the sign-in waits for the browser");
     await waitFor(() => button("Cancel sign-in"), "and it can be called off");

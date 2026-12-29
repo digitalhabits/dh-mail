@@ -58,11 +58,14 @@ export function PointerMenu({
     const el = ref.current;
     if (!el) return;
     const box = el.getBoundingClientRect();
+    // Its whole height, not what its cap leaves: opened low in the window,
+    // a shaded menu is cut to the room below, and must move up instead.
+    const height = box.height + Math.max(0, el.scrollHeight - el.clientHeight);
     setPlaced({
       left: Math.min(x, window.innerWidth - box.width - 8),
       // Never above the window: a panel taller than it starts at the top
       // and scrolls inside (the class below caps its height).
-      top: Math.max(topMost, Math.min(y, window.innerHeight - box.height - 8)),
+      top: Math.max(topMost, Math.min(y, window.innerHeight - height - 8)),
     });
   }, [x, y, topMost]);
 

@@ -21,7 +21,7 @@ import { useThreadComposerState } from "@/components/mail/use-thread-composer";
 import { useReplyBand } from "@/components/mail/use-thread-pane-geometry";
 import { readImageChoices } from "@/components/mail/MailBubble";
 import { printMailMessages } from "@/components/mail/print-mail";
-import { fetchSignatureSettings, type SignatureSettings } from "@/components/mail/SignatureDialog";
+import { fetchSignatureSettings, replySignatureSettings, type SignatureSettings } from "@/components/mail/SignatureDialog";
 import {
   useCanSendLater,
   useOutlookAccounts,
@@ -131,7 +131,7 @@ export function useReplyState({
     let cancelled = false;
     void fetchSignatureSettings(fromAccount)
       .then((s) => {
-        if (!cancelled) setSigSettings(s);
+        if (!cancelled) setSigSettings(replySignatureSettings(s));
       })
       .catch(() => {});
     return () => {

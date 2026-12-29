@@ -18,7 +18,7 @@ import { ChevronDown, ChevronUp, Reply, SendHorizontal, ExternalLink, Trash2, X 
 
 import { DraftAssistNotes } from "@/components/mail/team-layer";
 import { COMPOSER_MAX_SHARE } from "@/components/mail/use-thread-pane-geometry";
-import { EditableSignature } from "@/components/mail/editable-signature";
+import { isSigned, MessageSignature } from "@/components/mail/editable-signature";
 import {
   AttachToolbarButton,
   ComposerDropOverlay,
@@ -30,6 +30,7 @@ import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { SendLaterMenu, sendButtonWord } from "@/components/mail/SendLaterMenu";
 import { ComposerToolbar } from "@/components/mail/ComposerToolbar";
+import { SignatureButton } from "@/components/mail/signature-button";
 import { COMPOSER_TOOLBAR_BUTTON } from "@/components/mail/TextStyleMenu";
 import { EmailHtmlView } from "@/components/mail/EmailHtmlView";
 import { useMailColorMode } from "@/lib/mail/theme";
@@ -464,15 +465,14 @@ export function ThreadComposerBand({
                 minHeight={replyFocus ? 240 : bandFills ? 120 : DEFAULT_COMPOSER_HEIGHT}
               />
               </div>
-              {includeSignature && sigSettings?.signature ? (
-                <EditableSignature
-                  saved={sigSettings.signature}
-                  copy={m.composer.signatureHtml}
-                  onChange={m.composer.setSignatureHtml}
-                  editorKey={editorKey}
-                  bodyHandle={replyEditorHandle}
-                />
-              ) : null}
+              <MessageSignature
+                included={includeSignature}
+                saved={sigSettings?.signature}
+                copy={m.composer.signatureHtml}
+                onChange={m.composer.setSignatureHtml}
+                editorKey={editorKey}
+                bodyHandle={replyEditorHandle}
+              />
               {/* Under the note, where the recipient will see it. */}
               {forwarding && forwardSource ? <ForwardSourceQuote m={m} /> : null}
               {/* The same for a reply: the history that goes with it, as it
@@ -838,6 +838,10 @@ function ComposerSendBar({
     removeAttach,
     replyEditorHandle,
     fromAccount,
+    includeSignature,
+    setIncludeSignature,
+    setSigDialogOpen,
+    sigSettings,
     reply,
     send,
     sendForward,
@@ -978,6 +982,18 @@ function ComposerSendBar({
             between any two buttons before it. */}
         <span className="flex items-center">
           <ComposerToolbar id="mail-reply-toolbar" editorHandle={replyEditorHandle} account={fromAccount} />
+          <SignatureButton
+            account={fromAccount}
+            reply
+            included={isSigned(includeSignature, m.composer.signatureHtml, sigSettings?.signature)}
+            copy={m.composer.signatureHtml}
+            disabled={sending}
+            onPick={(next) => {
+              setIncludeSignature(next.included);
+              m.composer.setSignatureHtml(next.copy);
+            }}
+            onEditSignatures={() => setSigDialogOpen(true)}
+          />
           <AttachToolbarButton
             onPick={addAttachFiles}
             disabled={sending}

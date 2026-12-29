@@ -45,7 +45,7 @@ import { formatShortcut } from "@/lib/mail/shortcuts";
 import { sourceSubjectOf } from "@/lib/mail/forwarded-message";
 import { MoveToFolderMenu } from "@/components/mail/MoveToFolderMenu";
 import { oneInvitePerMessage } from "@/lib/mail/ics";
-import { SignatureDialog } from "@/components/mail/SignatureDialog";
+import { replySignatureSettings, SignatureDialog } from "@/components/mail/SignatureDialog";
 import {
   formatSnoozeWakeLabel,
   SnoozeMenu,
@@ -194,7 +194,7 @@ export function ThreadPaneDialogs({
         accounts={accounts}
         onClose={() => setSigDialogOpen(false)}
         onSaved={(savedAccount, settings) => {
-          if (savedAccount === fromAccount) setSigSettings(settings);
+          if (savedAccount === fromAccount) setSigSettings(replySignatureSettings(settings));
         }}
       />
       {diaryProposal ? (

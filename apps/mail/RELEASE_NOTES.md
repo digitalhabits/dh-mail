@@ -1,5 +1,22 @@
 ## What is new
 
+**Signatures with names, and the hours of an account, in 0.14.18**
+
+*Signatures*
+- Write as many signatures as you want, and give each one a name.
+- A signature button under the message lets you choose any of them, or none.
+- For each account, choose the signature for new messages and the one for replies and forwards.
+- The signatures you have now stay. Each one has the address of its account as its name.
+
+*Accounts*
+- In Settings, under Accounts, you can change when an account is shown and when new mail comes in.
+- With one mailbox, its tab is above the list. Click it to pause new mail, to hide the account or to set its hours.
+- When you connect Gmail, Mail tells you to tick all three boxes on Google's page.
+- In dark mode, you can read the addresses of your accounts in Settings.
+
+*Windows*
+- On Windows, New email and Sync are to the left of the search box, as on a Mac.
+
 **Safer sending, and Gmail for everybody in 0.14.17**
 
 *Gmail*

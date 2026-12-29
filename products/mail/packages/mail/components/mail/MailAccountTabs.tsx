@@ -28,7 +28,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Eye, EyeOff, Pause, RefreshCw } from "lucide-react";
+import { ChevronDown, Eye, EyeOff, Pause, RefreshCw } from "lucide-react";
 
 import { AccountMark } from "@/components/mail/AccountMark";
 import { AutoReplyMark } from "@/components/mail/AutoReplyMark";
@@ -229,6 +229,12 @@ export function MailAccountTabs({
   };
 
   const allMailboxes = selected.length === 0;
+  /**
+   * One mailbox, and nothing to choose between: its tab alone, without All.
+   * A press opens its menu at once, and an arrow says that there is one.
+   */
+  const alone = !selectOnly && accounts.length + hiddenIds.length === 1;
+  const tabIds = alone ? rowIds.filter((id) => id !== ALL_TAB_ID) : rowIds;
 
 
   /*
@@ -302,8 +308,9 @@ export function MailAccountTabs({
     const email = id;
     const label = labels.get(email);
     const active =
-      selected.length === 1 &&
-      selected[0].toLowerCase() === email.toLowerCase();
+      alone ||
+      (selected.length === 1 &&
+        selected[0].toLowerCase() === email.toLowerCase());
     const quietTip = quietUntil?.get(email.trim().toLowerCase());
     const awayTip = autoReplyOn?.get(email.trim().toLowerCase());
     // Shown, or getting new mail, early: the minutes left, on the tab
@@ -351,6 +358,9 @@ export function MailAccountTabs({
           <span title={awayTip} className="-ml-0.5 flex shrink-0">
             <AutoReplyMark className="h-3 w-3" />
           </span>
+        ) : null}
+        {alone && hide && pause ? (
+          <ChevronDown data-tab-menu="" className="-mr-0.5 h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
         ) : null}
       </>
     );
@@ -440,10 +450,10 @@ export function MailAccountTabs({
             onDragEnd={onDragEnd}
           >
           <SortableContext
-            items={rowIds}
+            items={tabIds}
             strategy={horizontalListSortingStrategy}
           >
-          {rowIds.map((id) => renderTab(id, true))}
+          {tabIds.map((id) => renderTab(id, true))}
           </SortableContext>
           </DndContext>
           )}

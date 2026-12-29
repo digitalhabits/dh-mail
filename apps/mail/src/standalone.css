@@ -92,14 +92,9 @@ html[data-dh-os="windows"] {
   --mail-titlebar-right: 150px;
 }
 
-/* The search box goes first on Windows, and the buttons follow it. On a Mac
-   the buttons come first, because the left edge there belongs to the traffic
-   lights and the reader's eye starts to the right of them. There are no
-   traffic lights here, and a search box at the head of the row is what
-   Windows itself does (File Explorer, Settings, the Start menu). */
-html[data-dh-os="windows"] .mail-titlebar-search {
-  order: -1;
-}
+/* New email and Sync come before the search box, as on a Mac. The box went
+   first here until 0.14.18, as in File Explorer: the same app with its
+   buttons in another place was only confusing. */
 
 /* No traffic lights here to keep out from under: the row starts over the
    list column, as on a Mac, and at least 12px from the window's edge. */

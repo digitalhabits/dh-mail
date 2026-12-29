@@ -333,6 +333,11 @@ export function App() {
               Connect a mailbox to start. The sign-in opens in your browser, and
               the token is kept in your keychain. You can add more later.
             </p>
+            {/* Google shows its boxes empty. Without the first one Mail cannot
+                read the mailbox, and the sign-in has to be done again. */}
+            <p className="max-w-sm text-sm font-medium text-stone-700">
+              For Gmail: Google shows three boxes. Tick them all.
+            </p>
             {/* macOS asks when another app made the keychain item. Said before it
                 comes: a password dialog in the middle of a sign-in is a fright.
                 A Mac gives no system name here (main.tsx). */}

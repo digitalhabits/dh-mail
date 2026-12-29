@@ -102,9 +102,14 @@ permissions:
 jobs:
   # The tests, before anything is built or signed. No environment and no
   # secrets: a failing test stops the run before a signing key is reached.
+  #
+  # An Intel Mac, here and in `mac`: on 2026-12-29 GitHub had no free Apple
+  # silicon Mac for four runs, and each waited more than an hour first. The
+  # app is universal wherever it is built. An Intel Mac is slower, so the
+  # limits are longer, and it keeps a cargo cache of its own.
   test:
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,8 +135,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-test-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-test-
+          key: cargo-test-intel-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-test-intel-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -186,8 +191,8 @@ jobs:
   mac:
     needs: test
     if: inputs.platform == 'both' || inputs.platform == 'mac'
-    runs-on: macos-latest
-    timeout-minutes: 90
+    runs-on: macos-26-intel
+    timeout-minutes: 150
     environment: release
     permissions:
       contents: read
@@ -223,8 +228,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/mail/src-tauri/target
-          key: cargo-mac-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
-          restore-keys: cargo-mac-nightly-2026-09-08-
+          key: cargo-mac-intel-nightly-2026-09-08-${{ hashFiles('apps/mail/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-mac-intel-nightly-2026-09-08-
 
       - name: Install
         run: pnpm install --frozen-lockfile

@@ -5,8 +5,9 @@
  *
  * Both composers show it: the new message and the reply under a thread. It
  * starts as the saved signature of the sending address. A change here is
- * for this message only. The saved signature changes only in the Signature
- * dialog, under the box.
+ * for this message only. The saved signatures change only in the Signatures
+ * dialog. The button under the box puts another one here
+ * (signature-button.tsx).
  *
  * The composer keeps the copy as `signatureHtml`: null while the writer has
  * not changed it, and the editor's HTML after the first change. Null means
@@ -90,7 +91,21 @@ function useArrowsBetween(
   }, [wrapRef, bodyHandle, signatureHandle]);
 }
 
-export function EditableSignature({
+/** Does this message carry a signature: one asked for, with words in it. */
+export function isSigned(included: boolean, copy: string | null, saved: string | undefined): boolean {
+  return included && Boolean(copy ?? saved);
+}
+
+/** The signature under the message, when it carries one. */
+export function MessageSignature({
+  included,
+  saved,
+  ...rest
+}: Omit<React.ComponentProps<typeof EditableSignature>, "saved"> & { included: boolean; saved: string | undefined }) {
+  return isSigned(included, rest.copy, saved) ? <EditableSignature {...rest} saved={saved ?? ""} /> : null;
+}
+
+function EditableSignature({
   saved,
   copy,
   onChange,
@@ -114,6 +129,15 @@ export function EditableSignature({
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const signatureHandle = React.useRef<RichTextEditorHandle | null>(null);
   useArrowsBetween(wrapRef, bodyHandle, signatureHandle);
+  // Another signature chosen from the menu comes in as a new copy. The
+  // editor reads its words only when it is made, so it is made again; not
+  // for the copy that the editor itself reported.
+  const [known, setKnown] = React.useState(copy);
+  const [chosen, setChosen] = React.useState(0);
+  if (copy !== known) {
+    setKnown(copy);
+    setChosen(chosen + 1);
+  }
   return (
     /*
       Its own editor, under the message. `data-mail-typing` keeps every
@@ -133,12 +157,15 @@ export function EditableSignature({
         /* Made again when the message comes from outside, and when the
            saved signature changes. Not when the writer types: the key
            does not read the copy. */
-        key={`${editorKey}:${textKey(saved)}`}
+        key={`${editorKey}:${chosen}:${textKey(saved)}`}
         className="signature-copy-editor"
         variant="bubble"
         handleRef={signatureHandle}
         defaultValue={copy ?? signatureToEditorHtml(saved)}
-        onChange={onChange}
+        onChange={(html) => {
+          setKnown(html);
+          onChange(html);
+        }}
         placeholder=""
         minHeight={0}
       />

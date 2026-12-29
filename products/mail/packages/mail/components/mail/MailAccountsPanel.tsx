@@ -35,7 +35,8 @@ import {
 import { toast } from "@/lib/mail/toast";
 
 import { AccountMark } from "@/components/mail/AccountMark";
-import { HiddenStatus, useHoursLine } from "@/components/mail/hidden-status";
+import { AccountHoursRow, type AccountHoursControls } from "@/components/mail/account-hours-row";
+import { HiddenStatus } from "@/components/mail/hidden-status";
 import { AccountMarkButton } from "@/components/mail/AccountMarkButton";
 import {
   autoReplyActive,
@@ -144,6 +145,8 @@ function SenderNameRow({ account }: { account: string }) {
 
 function SortableAccountRow({
   account,
+  accounts,
+  hours,
   autoReply,
   needsSignIn,
   reconnecting,
@@ -154,6 +157,10 @@ function SortableAccountRow({
   onEndAutoReply,
 }: {
   account: MailAccountRow;
+  /** Every connected address, for the hours menu. */
+  accounts: string[];
+  /** Hiding and pausing. A host without them has no line for the hours. */
+  hours?: AccountHoursControls;
   /** Undefined while status is loading or when hidden from the Mail tab. */
   autoReply: AutoReplyDto | undefined;
   /** Its sign-in has stopped working (refused, revoked or expired). */
@@ -175,9 +182,6 @@ function SortableAccountRow({
   const problem = needsSignIn || Boolean(account.lastSyncError);
   // How it is hidden, in the words its tab's menu uses.
   const hide = useMailboxHideVerdict(account.email);
-  // Its hours shown, as its tab's menu says them: "weekdays 07:00 – 18:00".
-  const hoursLine = useHoursLine();
-  const shownLine = t("hoursShownLine", { hours: hoursLine(hide.hours) });
 
   return (
     <li
@@ -228,30 +232,27 @@ function SortableAccountRow({
       <div className="min-w-0 flex-1">
         {/* Not greyed when hidden: greyed read as disconnected. The line
             under it says that it is hidden, and until when. */}
-        <p className="truncate text-sm">
+        <p className="truncate text-sm text-stone-800">
           {account.email}
         </p>
+        {/* Only what is not as usual: a problem first, then hidden. Its hours
+            have a line of their own (AccountHoursRow). */}
+        {problem || !account.inMailTab ? (
         <p
           className={cn(
             "truncate text-xs",
             problem ? "text-red-600" : "text-muted-foreground"
           )}
         >
-          {/* A problem first; otherwise, hidden or not, and its hours shown.
-              The mark says the provider. */}
           {account.lastSyncError ? (
             t("errorPrefix", { message: account.lastSyncError })
           ) : needsSignIn ? (
             t("accountNeedsReconnect")
-          ) : !account.inMailTab ? (
-            <span className="flex min-w-0 items-center gap-1">
-              <HiddenStatus status={{ ...hide, byHand: !hide.hidden || hide.reason === "hand" }} className="shrink-0" />
-              <span className="truncate">· {shownLine}</span>
-            </span>
           ) : (
-            shownLine
+            <HiddenStatus status={{ ...hide, byHand: !hide.hidden || hide.reason === "hand" }} />
           )}
         </p>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {/* The assist buttons for this mailbox, on or off. The team layer only. */}
@@ -334,6 +335,8 @@ function SortableAccountRow({
         </Button>
       </div>
       </div>
+
+      {hours ? <AccountHoursRow account={account.email} accounts={accounts} controls={hours} /> : null}
 
       {/* Every mailbox, hidden or not. `inMailTab` once meant "not a mail
           account"; it now also means "hidden by its schedule for now", and
@@ -680,6 +683,7 @@ function OwnIdentityFields({
 
 export function MailAccountsPanel({
   knownEmails,
+  hours,
   onVisibilityChange,
   onChanged,
   autoReplies,
@@ -691,6 +695,8 @@ export function MailAccountsPanel({
 }: {
   /** Emails already loaded with the mail page — paint these while details fetch. */
   knownEmails: string[];
+  /** Hiding and pausing, to change an account's hours from its row. */
+  hours?: AccountHoursControls;
   /** Optimistic chip update when hide/show toggles (before PATCH finishes). */
   onVisibilityChange: (email: string, inMailTab: boolean) => void;
   onChanged: () => void;
@@ -996,6 +1002,8 @@ export function MailAccountsPanel({
                 <SortableAccountRow
                   key={`${account.provider}:${account.email}`}
                   account={account}
+                  accounts={displayAccounts.map((a) => a.email)}
+                  hours={hours}
                   needsSignIn={needsSignIn.has(account.email.toLowerCase())}
                   autoReply={autoReplies.find(
                     (a) => a.account === account.email
@@ -1053,6 +1061,10 @@ export function MailAccountsPanel({
           {t("connectKeychainHint")}
         </p>
       )}
+      {/* Google shows its boxes empty, and Mail needs the first one. */}
+      {connecting === "gmail" ? (
+        <p className="px-3 pt-2 text-sm font-medium text-stone-700">{t("connectGoogleBoxes")}</p>
+      ) : null}
       {/* Side by side, each with its provider's mark: ways of doing the same
           thing, so none leads. Exchange is the third, in the desktop app. */}
       <div className={cn("grid gap-2 p-2", exchangeOffered() ? "grid-cols-3" : "grid-cols-2")}>

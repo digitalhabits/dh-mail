@@ -693,6 +693,21 @@ function UnreadSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) =
   );
 }
 
+/** Pausing, for an account's menu: hiding and pausing are one menu now. */
+function pauseControlsOf(accounts: ReturnType<typeof usePageAccounts>): PauseControls {
+  return {
+    state: accounts.pauseState,
+    now: accounts.pauseNow,
+    pauseUntil: accounts.pauseMailUntil,
+    resume: accounts.resumeMail,
+    getEarly: accounts.getMailEarly,
+    endEarly: accounts.endMailEarly,
+    setQuietHours: accounts.setMailQuietHours,
+    setFollowAllHours: accounts.setFollowAllHours,
+    setUnpauseWords: accounts.setUnpauseWords,
+  };
+}
+
 /** The mailbox row: All, then one tab per mailbox. */
 
 export const AccountTabs = React.memo(function AccountTabs() {
@@ -709,18 +724,7 @@ export const AccountTabs = React.memo(function AccountTabs() {
     // Hiding mailboxes for a while, and the greyed tabs (use-mailbox-hide).
     hide,
   } = accounts;
-  // Pausing, for the tab's menu: hiding and pausing are one menu now.
-  const pause: PauseControls = {
-    state: accounts.pauseState,
-    now: accounts.pauseNow,
-    pauseUntil: accounts.pauseMailUntil,
-    resume: accounts.resumeMail,
-    getEarly: accounts.getMailEarly,
-    endEarly: accounts.endMailEarly,
-    setQuietHours: accounts.setMailQuietHours,
-    setFollowAllHours: accounts.setFollowAllHours,
-    setUnpauseWords: accounts.setUnpauseWords,
-  };
+  const pause = pauseControlsOf(accounts);
   return (
           <MailAccountTabs
             accounts={accountEmails}
@@ -752,7 +756,7 @@ export function ListTabsOrFolder({
   filterRow: React.ReactNode;
   /** The way to the folders, before the mailbox tabs; null when it stands elsewhere. */
   foldersButton: React.ReactNode;
-  /** Whether the mailbox row shows: more than one mailbox connected, hidden ones counted. */
+  /** Whether the mailbox row shows: a mailbox is connected, hidden ones counted, and no folder is open. */
   accountTabsShowing: boolean;
 }) {
   const t = useMailT();
@@ -821,14 +825,12 @@ export function ListTabsOrFolder({
         time, never sees them.
       */}
       {/*
-        One mailbox needs no row to choose it.
-
-        The row would be "All" beside the single mailbox — two tabs for the
-        same mail, and a question the reader cannot answer wrongly. It
-        appears when a second mailbox is connected, which is when there is
-        something to pick between. Connected, not shown: a mailbox hidden for
-        the evening still counts, or the row that shows it again would go
-        with it.
+        One mailbox has a tab too, on its own: there is nothing to pick
+        between, so no "All", but its menu is where it is hidden and where
+        new mail is paused. Without the tab, a reader with one mailbox had
+        no way to either (2026-12-29). Connected, not shown: a mailbox hidden
+        for the evening still counts, or the row that shows it again would
+        go with it.
       */}
       {/*
         Level with the reader beside it: the tabs' top with the top of its
@@ -942,13 +944,17 @@ export function ListTabsOrFolder({
 /** Display & accounts, with Settings, shortcuts and contact sources in it. */
 
 export const LayoutMenu = React.memo(function LayoutMenu() {
+  const accounts = usePageAccounts();
   const {
     accountEmails,
+    accountLabels,
     autoReplies,
     onMailboxVisibilityChange,
     onOwnIdentityChange,
     ownIdentity,
-  } = usePageAccounts();
+    isOutlookAccount,
+    hide,
+  } = accounts;
   const { endAutoReply, openAutoReply } = usePageCompose();
   const { loadThreads } = usePageSync();
   const { chromeDark } = usePageLayout();
@@ -956,6 +962,7 @@ export const LayoutMenu = React.memo(function LayoutMenu() {
           <MailLayoutMenu
             onNavy={chromeDark}
             knownEmails={accountEmails}
+            hours={{ labels: accountLabels, isOutlookAccount, hide, pause: pauseControlsOf(accounts) }}
             onVisibilityChange={onMailboxVisibilityChange}
             onAccountsChanged={() => {
               void loadThreads({ fresh: true });

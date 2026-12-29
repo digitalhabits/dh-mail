@@ -175,14 +175,15 @@ export function MailPage(props: MailPageProps) {
   const mailboxHide = m.accounts.hide;
   const accountTabs = <AccountTabs />;
   /*
-    The mailbox row shows when more than one mailbox is connected, the
-    hidden ones counted. If it goes by the shown ones alone, hiding all but
-    one takes the row away, and with it the tab that shows the others again.
+    The mailbox row shows when a mailbox is connected, the hidden ones
+    counted. If it goes by the shown ones alone, hiding them takes the row
+    away, and with it the tab that shows them again. One mailbox has its own
+    tab, for its hours. On a phone, one mailbox has the list's name there.
   */
   const connectedMailboxes = new Set(
     [...m.accounts.accountEmails, ...mailboxHide.hidden].map((email) => email.toLowerCase())
   );
-  const accountTabsShowing = connectedMailboxes.size > 1 && !m.list.activeFolder;
+  const accountTabsShowing = connectedMailboxes.size > 0 && !m.list.activeFolder;
   const folders = placeFolders(foldersButton, accountTabsShowing);
   const filterRow = <FilterRow filterChips={filterChips} foldersButton={folders.filterRow} />;
   // The list put away comes out over the reader from its edge, side by side only.
@@ -267,7 +268,7 @@ export function MailPage(props: MailPageProps) {
         surfaceRef={mailSurfaceRef}
         colorMode={colorMode}
         heading={phoneHeading}
-        accountTabs={accountTabsShowing ? accountTabs : null}
+        accountTabs={accountTabsShowing && connectedMailboxes.size > 1 ? accountTabs : null}
         filterChips={filterChips}
         filterOn={filterIsOn}
         folder={activeFolder ? { name: activeFolder.name } : null}

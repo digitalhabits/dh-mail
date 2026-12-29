@@ -43,6 +43,7 @@ const NOT_BROWSER_STORAGE = [
   { name: "LIST_ROW_SHAPE_KEY", value: "mail_list_row_shape", why: "native settings store" },
   { name: "SENDER_NAME_KEY", value: "mail_sender_name", why: "native settings store, per account" },
   { name: "SIGNATURE_KEY", value: "mail_signature", why: "native settings store, per account" },
+  { name: "SIGNATURES_KEY", value: "mail_signatures", why: "native settings store, every signature by name" },
   { name: "KEY", value: "mail_text_style", why: "native settings store, per account" },
   { name: "RECENT_KEY", value: "mail_recent_fonts", why: "native settings store" },
   { name: "SENDER_RULES_KEY", value: "mail_sender_rules", why: "native settings store" },

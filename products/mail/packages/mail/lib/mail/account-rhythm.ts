@@ -240,6 +240,8 @@ export type OnHoursWords = {
   daily: string;
   weekdays: string;
   weekends: string;
+  /** "Always, except 09:00 – 17:00 weekdays". */
+  except: (hours: string) => string;
 };
 
 /** "daily", "weekdays", "weekends", or the days by name. */
@@ -271,6 +273,10 @@ export function onHoursSummary(
 ): string | null {
   const on = onHoursFromKept(kept);
   if (!on.length) return null;
+  // Off for one stretch, and on in pieces around it: the stretch says it
+  // shorter than the pieces, which run past midnight and into the weekend.
+  const off = toWindows(daySpans(kept));
+  if (on.length > 2 && off.length === 1 && !isAllDay(off[0])) return words.except(onRulePhrase(off[0], words, labels));
   return on.map((window) => onRulePhrase(window, words, labels)).join(" · ");
 }
 

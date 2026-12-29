@@ -22,7 +22,7 @@ import { DraftAssistMenu, SendFollowUpToggle, useAccountAssist } from "@/compone
 import { FromAccountMenu, SendAsAddress } from "@/components/mail/FromAccountMenu";
 import { forwardedHtml, forwardedPlainText } from "@/lib/mail/forwarded-message";
 import { forwardPayload } from "@/components/mail/forward-payload";
-import { SentPreview, SignatureMetaControls } from "@/components/mail/composer-preview";
+import { SentPreview } from "@/components/mail/composer-preview";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import { isInteractiveDoubleClickTarget } from "@/components/mail/use-mail-layout";
 import { bodyHasContent, bodyToEmailHtml } from "@/lib/client-email-html";
@@ -78,10 +78,10 @@ export function ComposerPreview({
           subject={outgoingSubject}
           bodyHtml={bodyToEmailHtml(reply)}
           hasBody={bodyHasContent(reply)}
-          includeSignature={Boolean(
-            includeSignature && sigSettings?.signature
-          )}
-          signatureCopy={m.composer.signatureHtml}
+          includeSignature={includeSignature}
+          /* Always given: a mailbox can sign its replies with another
+             signature, and the preview reads the one for new messages. */
+          signatureCopy={m.composer.signatureHtml ?? sigSettings?.signature ?? ""}
           zoom={zoom}
           /* The preview is the mail as it will land, so a reply that
              quotes nothing previews with nothing quoted. */
@@ -164,17 +164,13 @@ export function ComposerMoreMenu({
     forwardSource,
     forwarding,
     fromAccount,
-    includeSignature,
     mode,
     replySubject,
     sending,
     setChatStyle,
     setForwardIncludeFiles,
-    setIncludeSignature,
-    setSigDialogOpen,
     setSubjectDraft,
     setSubjectOpen,
-    sigSettings,
     stopDraft,
     subjectOpen,
     t,
@@ -188,6 +184,8 @@ export function ComposerMoreMenu({
   const assistOn = useAccountAssist(fromAccount);
   const [open, setOpen] = React.useState(false);
   const close = () => setOpen(false);
+  // A forward can have nothing for this menu: no files, and no team build.
+  if (forwarding && !forwardSource?.attachments?.length) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -207,23 +205,6 @@ export function ComposerMoreMenu({
         className="flex w-80 flex-col items-start gap-2.5 rounded-surface p-3"
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <SignatureMetaControls
-          account={fromAccount}
-          configured={Boolean(sigSettings?.signature)}
-          included={includeSignature}
-          onAdd={() => {
-            if (sigSettings?.signature) setIncludeSignature(true);
-            else {
-              close();
-              setSigDialogOpen(true);
-            }
-          }}
-          onEdit={() => {
-            close();
-            setSigDialogOpen(true);
-          }}
-          onRemove={() => setIncludeSignature(false)}
-        />
         {/* A reply under a subject that no longer fits.
             The conversation stays whole — same thread, same quoted
             history — and only the name of it changes. Offered rather

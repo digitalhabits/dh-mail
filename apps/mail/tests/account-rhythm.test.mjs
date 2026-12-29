@@ -79,13 +79,17 @@ suite(async () => {
   const monday = rhythmSegments(RHYTHMS.workHours)[0];
   check("Monday of work hours: shown, then new mail, then shown", JSON.stringify(monday.map((r) => r.state)) === JSON.stringify(["shown", "fetching", "shown"]));
   // The settings screens: when it is on, never when it is not.
-  const words = { allDay: "All day", nextDay: "next day", daily: "daily", weekdays: "weekdays", weekends: "weekends" };
+  const words = { allDay: "All day", nextDay: "next day", daily: "daily", weekdays: "weekdays", weekends: "weekends", except: (hours) => `Always, except ${hours}` };
   const labels = [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, label: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day] }));
   check("nothing kept is always: no summary", onHoursSummary([], words, labels) === null);
   check("hidden 18:00 – 07:15 reads as shown 07:15 – 18:00 daily",
     onHoursSummary([{ start: "18:00", end: "07:15", days: [0, 1, 2, 3, 4, 5, 6] }], words, labels) === "07:15 – 18:00 daily");
   check("quiet at the weekend reads as all day on weekdays",
     onHoursSummary([{ start: "00:00", end: "00:00", days: [5, 6] }], words, labels) === "All day weekdays");
+  check("hidden in working hours says the hours it is hidden, not the pieces around them",
+    onHoursSummary([{ start: "09:00", end: "17:00", days: [0, 1, 2, 3, 4] }], words, labels) === "Always, except 09:00 – 17:00 weekdays");
+  check("two stretches off are still said as the hours on",
+    !onHoursSummary([{ start: "09:00", end: "12:00", days: [0] }, { start: "13:00", end: "17:00", days: [0] }], words, labels).includes("except"));
   check("a night of new mail says next day",
     onHoursSummary(keptFromOnHours([{ start: "22:00", end: "06:00", days: [0, 1, 2, 3, 4, 5, 6] }]), words, labels).includes("next day"));
   check("no rules left is always, not never", keptFromOnHours([]).length === 0);

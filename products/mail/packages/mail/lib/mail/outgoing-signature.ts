@@ -17,6 +17,11 @@ export type OutgoingSignatureInput = {
   account: string;
   /** False: no signature. Absent or true: a signature. */
   includeSignature?: boolean;
+  /** An answer or a forward: the mailbox can sign those with another one. */
+  threadId?: string;
+  forward?: unknown;
+  /** Outlook: what an answer or a forward has below it. */
+  appendixHtml?: string;
   /**
    * The composer's copy of the signature, changed for this message only.
    * Absent: the saved signature of `account`. An empty string: no
@@ -33,7 +38,8 @@ export async function outgoingSignature(
   if (typeof input.signatureHtml === "string") {
     return copyHasContent(input.signatureHtml) ? input.signatureHtml : "";
   }
-  return (await getMailSignatureSettings(input.account)).signature;
+  const saved = await getMailSignatureSettings(input.account);
+  return input.threadId || input.forward || input.appendixHtml ? saved.replySignature : saved.signature;
 }
 
 /**

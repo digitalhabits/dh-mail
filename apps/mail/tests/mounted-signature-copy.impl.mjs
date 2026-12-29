@@ -153,6 +153,15 @@ setMailApiTransport(async (path, init) => {
     sends.push(JSON.parse(String(init?.body ?? "{}")));
     return json({ ok: true, id: "sent-1", threadId: "sent-thread-1" });
   }
+  if (p === "/api/mail/signatures" && method === "GET") {
+    return json({
+      signatures: [
+        { id: "own", name: "Everyday", html: SIGNATURES[url.searchParams.get("account")] ?? "" },
+        { id: "press", name: "Press", html: "<p>Press contact for the workshop</p>" },
+      ],
+      defaults: { [url.searchParams.get("account")]: { fresh: "own", reply: "own", onReplies: "every" } },
+    });
+  }
   if (p === "/api/mail/signature" && method === "GET") {
     return json({
       signature: SIGNATURES[url.searchParams.get("account")] ?? "",
@@ -470,6 +479,10 @@ async function main() {
       bodyEditor().contains(document.activeElement) || document.activeElement === bodyEditor(),
       `Up at the start of the signature goes back to the message (focus: ${document.activeElement?.className})`
     );
+    assert(
+      !buttons().some((b) => b.getAttribute("aria-label") === "Message options"),
+      "the public app has no ··· on a new message"
+    );
     pass("the arrow keys move between the message and the signature");
     const fresh = await sendNow();
     assert.equal(fresh.account, HOME, "from the address picked last");
@@ -479,6 +492,39 @@ async function main() {
     );
     assert(!writes.includes("/api/mail/signature"), "and no signature was saved");
     pass("a new message sends its changed signature");
+
+    // ---- Another signature, from the button ----------------------------------
+    const choices = async () => {
+      clickEl(buttons().find((b) => b.getAttribute("aria-label") === "Signature"));
+      await waitFor(() => document.querySelector("[role=menuitemradio]"));
+      return [...document.querySelectorAll("[role=menuitemradio]")];
+    };
+    const ticked = (rows) => rows.filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.textContent).join();
+    await openThread(SUBJECT, "second key");
+    clickEl(byTitle(/^reply \(/i));
+    await waitFor(() => signatureEditor());
+    let rows = await choices();
+    assert.equal(rows.map((r) => r.textContent).join(), "Everyday,Press,No signature");
+    assert.equal(ticked(rows), "Everyday", "the mailbox's own is ticked");
+    clickEl(rows[1]);
+    await waitFor(() => signatureWords() === "Press contact for the workshop");
+    assert.equal(signatureWords(), "Press contact for the workshop", "the one chosen stands under the message");
+    rows = await choices();
+    assert.equal(ticked(rows), "Press");
+    clickEl(rows[2]);
+    await waitFor(() => !signatureEditor());
+    assert(!signatureEditor(), "No signature takes it away");
+    rows = await choices();
+    assert.equal(ticked(rows), "No signature");
+    clickEl(rows[1]);
+    await waitFor(() => signatureEditor());
+    writeIn(bodyEditor(), "<p>The key is on the hook.</p>");
+    await sleep(300);
+    const pressed = await sendNow();
+    assert(String(pressed.signatureHtml).includes("Press contact for the workshop"), pressed.signatureHtml);
+    assert.equal(pressed.includeSignature, true);
+    assert(!writes.some((w) => w.startsWith("/api/mail/signature")), "and the saved ones stay");
+    pass("the signature button puts another one on this message, and the send carries it");
 
     root.unmount();
     process.exit(0);

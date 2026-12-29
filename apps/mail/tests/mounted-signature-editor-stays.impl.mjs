@@ -14,8 +14,8 @@ import { setMailApiTransport } from "@/lib/mail/api";
 const pass = (line) => console.log(`PASS  ${line}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
- * Until `ready()` holds, or 3 seconds. The dialog reads each address's
- * signature before it draws the list. A fixed 50ms was not long enough on
+ * Until `ready()` holds, or 3 seconds. The dialog reads the
+ * signatures before it draws the list. A fixed 50ms was not long enough on
  * the CI runner (dh-mail Build run 47317584509).
  */
 async function until(ready) {
@@ -29,8 +29,11 @@ let reads = 0;
 setMailApiTransport(async (path) => {
   if (path.startsWith("/api/mail/signature")) {
     reads += 1;
-    const signature = path.includes(encodeURIComponent(IDA)) ? "<p>Ida Holm</p>" : "";
-    return new Response(JSON.stringify({ signature, includeOnNew: true, onReplies: "first" }), {
+    const book = {
+      signatures: [{ id: "a", name: "Work", html: "<p>Ida Holm</p>" }],
+      defaults: { [IDA]: { fresh: "a", reply: "a", onReplies: "first" } },
+    };
+    return new Response(JSON.stringify(book), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
@@ -59,7 +62,7 @@ async function walk() {
   show(true);
   await until(() => button("Edit"));
   assert.ok(text().includes("Signatures"), "the list of signatures shows");
-  assert.ok(button("Edit"), "an address has Edit");
+  assert.ok(button("Edit"), "a signature has Edit");
 
   button("Edit").click();
   await until(() => button("Save"));

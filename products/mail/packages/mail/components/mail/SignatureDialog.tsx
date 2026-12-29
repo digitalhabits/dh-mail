@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "@/lib/mail/toast";
 
-import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
 import {
   SettingsDialog,
   SettingsGroup,
@@ -11,7 +11,6 @@ import {
   settingsSecondaryButton,
 } from "@/components/mail/settings-ui";
 import { SignatureContent } from "@/components/mail/signature-view";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/ui/RichTextEditor";
 import { ComposerToolbar } from "@/components/mail/ComposerToolbar";
 import {
@@ -22,9 +21,19 @@ import { dataUrlTooBig } from "@/lib/mail/inline-paste";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { useMailT } from "@/lib/mail/i18n";
 import {
-  readOnReplies,
-  type SignatureOnReplies,
-} from "@/lib/mail/signature-rules";
+  defaultsOf,
+  EMPTY_BOOK,
+  mailboxesSigningWith,
+  settingsFromBook,
+  withDefaults,
+  withoutSignature,
+  withSignature,
+  type MailSignatureSettings,
+  type SavedSignature,
+  type SignatureBook,
+  type SignatureDefaults,
+} from "@/lib/mail/signature-book";
+import { readOnReplies } from "@/lib/mail/signature-rules";
 import { cn } from "@/lib/utils";
 import {
   htmlToPlainText,
@@ -32,15 +41,7 @@ import {
   normalizeEditorHtml,
 } from "@/lib/client-email-html";
 
-export type { SignatureOnReplies };
-
-export type SignatureSettings = {
-  /** Rich HTML; legacy signatures are plain text with [text](url) links. */
-  signature: string;
-  includeOnNew: boolean;
-  /** See `MailSignatureOnReplies` in `@/lib/mail/settings`. */
-  onReplies: SignatureOnReplies;
-};
+export type SignatureSettings = MailSignatureSettings;
 
 function escapeHtml(text: string): string {
   return text
@@ -74,14 +75,7 @@ export function signatureToEditorHtml(signature: string): string {
 }
 
 
-/** What an address with no signature saved looks like. */
-const EMPTY_SETTINGS: SignatureSettings = {
-  signature: "",
-  includeOnNew: false,
-  onReplies: "never",
-};
-
-/** Per-account cache shared by the composers and this dialog. */
+/** One mailbox's settings, shared by the composers. This dialog refreshes it. */
 const settingsCache = new Map<string, SignatureSettings>();
 
 export async function fetchSignatureSettings(
@@ -94,25 +88,41 @@ export async function fetchSignatureSettings(
   );
   const settings: SignatureSettings = {
     signature: json.signature,
+    // A store older than the named signatures has one for both.
+    replySignature: json.replySignature ?? json.signature,
     includeOnNew: json.includeOnNew,
-    // A store older than this build answers with the tick, not the word.
+    // And one older still answers with the tick, not the word.
     onReplies: readOnReplies(json),
   };
   settingsCache.set(account, settings);
   return settings;
 }
 
+/** The same settings as a reply or a forward sees them: its own signature. */
+export function replySignatureSettings(settings: SignatureSettings): SignatureSettings {
+  return { ...settings, signature: settings.replySignature };
+}
+
+export async function fetchSignatureBook(accounts: string[]): Promise<SignatureBook> {
+  const query = accounts.map((a) => `account=${encodeURIComponent(a)}`).join("&");
+  const json = await apiJson<Partial<SignatureBook>>(`/api/mail/signatures?${query}`);
+  return { signatures: json.signatures ?? [], defaults: json.defaults ?? {} };
+}
+
+/** A signature open in the editor. No id yet: a new one. */
+type Editing = { id: string | null; name: string; html: string };
+
+const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
 /**
- * Every account's signature, on one card.
+ * The signatures by name, and what each mailbox signs with.
  *
- * They are all here, each saying what it has, in the same grouped-card shape
- * as the rest of settings. If one account at a time shows behind a dropdown,
- * the only way to find out which addresses have no signature is to open the
- * menu and try each of them.
+ * Two cards, as Outlook has them: the signatures themselves, and then for
+ * each mailbox which one goes on new messages and which one on replies. A
+ * message can carry any of them (signature-button.tsx); a default is only
+ * where it starts.
  *
- * Editing one opens the editor over the list, for that account alone. The
- * two "include by default" boxes are not edited — they are settings, and
- * they save as they are ticked.
+ * Every choice is saved as it is made. Only the editor has a Save.
  */
 export function SignatureDialog({
   open,
@@ -123,19 +133,336 @@ export function SignatureDialog({
   open: boolean;
   accounts: string[];
   onClose: () => void;
+  /** Told for each mailbox, whenever anything is saved. */
   onSaved: (account: string, settings: SignatureSettings) => void;
 }) {
   const t = useMailT();
-  const [settings, setSettings] = React.useState<
-    Record<string, SignatureSettings>
-  >({});
-  const [loaded, setLoaded] = React.useState(false);
-  /** The account whose signature is open in the editor, if any. */
-  const [editing, setEditing] = React.useState<string | null>(null);
-  /** The editor's working copy, kept out of `settings` until it is saved. */
-  const [draft, setDraft] = React.useState("");
-  const signatureEditor = React.useRef<RichTextEditorHandle | null>(null);
+  const [book, setBook] = React.useState<SignatureBook | null>(null);
+  const [editing, setEditing] = React.useState<Editing | null>(null);
   const [saving, setSaving] = React.useState(false);
+
+  /*
+    The addresses as one string. The caller can give a new list with the same
+    addresses at each sync, and a new list must not count as a change: it put
+    the editor away while a signature was written (reported 2026-11-18).
+  */
+  const accountsKey = accounts.join("\n");
+
+  // Only a dialog that opens starts at the list.
+  React.useEffect(() => {
+    if (!open) return;
+    setEditing(null);
+    setBook(null);
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void fetchSignatureBook(accountsKey ? accountsKey.split("\n") : [])
+      .catch(() => null)
+      .then((next) => {
+        if (cancelled) return;
+        if (next) setBook(next);
+        else toast.error(t("signaturesNotLoaded"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, accountsKey, t]);
+
+  const persist = async (next: SignatureBook): Promise<boolean> => {
+    const previous = book;
+    setBook(next);
+    try {
+      await apiJson("/api/mail/signatures", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(next),
+      });
+      for (const account of accounts) {
+        const settings = settingsFromBook(next, account);
+        if (!settings) continue;
+        settingsCache.set(account, settings);
+        onSaved(account, settings);
+      }
+      return true;
+    } catch (err) {
+      // Back to what it was: a choice that stayed on the screen while the
+      // setting behind it did not is worse than one that springs back.
+      setBook(previous);
+      toast.error(err instanceof Error ? err.message : t("couldNotSave"));
+      return false;
+    }
+  };
+
+  const remove = async (signature: SavedSignature) => {
+    if (!book) return;
+    const before = book;
+    if (!(await persist(withoutSignature(book, signature.id)))) return;
+    toast.success(t("signatureDeleted", { name: signature.name }), {
+      action: { label: t("undo"), onClick: () => void persist(before) },
+    });
+  };
+
+  if (!open) return null;
+
+  if (editing) {
+    return (
+      <SignatureEditor
+        editing={editing}
+        saving={saving}
+        onCancel={() => setEditing(null)}
+        onSave={async (name, html) => {
+          setSaving(true);
+          const signature = { id: editing.id ?? newId(), name, html };
+          const ok = await persist(withSignature(book ?? EMPTY_BOOK, signature, accounts));
+          setSaving(false);
+          if (!ok) return;
+          toast.success(t("signatureSaved"));
+          setEditing(null);
+        }}
+      />
+    );
+  }
+
+  return (
+    <SettingsDialog
+      title={t("signatures")}
+      subtitle={t("signaturesSubtitle")}
+      onClose={onClose}
+      width="w-[600px]"
+      footer={
+        <button type="button" className={settingsPrimaryButton} onClick={onClose}>
+          {t("done")}
+        </button>
+      }
+    >
+      {book ? (
+        <div className="flex flex-col gap-5">
+          <SettingsGroup>
+            {book.signatures.map((signature) => (
+              <SignatureCard
+                key={signature.id}
+                signature={signature}
+                usedBy={mailboxesSigningWith(book, signature.id, accounts)}
+                onEdit={() =>
+                  setEditing({ id: signature.id, name: signature.name, html: signatureToEditorHtml(signature.html) })
+                }
+                onDelete={() => void remove(signature)}
+              />
+            ))}
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-teal-700 hover:underline"
+              onClick={() => setEditing({ id: null, name: "", html: "" })}
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              {t("newSignature")}
+            </button>
+          </SettingsGroup>
+          {book.signatures.length ? (
+            <section>
+              <h3 className="mb-1.5 text-sm font-semibold text-stone-800">{t("defaultSignatures")}</h3>
+              <SettingsGroup>
+                {accounts.map((account) => (
+                  <AccountDefaults
+                    key={account}
+                    account={account}
+                    signatures={book.signatures}
+                    defaults={defaultsOf(book, account)}
+                    onChange={(patch) => void persist(withDefaults(book, account, patch))}
+                  />
+                ))}
+              </SettingsGroup>
+            </section>
+          ) : null}
+        </div>
+      ) : (
+        <p className="py-8 text-center text-sm text-stone-400">{t("loading")}</p>
+      )}
+    </SettingsDialog>
+  );
+}
+
+/** One signature: its name, who signs with it, and how it looks. */
+function SignatureCard({
+  signature,
+  usedBy,
+  onEdit,
+  onDelete,
+}: {
+  signature: SavedSignature;
+  usedBy: string[];
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const t = useMailT();
+  return (
+    <div className="px-4 py-3.5" data-signature-card={signature.id}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-stone-800">{signature.name}</p>
+          {usedBy.length ? (
+            <p className="truncate text-xs text-stone-500" title={usedBy.join(", ")}>
+              {t("signatureUsedBy", { accounts: usedBy.join(", ") })}
+            </p>
+          ) : null}
+        </div>
+        <span className="flex shrink-0 items-center gap-3">
+          <button
+            type="button"
+            className="text-sm text-teal-700 underline-offset-2 hover:underline"
+            aria-label={`${t("edit")}: ${signature.name}`}
+            onClick={onEdit}
+          >
+            {t("edit")}
+          </button>
+          <button
+            type="button"
+            className="rounded p-1 text-stone-500 hover:text-stone-800"
+            title={t("deleteSignature")}
+            aria-label={`${t("deleteSignature")}: ${signature.name}`}
+            onClick={onDelete}
+          >
+            <Trash2 className="h-4 w-4" aria-hidden />
+          </button>
+        </span>
+      </div>
+      {/* On white, because the signature is a piece of the mail and the
+          mail is white. The card around it is chrome. */}
+      <div className="mail-light-surface mt-2 max-h-24 overflow-y-auto rounded-control border border-stone-200 bg-white px-3 py-2.5">
+        <SignatureContent signature={signature.html} />
+      </div>
+    </div>
+  );
+}
+
+/** What one mailbox signs with: on new messages, and on replies and forwards. */
+function AccountDefaults({
+  account,
+  signatures,
+  defaults,
+  onChange,
+}: {
+  account: string;
+  signatures: SavedSignature[];
+  defaults: SignatureDefaults;
+  onChange: (patch: Partial<SignatureDefaults>) => void;
+}) {
+  const t = useMailT();
+  return (
+    <div className="px-4 py-3.5">
+      <p className="truncate text-sm font-semibold text-stone-800">{account}</p>
+      <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 text-sm text-stone-700">
+        <span>{t("signatureNewMessages")}</span>
+        <SignatureSelect
+          label={`${t("signatureNewMessages")}: ${account}`}
+          signatures={signatures}
+          value={defaults.fresh}
+          onChange={(fresh) => onChange({ fresh })}
+        />
+        <span>{t("signatureReplies")}</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <SignatureSelect
+            label={`${t("signatureReplies")}: ${account}`}
+            signatures={signatures}
+            value={defaults.reply}
+            onChange={(reply) => onChange({ reply })}
+          />
+          {defaults.reply ? (
+            <RepliesChoice value={defaults.onReplies} onChange={(onReplies) => onChange({ onReplies })} />
+          ) : null}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** A menu the operating system draws, as the theme has in Settings. */
+function SignatureSelect({
+  label,
+  signatures,
+  value,
+  onChange,
+}: {
+  label: string;
+  signatures: SavedSignature[];
+  value: string | null;
+  onChange: (id: string | null) => void;
+}) {
+  const t = useMailT();
+  return (
+    <select
+      aria-label={label}
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value || null)}
+      className="h-8 w-56 max-w-full truncate rounded-control border border-stone-300 bg-white px-2 text-sm text-stone-800"
+    >
+      <option value="">{t("noSignature")}</option>
+      {signatures.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * How much of a conversation the signature goes on.
+ *
+ * The answer people want is the first one: sign the message that introduces
+ * you, and leave the back and forth after it plain.
+ */
+function RepliesChoice({
+  value,
+  onChange,
+}: {
+  value: SignatureDefaults["onReplies"];
+  onChange: (next: SignatureDefaults["onReplies"]) => void;
+}) {
+  const t = useMailT();
+  const options = [
+    { key: "first" as const, label: t("onRepliesFirst") },
+    { key: "every" as const, label: t("onRepliesEvery") },
+  ];
+  return (
+    <span className="flex items-center rounded-control border border-stone-200 bg-stone-50 p-0.5">
+      {options.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          aria-pressed={value === option.key}
+          className={cn(
+            "rounded-inner px-2.5 py-1 text-xs font-medium transition",
+            value === option.key ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"
+          )}
+          onClick={() => onChange(option.key)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** A signature's name and its words. */
+function SignatureEditor({
+  editing,
+  saving,
+  onCancel,
+  onSave,
+}: {
+  editing: Editing;
+  saving: boolean;
+  onCancel: () => void;
+  onSave: (name: string, html: string) => void;
+}) {
+  const t = useMailT();
+  const [name, setName] = React.useState(editing.name);
+  const [draft, setDraft] = React.useState(editing.html);
+  const [missing, setMissing] = React.useState<"name" | "words" | null>(null);
+  const signatureEditor = React.useRef<RichTextEditorHandle | null>(null);
 
   /*
     A picture, a logo say, dropped or pasted into the signature goes in at
@@ -183,388 +510,80 @@ export function SignatureDialog({
     insertSignatureImage
   );
 
-  /*
-    The addresses as one string. The caller can give a new list with the same
-    addresses at each sync, and a new list must not count as a change: it put
-    the editor away while a signature was written (reported 2026-11-18).
-  */
-  const accountsKey = accounts.join("\n");
-
-  // Only a dialog that opens starts at the list.
-  React.useEffect(() => {
-    if (!open) return;
-    setEditing(null);
-    setLoaded(false);
-  }, [open]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    const accounts = accountsKey ? accountsKey.split("\n") : [];
-    let cancelled = false;
-    // All of them, not the one being written from: the card's whole point
-    // is that it says which addresses are still without.
-    void Promise.all(
-      accounts.map((account) =>
-        fetchSignatureSettings(account)
-          .then((s) => [account, { ...s }] as const)
-          .catch(() => [account, EMPTY_SETTINGS] as const)
-      )
-    ).then((pairs) => {
-      if (cancelled) return;
-      setSettings(Object.fromEntries(pairs));
-      setLoaded(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, accountsKey]);
-
-  /** Writes one account's settings, and tells the composer that opened this. */
-  const persist = async (account: string, next: SignatureSettings) => {
-    const previous = settings[account];
-    setSettings((all) => ({ ...all, [account]: next }));
-    try {
-      await apiJson("/api/mail/signature", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account, ...next }),
-      });
-      settingsCache.set(account, next);
-      onSaved(account, next);
-      return true;
-    } catch (err) {
-      // Back to what it was. A tick that stayed down while the setting
-      // behind it did not is worse than a tick that springs back.
-      if (previous) setSettings((all) => ({ ...all, [account]: previous }));
-      toast.error(err instanceof Error ? err.message : t("couldNotSave"));
-      return false;
+  const save = () => {
+    if (!name.trim()) {
+      setMissing("name");
+      return;
     }
-  };
-
-  const saveEditor = async () => {
-    if (!editing) return;
-    setSaving(true);
-    // A cleared editor still reports `<p><br></p>`; store that as empty.
-    // A logo with no words is not empty.
-    const signature = htmlToPlainText(draft).trim() || /<img\b/i.test(draft)
-      ? normalizeEditorHtml(draft).trim()
-      : "";
-    const current = settings[editing] ?? EMPTY_SETTINGS;
-    const ok = await persist(editing, { ...current, signature });
-    setSaving(false);
-    if (ok) {
-      toast.success(t("signatureSaved"));
-      setEditing(null);
+    // A cleared editor still reports `<p><br></p>`. A logo with no words is
+    // not empty.
+    const html =
+      htmlToPlainText(draft).trim() || /<img\b/i.test(draft) ? normalizeEditorHtml(draft).trim() : "";
+    if (!html) {
+      setMissing("words");
+      return;
     }
+    onSave(name.trim(), html);
   };
-
-  if (!open) return null;
-
-  if (editing) {
-    return (
-      <SettingsDialog
-        title={t("signature")}
-        subtitle={editing}
-        onClose={() => setEditing(null)}
-        footer={
-          <>
-            <button
-              type="button"
-              className={settingsSecondaryButton}
-              onClick={() => setEditing(null)}
-            >
-              {t("cancel")}
-            </button>
-            <button
-              type="button"
-              className={settingsPrimaryButton}
-              disabled={saving}
-              onClick={() => void saveEditor()}
-            >
-              {saving ? t("saving") : t("save")}
-            </button>
-          </>
-        }
-      >
-        <div
-          className="relative rounded-control bg-white"
-          {...signatureDropHandlers}
-          {...signaturePasteHandlers}
-        >
-          {/* The composer's own row: emoji, bold, italic, underline, link
-              and Aa, so a signature is written with the same tools as the
-              message it ends. The editor binds to it by id. */}
-          <div className="signature-toolbar border-b border-stone-200 px-2 py-1">
-            <ComposerToolbar id="mail-signature-toolbar" editorHandle={signatureEditor} />
-          </div>
-          <RichTextEditor
-            key={editing}
-            className="signature-editor"
-            toolbarId="mail-signature-toolbar"
-            handleRef={signatureEditor}
-            defaultValue={signatureToEditorHtml(
-              settings[editing]?.signature ?? ""
-            )}
-            onChange={setDraft}
-            placeholder={t("signaturePlaceholder")}
-            minHeight={130}
-          />
-        </div>
-      </SettingsDialog>
-    );
-  }
 
   return (
     <SettingsDialog
-      title={t("signatures")}
-      subtitle={t("signaturesSubtitle")}
-      onClose={onClose}
+      title={t(editing.id ? "editSignature" : "newSignature")}
+      onClose={onCancel}
+      width="w-[600px]"
       footer={
-        <button
-          type="button"
-          className={settingsPrimaryButton}
-          onClick={onClose}
-        >
-          {t("done")}
-        </button>
+        <>
+          <button type="button" className={settingsSecondaryButton} onClick={onCancel}>
+            {t("cancel")}
+          </button>
+          <button type="button" className={settingsPrimaryButton} disabled={saving} onClick={save}>
+            {saving ? t("saving") : t("save")}
+          </button>
+        </>
       }
     >
-      {loaded ? (
-        <SettingsGroup>
-          {accounts.map((account) => (
-            <SignatureAccountSection
-              key={account}
-              account={account}
-              settings={settings[account] ?? EMPTY_SETTINGS}
-              /* Somewhere to copy from: the other addresses that have one.
-                 An account with no signature is usually not the first one
-                 set up, and the one before it is most of the answer. */
-              copyFrom={accounts.filter(
-                (other) => other !== account && settings[other]?.signature
-              )}
-              onEdit={() => {
-                // The editor's own form of it, which is what the editor
-                // will report back. Saving without typing anything then
-                // stores what was already there rather than converting a
-                // legacy signature by accident.
-                setDraft(
-                  signatureToEditorHtml(settings[account]?.signature ?? "")
-                );
-                setEditing(account);
-              }}
-              onCopyFrom={(source) => {
-                const from = settings[source]?.signature ?? "";
-                void persist(account, {
-                  ...(settings[account] ?? EMPTY_SETTINGS),
-                  signature: from,
-                });
-              }}
-              onToggle={(patch) =>
-                void persist(account, {
-                  ...(settings[account] ?? EMPTY_SETTINGS),
-                  ...patch,
-                })
-              }
-            />
-          ))}
-        </SettingsGroup>
-      ) : (
-        <p className="py-8 text-center text-sm text-stone-400">
-          {t("loading")}
-        </p>
-      )}
-    </SettingsDialog>
-  );
-}
-
-/** One address on the card: what it signs with, and when. */
-function SignatureAccountSection({
-  account,
-  settings,
-  copyFrom,
-  onEdit,
-  onCopyFrom,
-  onToggle,
-}: {
-  account: string;
-  settings: SignatureSettings;
-  copyFrom: string[];
-  onEdit: () => void;
-  onCopyFrom: (source: string) => void;
-  onToggle: (patch: Partial<SignatureSettings>) => void;
-}) {
-  const t = useMailT();
-  const has = Boolean(settings.signature.trim());
-  return (
-    <div className="px-4 py-3.5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 truncate text-sm font-semibold text-stone-800">
-          {account}
-        </p>
-        <button
-          type="button"
-          className="shrink-0 text-sm text-teal-700 underline-offset-2 hover:underline"
-          onClick={onEdit}
-        >
-          {t("edit")}
-        </button>
-      </div>
-
-      {/* On white, because the signature is a piece of the mail and the
-          mail is white. The card around it is chrome. */}
-      <div className="mail-light-surface mt-2 rounded-control border border-stone-200 bg-white px-3 py-2.5">
-        {has ? (
-          <SignatureContent signature={settings.signature} />
-        ) : (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-stone-400">{t("noSignatureYet")}</p>
-            {copyFrom.length ? (
-              <CopyFromControl accounts={copyFrom} onPick={onCopyFrom} />
-            ) : null}
-          </div>
-        )}
-      </div>
-
-      {has ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <IncludeCheckbox
-            label={t("onNewMessages")}
-            checked={settings.includeOnNew}
-            onChange={(includeOnNew) => onToggle({ includeOnNew })}
-          />
-          <RepliesChoice
-            value={settings.onReplies}
-            onChange={(onReplies) => onToggle({ onReplies })}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function IncludeCheckbox({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm text-stone-700">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 rounded accent-teal-700"
-      />
-      {label}
-    </label>
-  );
-}
-
-/**
- * How much of a conversation the signature goes on.
- *
- * Three words rather than a tick, because the answer people want is the
- * middle one: sign the message that introduces you, and leave the back and
- * forth after it plain. A checkbox could only offer the ends.
- */
-function RepliesChoice({
-  value,
-  onChange,
-}: {
-  value: SignatureOnReplies;
-  onChange: (next: SignatureOnReplies) => void;
-}) {
-  const t = useMailT();
-  const options: { key: SignatureOnReplies; label: string }[] = [
-    { key: "never", label: t("onRepliesNever") },
-    { key: "first", label: t("onRepliesFirst") },
-    { key: "every", label: t("onRepliesEvery") },
-  ];
-  return (
-    <div className="flex items-center gap-2 text-sm text-stone-700">
-      <span>{t("onRepliesLabel")}</span>
-      <div className="flex items-center rounded-control border border-stone-200 bg-stone-50 p-0.5">
-        {options.map((option) => (
-          <button
-            key={option.key}
-            type="button"
-            aria-pressed={value === option.key}
-            className={cn(
-              "rounded-inner px-2.5 py-1 text-xs font-medium transition",
-              value === option.key
-                ? "bg-white text-stone-900 shadow-sm"
-                : "text-stone-500 hover:text-stone-800"
-            )}
-            onClick={() => onChange(option.key)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Take another address's signature as a starting point.
- *
- * One other address with one is the common case and needs no menu — it
- * says whose it will take. More than one, and it has to ask.
- */
-function CopyFromControl({
-  accounts,
-  onPick,
-}: {
-  accounts: string[];
-  onPick: (account: string) => void;
-}) {
-  const t = useMailT();
-  const [open, setOpen] = React.useState(false);
-  const label =
-    accounts.length === 1
-      ? t("copyFromAccount", { account: accounts[0] })
-      : t("copyFrom");
-
-  if (accounts.length === 1) {
-    return (
-      <button
-        type="button"
-        className="shrink-0 text-sm font-medium text-teal-700 underline-offset-2 hover:underline"
-        onClick={() => onPick(accounts[0])}
+      <label className="mb-3 block text-sm text-stone-700">
+        <span className="mb-1 block font-semibold text-stone-800">{t("signatureName")}</span>
+        <input
+          type="text"
+          autoFocus={!editing.id}
+          value={name}
+          placeholder={t("signatureNamePlaceholder")}
+          onChange={(e) => {
+            setName(e.target.value);
+            setMissing(null);
+          }}
+          className="h-9 w-full rounded-control border border-stone-300 bg-white px-2.5 text-sm text-stone-900"
+        />
+      </label>
+      <div
+        className="relative rounded-control bg-white"
+        {...signatureDropHandlers}
+        {...signaturePasteHandlers}
       >
-        {label}
-      </button>
-    );
-  }
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="shrink-0 text-sm font-medium text-teal-700 underline-offset-2 hover:underline"
-        >
-          {label}
-        </button>
-      </PopoverTrigger>
-      <MailPopoverContent align="end" className="w-auto min-w-[14rem] p-1">
-        {accounts.map((account) => (
-          <button
-            key={account}
-            type="button"
-            className="flex w-full items-center rounded-inner px-2 py-1.5 text-left text-sm text-stone-800 hover:bg-[var(--mail-chrome-hover)]"
-            onClick={() => {
-              setOpen(false);
-              onPick(account);
-            }}
-          >
-            <span className="truncate">{account}</span>
-          </button>
-        ))}
-      </MailPopoverContent>
-    </Popover>
+        {/* The composer's own row: emoji, bold, italic, underline, link
+            and Aa, so a signature is written with the same tools as the
+            message it ends. The editor binds to it by id. */}
+        <div className="signature-toolbar border-b border-stone-200 px-2 py-1">
+          <ComposerToolbar id="mail-signature-toolbar" editorHandle={signatureEditor} />
+        </div>
+        <RichTextEditor
+          key={editing.id ?? "new"}
+          className="signature-editor"
+          toolbarId="mail-signature-toolbar"
+          handleRef={signatureEditor}
+          defaultValue={editing.html}
+          onChange={(html) => {
+            setDraft(html);
+            setMissing(null);
+          }}
+          placeholder={t("signaturePlaceholder")}
+          minHeight={130}
+        />
+      </div>
+      <p className="mt-2 min-h-5 text-sm text-red-600" role="status">
+        {missing ? t(missing === "name" ? "signatureNeedsName" : "signatureNeedsWords") : ""}
+      </p>
+    </SettingsDialog>
   );
 }

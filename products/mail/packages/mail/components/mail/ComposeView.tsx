@@ -12,7 +12,7 @@
  * walks in mounted-new-mail-card and mounted-composer-send drive it.
  */
 
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { formatShortcut } from "@/lib/mail/shortcuts";
 import {
   Check,
@@ -28,9 +28,8 @@ import {
 
 import {
   SentPreview,
-  SignatureMetaControls,
 } from "@/components/mail/composer-preview";
-import { EditableSignature } from "@/components/mail/editable-signature";
+import { isSigned, MessageSignature } from "@/components/mail/editable-signature";
 import {
   AttachToolbarButton,
   ComposerDropOverlay,
@@ -46,6 +45,7 @@ import { RecipientDropZone, withRecipient } from "@/components/mail/recipient-ca
 import { SendLaterMenu, sendButtonWord } from "@/components/mail/SendLaterMenu";
 import { formatSnoozeWakeLabel } from "@/components/mail/SnoozeMenu";
 import { DraftAssistMenu, DraftAssistNotes, SendFollowUpToggle, useAccountAssist } from "@/components/mail/team-layer";
+import { SignatureButton } from "@/components/mail/signature-button";
 import { SignatureDialog } from "@/components/mail/SignatureDialog";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { MailPopoverContent } from "@/components/mail/MailPopoverContent";
@@ -172,23 +172,27 @@ export function ComposeView(props: ComposeViewProps) {
     requestAnimationFrame(() => requestAnimationFrame(() => ref.current?.focus()));
   const textDefaults = useTextStyleDefault(from);
 
-  // The ··· on the send row, where a reply has it: the signature, and a
-  // build's own draft menu.
+  // What is under the words: this message's copy, or the mailbox's own.
+  const signed = isSigned(includeSignature, signatureHtml, sigSettings?.signature);
+  const signatureButton = (
+    <SignatureButton
+      account={from}
+      reply={false}
+      included={signed}
+      copy={signatureHtml}
+      disabled={sending}
+      onPick={(next) => {
+        sigTouchedRef.current = true;
+        setIncludeSignature(next.included);
+        setSignatureHtml(next.copy);
+      }}
+      onEditSignatures={() => setSigDialogOpen(true)}
+    />
+  );
+  // The ··· on the send row: a build's own draft menu. Nothing without one.
   const moreMenu = (
     <ComposeMoreMenu
       account={from}
-      signature={sigSettings?.signature}
-      includeSignature={includeSignature}
-      onAddSignature={() => {
-        sigTouchedRef.current = true;
-        if (sigSettings?.signature) setIncludeSignature(true);
-        else setSigDialogOpen(true);
-      }}
-      onEditSignature={() => setSigDialogOpen(true)}
-      onRemoveSignature={() => {
-        sigTouchedRef.current = true;
-        setIncludeSignature(false);
-      }}
       drafting={draftingReply}
       sending={sending}
       onDraft={(hint) => void draftComposeWithAssist(hint)}
@@ -403,18 +407,17 @@ export function ComposeView(props: ComposeViewProps) {
                 minHeight={88}
               />
               </div>
-              {includeSignature && sigSettings?.signature ? (
-                <EditableSignature
-                  saved={sigSettings.signature}
-                  copy={signatureHtml}
-                  onChange={setSignatureHtml}
-                  editorKey={editorKey}
-                  bodyHandle={editorHandle}
-                />
-              ) : null}
+              <MessageSignature
+                included={includeSignature}
+                saved={sigSettings?.signature}
+                copy={signatureHtml}
+                onChange={setSignatureHtml}
+                editorKey={editorKey}
+                bodyHandle={editorHandle}
+              />
             </div>
 
-            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} body={body} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} canWatchWhilePaused={canWatchWhilePaused} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} moreMenu={moreMenu} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} setWatchWhilePaused={setWatchWhilePaused} shortcuts={shortcuts} t={t} watchWhilePaused={watchWhilePaused} />
+            <ComposeFoot addAttachFiles={addAttachFiles} armedSendAt={armedSendAt} attachItems={attachItems} body={body} canOpenInOutlook={canOpenInOutlook} canSend={canSend} canSendLater={canSendLater} canWatchWhilePaused={canWatchWhilePaused} deleteScheduled={deleteScheduled} discardChanges={discardChanges} discardCompose={discardCompose} editing={Boolean(editingScheduled)} keepAsDraft={keepAsDraft} editorHandle={editorHandle} from={from} moreMenu={moreMenu} signatureButton={signatureButton} handingOver={handingOver} hasRecipient={hasRecipient} openInOutlook={openInOutlook} outlookElsewhere={outlookElsewhere} outlookTarget={outlookTarget} removeAttach={removeAttach} send={send} sending={sending} setArmedSendAt={setArmedSendAt} setDraftPreviewId={setDraftPreviewId} setShowPreview={setShowPreview} setWatchWhilePaused={setWatchWhilePaused} shortcuts={shortcuts} t={t} watchWhilePaused={watchWhilePaused} />
           {/* Edge / corner handles for resizing the card. None in the
               corner: the card is the size of the card, and a handle that
               cannot move reads as broken. */}
@@ -430,9 +433,7 @@ export function ComposeView(props: ComposeViewProps) {
             subject={subject.trim()}
             bodyHtml={bodyToEmailHtml(body)}
             hasBody={bodyHasContent(body)}
-            includeSignature={Boolean(
-              includeSignature && sigSettings?.signature
-            )}
+            includeSignature={signed}
             signatureCopy={signatureHtml}
             zoom={zoom}
             recipientName={
@@ -765,6 +766,7 @@ function ComposeFoot({
   editorHandle,
   from,
   moreMenu,
+  signatureButton,
   handingOver,
   hasRecipient,
   openInOutlook,
@@ -799,6 +801,7 @@ function ComposeFoot({
   from: ReturnType<typeof useComposeView>["from"];
   /** The ··· beside the bin: see ComposeMoreMenu. */
   moreMenu: ReactNode;
+  signatureButton: ReactNode;
   handingOver: ReturnType<typeof useComposeView>["handingOver"];
   hasRecipient: ReturnType<typeof useComposeView>["hasRecipient"];
   openInOutlook: ReturnType<typeof useComposeView>["openInOutlook"];
@@ -908,6 +911,7 @@ function ComposeFoot({
                     between any two buttons before it. */}
                 <span className="flex items-center">
                   <ComposerToolbar id="mail-compose-toolbar" editorHandle={editorHandle} account={from} />
+                  {signatureButton}
                   <AttachToolbarButton
                     onPick={addAttachFiles}
                     disabled={sending}
@@ -994,18 +998,13 @@ function CardResizeHandles({
 }
 
 /**
- * The ··· on the send row, beside the bin: the signature, and a build's own
- * draft menu. The same button, in the same place, as on a reply
- * (ComposerMoreMenu in thread-composer-parts.tsx). These stood on a line
- * under the card, so the two boxes kept the same options in two places.
+ * The ··· on the send row, beside the bin: a build's own draft menu. A build
+ * without one has no ··· on a new message: the signature has its own button,
+ * and there was nothing else in it. A reply still has it, for the subject and
+ * the history (ComposerMoreMenu in thread-composer-parts.tsx).
  */
 function ComposeMoreMenu({
   account,
-  signature,
-  includeSignature,
-  onAddSignature,
-  onEditSignature,
-  onRemoveSignature,
   drafting,
   sending,
   onDraft,
@@ -1014,11 +1013,6 @@ function ComposeMoreMenu({
   onUpdateRecordsAfterSend,
 }: {
   account: string;
-  signature: string | undefined;
-  includeSignature: boolean;
-  onAddSignature: () => void;
-  onEditSignature: () => void;
-  onRemoveSignature: () => void;
   drafting: boolean;
   sending: boolean;
   onDraft: (hint: string) => void;
@@ -1029,10 +1023,9 @@ function ComposeMoreMenu({
   const t = useMailT();
   // Off for a mailbox whose owner keeps it private (Settings → Accounts).
   const assistOn = useAccountAssist(account);
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
+  if (!mailHasTeamRecords() || !assistOn) return null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -1050,42 +1043,19 @@ function ComposeMoreMenu({
         className="flex w-80 flex-col items-start gap-2.5 rounded-surface p-3"
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <SignatureMetaControls
-          account={account}
-          configured={Boolean(signature)}
-          included={includeSignature}
-          onAdd={() => {
-            // With no signature yet, this opens the dialog: the menu goes.
-            if (!signature) close();
-            onAddSignature();
-          }}
-          onEdit={() => {
-            close();
-            onEditSignature();
-          }}
-          onRemove={onRemoveSignature}
+        {/* As on a reply: the records' follow-up, once the message has gone. */}
+        <SendFollowUpToggle
+          checked={updateRecordsAfterSend}
+          onChange={onUpdateRecordsAfterSend}
+          disabled={sending}
         />
-        {/*
-          No Quote history box here. A message that starts a thread has
-          no history to quote; the choice is on the first reply.
-        */}
-        {mailHasTeamRecords() && assistOn ? (
-          <span className="flex flex-col items-start gap-2.5 border-t border-stone-200 pt-2.5">
-            {/* As on a reply: the records' follow-up, once the message has gone. */}
-            <SendFollowUpToggle
-              checked={updateRecordsAfterSend}
-              onChange={onUpdateRecordsAfterSend}
-              disabled={sending}
-            />
-            <DraftAssistMenu
-              purpose="compose"
-              drafting={drafting}
-              disabled={sending}
-              onDraft={onDraft}
-              onStop={onStopDraft}
-            />
-          </span>
-        ) : null}
+        <DraftAssistMenu
+          purpose="compose"
+          drafting={drafting}
+          disabled={sending}
+          onDraft={onDraft}
+          onStop={onStopDraft}
+        />
       </MailPopoverContent>
     </Popover>
   );

@@ -13,7 +13,7 @@
 import { setMailStore } from "@/lib/mail/store";
 import {
   getMailSignatureSettings,
-  setMailSignatureSettings,
+  setMailSignatureBook,
 } from "@/lib/mail/settings";
 import { signsThisReply } from "@/lib/mail/signature-rules";
 
@@ -34,10 +34,13 @@ function fakeStore() {
 }
 
 /** What the key for this account holds, as an object. */
-function stored(store) {
-  const [value] = [...store.values.values()];
-  return JSON.parse(value);
-}
+const stored = (store) => JSON.parse(store.values.get(`mail_signature:${ACCOUNT}`));
+
+/** A book where the account signs replies with `reply`. */
+const bookWith = (reply, onReplies) => ({
+  signatures: [{ id: "u", name: "Work", html: "  Vera  " }],
+  defaults: { [ACCOUNT]: { fresh: "u", reply, onReplies } },
+});
 
 suite(async () => {
   check(
@@ -88,15 +91,11 @@ suite(async () => {
 
   store = fakeStore();
   setMailStore(store);
-  await setMailSignatureSettings(ACCOUNT, {
-    signature: "  Ulrik  ",
-    includeOnNew: true,
-    onReplies: "never",
-  });
+  await setMailSignatureBook(bookWith(null, "first"));
   const saved = stored(store);
   check(
-    "what is saved is the three-way answer, and the signature without its whitespace",
-    saved.onReplies === "never" && saved.signature === "Ulrik",
+    "a build from before the named signatures finds its own setting, without the whitespace",
+    saved.onReplies === "never" && saved.signature === "Vera",
     JSON.stringify(saved)
   );
   check(
@@ -105,11 +104,7 @@ suite(async () => {
     JSON.stringify(saved)
   );
 
-  await setMailSignatureSettings(ACCOUNT, {
-    signature: "Ulrik",
-    includeOnNew: true,
-    onReplies: "every",
-  });
+  await setMailSignatureBook(bookWith("u", "every"));
   check(
     "and that tick is down only when every reply is signed",
     stored(store).includeOnReplies === true

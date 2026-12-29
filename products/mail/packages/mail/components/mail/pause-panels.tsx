@@ -372,6 +372,7 @@ export function useOnHoursWords(): OnHoursWords {
       daily: t("everyDayShort"),
       weekdays: t("weekdaysShort"),
       weekends: t("weekendsShort"),
+      except: (hours) => t("hoursAlwaysExcept", { hours }),
     }),
     [t]
   );
