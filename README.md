@@ -19,6 +19,11 @@ with computer scientists and human-computer interaction researchers at the Unive
 > [issues](https://github.com/digitalhabits/dh-mail/issues). For a pull
 > request, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
+## Get Mail
+
+Download it for Mac or Windows at [digitalhabits.org/tools/mail](https://digitalhabits.org/tools/mail),
+or take a file from the [latest release](https://github.com/digitalhabits/dh-mail/releases/latest).
+
 ## Why
 
 We run workshops on digital distraction, and the same thing comes up in every
@@ -31,15 +36,20 @@ read it:
 
 - **Threads read like a messaging app.** A conversation is laid out the way a messaging
   app lays one out, instead of as nested quoted replies.
-- **One-click focus.** Any part of the app can be turned into a distraction-free full
-  screen: only the thread you are reading, only the message you are writing,
-  only the inbox.
-- **Emails from the same sender are grouped .** By default, a new email from the same sender are grouped together. No more having your inbox flooded by 8 emails from your airline company -- they're grouped together (you can turn this off in Settings, if you don't like it!).
+- **One-click focus.** The conversation you are reading, or the message you are
+  writing, can fill the whole window. The list of other emails is then out of
+  sight.
+- **Emails from the same sender are grouped.** By default, new emails from the
+  same sender are one row. No more having your inbox flooded by 8 emails from
+  your airline. If you don't like it, turn it off with the "Stacks" switch at the
+  top of the window.
+- **Email on your own hours.** Pause new email for a while or on a schedule. Or
+  hide a whole account: your work email can be out of sight in the evening.
 
 <p align="center">
-  <img src="apps/mail/docs/screenshots/rest.png" alt="The window with the sidebar hidden and nothing open: one picture and the words One thing at a time">
+  <img src="apps/mail/docs/screenshots/focus.png" alt="One conversation in the whole window, with no list of other emails beside it">
   <br>
-  <em>Hide the sidebar for a distraction-free, calm view.</em>
+  <em>Open a conversation in the whole window, and nothing else is there to pull at you.</em>
 </p>
 
 <p align="center">
@@ -49,7 +59,7 @@ read it:
 </p>
 
 <p align="center">
-  <img src="apps/mail/docs/screenshots/by-person.png" alt="The same mailbox grouped by person, with everything open with one correspondent on a single page">
+  <img src="apps/mail/docs/screenshots/by-person.png" alt="The inbox with one sender's emails in a stack: one row that opens to show each conversation">
   <br>
   <em>Multiple email threads with the same sender are grouped together so they don't flood your inbox.</em>
 </p>
@@ -61,15 +71,14 @@ read it:
 </p>
 
 <p align="center">
-  <img src="apps/mail/docs/screenshots/folders.png" alt="The folder sidebar beside the list, with favourite folders at the top and each account's folders below">
+  <img src="apps/mail/docs/screenshots/folders.png" alt="The folders beside the list: the main ones at the top, and each account's own folders below">
   <br>
   <em>Easily see folders for all your accounts.</em>
 </p>
 
 ### Also in Mail
 
-- **Hide an email account on a schedule.** For example, your work account can
-  disappear from Mail after work, so you cannot see work email in the evening.
+- **Snooze** a conversation, and **send a message later**.
 - **Set your out-of-office reply from Mail**, for one account or for all of
   them at once.
 - **Filters.** Show only the messages from specific senders, and have a filter
