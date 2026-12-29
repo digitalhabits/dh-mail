@@ -1,0 +1,21 @@
+# Paste this file into the Amplify console: Hosting > Build settings.
+# Amplify does not read it from this folder.
+version: 1
+applications:
+  - appRoot: hosting
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm install 22
+            - nvm use 22
+            - npm ci --omit=dev
+        build:
+          commands:
+            # A version that fails a test is not deployed. The old one stays live.
+            - npm test
+            - npm run build
+      artifacts:
+        baseDirectory: .amplify-hosting
+        files:
+          - "**/*"
