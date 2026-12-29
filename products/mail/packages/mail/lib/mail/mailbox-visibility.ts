@@ -15,6 +15,9 @@ export function mailboxAccountsPath(provider: MailProvider): string {
   return provider === "outlook" ? "/api/outlook/accounts" : "/api/gmail/accounts";
 }
 
+/** Said on the window when the store has saved that a mailbox is hidden or shown. */
+export const MAILBOX_VISIBILITY_EVENT = "mail-mailbox-visibility-saved";
+
 /** Show the mailbox in Mail (true) or hide it (false). */
 export async function setMailboxInMailTab(email: string, inMailTab: boolean): Promise<void> {
   const provider = await resolveMailProvider(email);
@@ -23,6 +26,7 @@ export async function setMailboxInMailTab(email: string, inMailTab: boolean): Pr
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, inMailTab }),
   });
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(MAILBOX_VISIBILITY_EVENT));
 }
 
 type Listed = { accounts?: { email: string; inMailTab: boolean }[] };

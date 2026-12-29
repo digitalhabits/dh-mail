@@ -37,7 +37,7 @@ import { dedupeThreadsByTip, threadKey } from "@/lib/mail/thread-copies";
 import { mailPauseVerdictForAccount } from "@/lib/mail/quiet-hours";
 import { mailSay } from "@/lib/mail/i18n";
 import type { MailThreadSummary } from "@/lib/mail/types";
-import { listHiddenMailboxes } from "@/lib/mail/mailbox-visibility";
+import { useHiddenMailboxes } from "@/components/mail/use-hidden-mailboxes";
 import { mailApiJson as apiJson } from "@/lib/mail/api";
 import { mailListCacheKey, markMailWarm, readCachedList, writeCachedList } from "@/lib/mail/list-cache";
 import { cursorForMailboxScope, decodeCursorTokens, encodeCursorTokens, SERVER_FOLDER_VIEWS, peekMountCachedList, mailboxScopeApiAccount } from "@/components/mail/mail-list-state";
@@ -104,11 +104,6 @@ function wakeSentWorkers(only: string | null, followUpSent = false): void {
   const pick = (a: string) => !only || a === only;
   for (const a of exchangeSyncRunning().filter(pick)) wakeExchangeSync(a, "sent", opts);
   for (const a of outlookSyncRunning().filter(pick)) wakeOutlookSync(a, "sent", opts);
-}
-
-/** Whether two lists hold the same strings in the same order. */
-function sameList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
 /** Whether a search reaches the hidden mailboxes: "0" when the reader turned it off. */
@@ -367,22 +362,8 @@ export function useListReach({
     Read when the list opens, and again when a mailbox is hidden or shown;
     the search menu needs it too, to offer the choice.
   */
-  const [hiddenMailboxes, setHiddenMailboxes] = React.useState<string[]>([]);
   const shownKey = accountEmails.map((email) => email.toLowerCase()).sort().join(",");
-  React.useEffect(() => {
-    let alive = true;
-    void listHiddenMailboxes()
-      .then((list) => {
-        // Keep the same array when the list did not change. A new array
-        // makes a new `loadThreads`, and the effect that syncs on open then
-        // runs again and cancels a Sync that the reader pressed.
-        if (alive) setHiddenMailboxes((prev) => (sameList(prev, list) ? prev : list));
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [shownKey]);
+  const hiddenMailboxes = useHiddenMailboxes(shownKey);
   /** Every hidden mailbox, whether this list shows them or not. */
   const hiddenOnlyEmails = React.useMemo(() => {
     const shown = new Set(shownKey.split(","));

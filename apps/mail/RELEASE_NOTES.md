@@ -1,6 +1,7 @@
 ## What is new
 
 **Version 1.0: ready for the app stores**
+- A search finds the mail in every account that a schedule hides, also when it hides several at one time.
 - In a message you write, you can cut, copy and paste a picture with the keyboard, and drag it to another place.
 - A draft in an Exchange mailbox opens in the editor with its newest text, and keeps one copy on the server.
 - When you send a draft from Drafts, the next draft opens, as it does when you delete one.
